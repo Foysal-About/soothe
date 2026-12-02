@@ -44,3 +44,18 @@ src/character/pose.ts   postures and emotes shared by the rig
 src/ui/      joystick
 src/App.tsx  welcome screen, controls, messages, breathing guide
 ```
+
+## Couples multiplayer (Supabase)
+
+1. Supabase Dashboard → SQL Editor → paste `supabase/migrations/0001_soothe.sql` → Run.
+2. Authentication → Providers → Email: turn off "Confirm email" (easiest first run).
+3. Copy `.env.example` to `.env.local` and add the anon key (Project Settings → API). Never use the service-role key.
+4. `npm run dev`, create an account, create a world, and send the `SOOTHE-XXXXXX` code to your partner.
+5. Deploy: import the repo in Vercel and set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`. No server of your own is needed.
+
+`npm run test:sql` checks the database rules in an in-memory Postgres.
+
+
+## Credits
+
+Characters, animations and nature models are CC0 (Quaternius). Everything else is original.

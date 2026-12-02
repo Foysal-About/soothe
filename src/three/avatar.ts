@@ -1,13 +1,17 @@
 import * as THREE from 'three'
-import type { Pose } from '../character/pose'
+import type { Pose, Posture } from '../character/pose'
+import { walkPose } from './walk'
+import { swimPose } from '../character/swim'
 
 const U = 0.0118 // 1 unit of the old 2D rig = 1.18 cm; keeps proportions identical
 const L1 = 20, L2 = 20
 const rad = Math.PI / 180
 
 export interface AvatarFrame {
-  p: Pose; walkW: number; phase: number; run: number; t: number; blink: number; idleBreath: number
+  p: Pose; walkW: number; phase: number; run: number; speed: number; swim: number; swimCycle: number; swimSpeed: number; t: number; blink: number; idleBreath: number
   lookYaw: number; lookPitch: number; turnLean: number; speedLean: number
+  /** used by skinned rigs: frame time, posture, walking backwards, current emote */
+  dt?: number; post?: Posture; rev?: boolean; emote?: { n: string; t: number; d: number } | null
 }
 
 const toon = (() => {
@@ -41,6 +45,8 @@ export class Avatar {
   private belly: THREE.Mesh
   headWorld = new THREE.Vector3()
   height = 0.95
+  terrain = true
+  legLen = 0.472
 
   constructor() {
     const BODY = mat('#f2a07b'), CREAM = mat('#fff0d8'), SCARF = mat('#8cc6e6'), INK = new THREE.MeshToonMaterial({ color: '#2e2a3a', gradientMap: toon }), PINK = mat('#f2808a'), LEAF = mat('#7fc16f'), LEAF2 = mat('#a9d796'), EAR = mat('#f7b9a0')
@@ -98,34 +104,35 @@ export class Avatar {
 
   apply(f: AvatarFrame) {
     const { p, walkW: w, phase, t } = f
-    const A = 30 + 18 * f.run, K = 46 + 22 * f.run
-    const sL = Math.sin(phase), sR = Math.sin(phase + Math.PI)
-    const hips = [p.hipL - w * A * sL, p.hipR - w * A * sR]
-    const knees = [p.kneeL + w * K * Math.max(0, Math.cos(phase)), p.kneeR + w * K * Math.max(0, Math.cos(phase + Math.PI))]
+    const lerp = (a: number, b: number, k: number) => a + (b - a) * k
+    const r = this.root, wk = w > 0.001 ? walkPose(f, L1 * U, L2 * U, [this.legs[0].hip.position.x, this.legs[1].hip.position.x], this.terrain ? { x: r.position.x, y: r.position.y, z: r.position.z, yaw: r.rotation.y, scale: 1 } : null) : null
+    const hips = [p.hipL, p.hipR], knees = [p.kneeL, p.kneeR], toe = [-(p.hipL + p.kneeL) * 0.85, -(p.hipR + p.kneeR) * 0.85], gy = [0, 0]
+    if (wk) for (let i = 0; i < 2; i++) { hips[i] = lerp(hips[i], wk.legs[i].hip, w); knees[i] = lerp(knees[i], wk.legs[i].knee, w); toe[i] = lerp(toe[i], wk.legs[i].footPitch, w); gy[i] = wk.ground[i] * w }
     const drop = (h: number, k: number) => L1 * Math.cos(h * rad) + L2 * Math.cos((h + k) * rad)
-    // grounding: the lowest foot always touches the floor -> natural bob, no skating
-    const hipY = (Math.max(drop(hips[0], knees[0]), drop(hips[1], knees[1])) + p.lift + w * (1 + 2 * f.run) * Math.abs(Math.cos(phase))) * U
-    this.body.position.set(Math.sin(phase + 0.3) * 0.02 * w, hipY, 0)
-    this.body.rotation.z = Math.sin(phase) * 0.035 * w + f.turnLean // side-to-side weight shift + banking in turns
-    this.legs.forEach((l, i) => {
-      l.hip.rotation.x = hips[i] * rad; l.knee.rotation.x = knees[i] * rad
-      l.foot.rotation.x = -(hips[i] + knees[i]) * 0.85 * rad
-    })
+    // grounding: the lower foot always touches its own ground (follows slopes, no floating, no skating)
+    let hipY = Math.max(drop(hips[0], knees[0]) * U + gy[0], drop(hips[1], knees[1]) * U + gy[1]) + p.lift * U
+    const sw = f.swim, sp = sw > 0.001 ? swimPose(f.swimCycle, f.swimSpeed, (L1 + L2) * U) : null
+    if (sp) { for (let i = 0; i < 2; i++) { hips[i] = lerp(hips[i], sp.legs[i].hip, sw); knees[i] = lerp(knees[i], sp.legs[i].knee, sw); toe[i] = lerp(toe[i], sp.legs[i].foot, sw) } hipY = lerp(hipY, sp.hipY, sw) }
+    const sway = wk ? wk.sway : 0, twist = wk ? wk.twist : 0
+    this.body.position.set(-sway * 0.03 * w, hipY, 0)
+    this.body.rotation.x = sp ? sp.pitch * rad * sw : 0
+    this.body.rotation.z = sway * 0.06 * w + f.turnLean + (sp ? sp.roll * sw : 0)
+    this.legs.forEach((l, i) => { l.hip.rotation.x = hips[i] * rad; l.knee.rotation.x = knees[i] * rad; l.foot.rotation.x = toe[i] * rad })
     const ba = p.breathAmt
-    this.torso.rotation.x = (p.torso + w * (5 + 4 * f.run) + f.speedLean * 6 + Math.sin(2 * phase + 0.6) * 1.8 * w - ba * 4) * rad
-    this.torso.rotation.y = -Math.sin(phase) * 0.12 * w
+    this.torso.rotation.x = ((p.torso + w * (4 + 4 * f.run) + f.speedLean * 6 - ba * 4) * (1 - sw)) * rad
+    this.torso.rotation.y = -twist * 0.14 * w
     this.torso.scale.set(1 + 0.012 * f.idleBreath + 0.06 * ba, 1 + 0.02 * f.idleBreath + 0.1 * ba, 1 + 0.012 * f.idleBreath + 0.06 * ba)
     this.arms.forEach((a, i) => {
-      const ph = i === 0 ? phase + Math.PI : phase // arm swings against its leg
-      const sw = 30 * Math.sin(ph) * w * (1 + 0.5 * f.run)
+      const swing = wk ? wk.arm[i] * 1.15 * w : 0
       const sh = i === 0 ? p.shL : p.shR, el = i === 0 ? p.elL : p.elR
-      a.sh.rotation.x = (sh + sw - ba * 10) * rad
-      a.sh.rotation.z = (i === 0 ? 1 : -1) * (0.12 + 0.05 * f.idleBreath) * (Math.abs(sh) < 60 ? 1 : 0.2)
-      a.el.rotation.x = (el - w * (12 + 10 * f.run + 8 * Math.max(0, Math.sin(ph)))) * rad
+      const sx = sh + swing - ba * 10, ez = (i === 0 ? 1 : -1) * (0.12 + 0.05 * f.idleBreath) * (Math.abs(sh) < 60 ? 1 : 0.2), ex = el + (wk ? wk.elbow[i] * w : 0)
+      a.sh.rotation.x = (sp ? lerp(sx, sp.arm[i], sw) : sx) * rad
+      a.sh.rotation.z = sp ? lerp(ez, (i === 0 ? 1 : -1) * sp.armOut[i], sw) : ez
+      a.el.rotation.x = (sp ? lerp(ex, sp.elbow[i], sw) : ex) * rad
     })
     // head: lag against the body, look toward things
     this.head.position.y = 0.6 + 0.004 * f.idleBreath
-    this.head.rotation.set((p.head * 0.0 - (p.torso + w * 5) * 0.4 + p.lookY * -12 + f.lookPitch) * rad + Math.sin(phase * 2) * 0.02 * w, f.lookYaw + p.lookX * 0.4, Math.sin(phase + 1.1) * 0.03 * w + p.head * 0.35 * rad)
+    this.head.rotation.set((p.head * 0.0 - (p.torso + w * 5) * 0.4 * (1 - sw) + p.lookY * -12 + f.lookPitch + (sp ? sp.headPitch * sw : 0)) * rad + Math.sin(phase * 2) * 0.02 * w, f.lookYaw + p.lookX * 0.4, Math.sin(phase + 1.1) * 0.03 * w + p.head * 0.35 * rad)
     this.sprout.rotation.set(Math.sin(t * 2.1) * 0.2 - w * 0.25, 0, Math.sin(t * 1.7) * 0.2 + w * 0.2 * Math.sin(phase * 2))
     this.scarfTail.rotation.x = -0.15 - w * (0.5 + 0.3 * f.run) + Math.sin(t * 2.6 + phase) * 0.14 * (0.4 + w)
     this.tail.rotation.y = Math.sin(t * 3.1) * 0.25 + w * 0.5 * Math.sin(phase)

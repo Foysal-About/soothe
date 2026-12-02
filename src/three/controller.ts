@@ -1,8 +1,11 @@
 import * as THREE from 'three'
 import { KEYS, ORDER, POSTURES, TRANSITION, applyEmote, clone, type Pose, type Posture } from '../character/pose'
-import { HILLS, POND, WORLD, height, pondShore, slope, waterDepth } from './terrain'
+import { HILLS, POND, WORLD, height, pondShore, slope, waterDepth, waterLevel } from './terrain'
 import type { Solid } from './vegetation'
 import type { AvatarFrame } from './avatar'
+import { gait } from '../character/gait'
+import type { Swing } from './swing'
+import { applySwingLegs } from '../character/pose'
 
 type Task =
   | { k: 'walk'; x: number; z: number; r?: number }
@@ -12,9 +15,12 @@ type Task =
   | { k: 'face'; yaw: number }
   | { k: 'breath'; cycles: number }
   | { k: 'call'; fn: () => void }
+  | { k: 'mount'; slot: number }
+  | { k: 'dismount'; slot: number }
 
 export interface Events {
   ripple?: (x: number, z: number, s?: number) => void
+  splash?: (x: number, z: number) => void
   heart?: (p: THREE.Vector3) => void
   message?: (t: string) => void
   breath?: (phase: 'in' | 'hold' | 'out' | null, cycle: number) => void
@@ -31,6 +37,8 @@ export const MESSAGES = [
   'You made it to this moment. That counts.',
 ]
 
+const WALK = 1.6, RUN = 4.2, ACCEL = 3.6, DECEL = 6 // m/s and m/s²; walk matches the stride of the walk clip
+const smooth = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
 const rnd = (a: number, b: number) => a + Math.random() * (b - a)
 const ease = (t: number) => t * t * (3 - 2 * t)
 const angDiff = (a: number, b: number) => Math.atan2(Math.sin(b - a), Math.cos(b - a))
@@ -52,8 +60,12 @@ export class Controller {
   solids: Solid[] = []; bigTrees: Solid[] = []
   breathAmt = 0; breathing = false; breathPhase: string | null = null
   quiet = false
+  legLen = 0.472 // metres; set from the rig so strides match the ground speed
   emoteSeq = 0
   moving = false; manual = false; inWater = false
+  swing: Swing | null = null; seat: { slot: number } | null = null; tilt = 0
+  private from = new THREE.Vector3(); private to = new THREE.Vector3()
+  swimming = false; swimW = 0; swimCycle = 0; private swimSpeed = 0
   private idle = 0; private idleLimit = 7; private msgAt = 18; private lastMsg = -1
   private lookYaw = 0; private lookPitch = 0; private prevYaw = 0; private turnLean = 0; private speedLean = 0
   private stuck = 0; private lastPos = new THREE.Vector3()
@@ -62,7 +74,7 @@ export class Controller {
   constructor() { this.pos.y = height(0, 0) }
 
   /* ---------------- commands ---------------- */
-  cancel() { this.queue = []; this.cur = null; this.emote = null; if (this.breathing) this.stopBreath() }
+  cancel() { this.queue = []; this.cur = null; this.emote = null; if (this.breathing) this.stopBreath(); if (this.seat) this.leaveSwing() }
   private stopBreath() { this.breathing = false; this.breathPhase = null; this.ev.breath?.(null, 0) }
 
   private goTo(x: number, z: number, then: Task[] = []) { this.queue.push({ k: 'post', p: 'stand' }, { k: 'walk', x, z }, ...then) }
@@ -109,7 +121,10 @@ export class Controller {
   }
 
   stretch() { this.cancel(); this.queue.push({ k: 'post', p: 'stand' }, { k: 'emote', n: 'stretch', d: 4 }) }
-  wave() { this.cancel(); if (this.posture === 'lie') this.queue.push({ k: 'post', p: 'sit' }); this.queue.push({ k: 'emote', n: 'wave', d: 2.6 }) }
+  wave() {
+    if (this.seat) { this.emote = { n: 'wave', t: 0, d: 2.6 }; this.emoteSeq++; return } // wave from the swing without getting off it
+    this.cancel(); if (this.posture === 'lie') this.queue.push({ k: 'post', p: 'sit' }); this.queue.push({ k: 'emote', n: 'wave', d: 2.6 })
+  }
   greet() { this.cancel(); this.queue.push({ k: 'wait', d: 0.4 }, { k: 'emote', n: 'wave', d: 2.8 }) }
 
   breathe() {
@@ -117,6 +132,20 @@ export class Controller {
     this.cancel()
     this.queue.push({ k: 'post', p: 'sit' }, { k: 'wait', d: 0.8 }, { k: 'breath', cycles: 3 }, { k: 'emote', n: 'giggle', d: 1.4 })
     this.ev.message?.("Take a little breath. You're doing okay.")
+  }
+
+  /* ---- swing ---- */
+  /** walk to the plank, then step up onto it */
+  mountSwing(slot: number) {
+    if (!this.swing || this.swimming) return
+    this.cancel(); const p = this.swing.standPoint(slot, new THREE.Vector3())
+    const a = this.swing.approachPoint(slot, new THREE.Vector3())
+    this.queue.push({ k: 'post', p: 'stand' }, { k: 'walk', x: a.x, z: a.z, r: 0.5 }, { k: 'walk', x: p.x, z: p.z, r: 0.3 }, { k: 'mount', slot })
+  }
+  leaveSwing() {
+    if (!this.seat || !this.swing) return
+    const slot = this.seat.slot; this.seat = null; this.emote = null
+    this.cur = { k: 'dismount', slot }; this.start(this.cur)
   }
 
   /* ---- together ---- */
@@ -167,9 +196,7 @@ export class Controller {
     if (Math.hypot(x, z) > WORLD.walk + 26) return false
     const dist = Math.hypot(x - from.x, z - from.z) || 1
     if ((height(x, z) - height(from.x, from.z)) / dist > 0.9 || slope(x, z) > 1.1) return false // mountains are walls
-    const d = waterDepth(x, z)
-    if (d > 0.42 && d > waterDepth(from.x, from.z)) return false
-    return true
+    return waterDepth(x, z) < 3 // deep water is swimmable, not a wall
   }
   private pushOut(x: number, z: number, r: number) {
     for (const s of this.solids) {
@@ -192,7 +219,8 @@ export class Controller {
     this.tt = 0
     switch (task.k) {
       case 'post': {
-        if (task.p === this.posture) { this.cur = null; return }
+        if (this.posture === 'perch') this.posture = 'stand'
+        if (this.swimming || task.p === this.posture) { this.cur = null; return }
         const i = ORDER.indexOf(this.posture), j = ORDER.indexOf(task.p), next = ORDER[i + Math.sign(j - i)]
         this.posture = next
         if (next !== task.p) this.queue.unshift(task)
@@ -203,28 +231,39 @@ export class Controller {
       case 'emote': this.emote = { n: task.n, t: 0, d: task.d }; this.emoteSeq++; task.fx?.(); break
       case 'call': task.fn(); this.cur = null; break
       case 'breath': this.breathing = true; break
+      case 'mount': this.from.copy(this.pos); this.posture = 'perch'; this.emote = null; break
+      case 'dismount': this.from.copy(this.pos); this.swing!.standPoint(task.slot, this.to); this.posture = 'stand'; this.faceYaw = this.swing!.yaw + (task.slot === 0 ? -1.2 : 1.2); break
       case 'walk': if (this.posture !== 'stand') { this.queue.unshift({ k: 'post', p: 'stand' }, task); this.cur = null }
     }
   }
 
   update(dt0: number, input: Input, camYaw: number): AvatarFrame {
-    const dt = Math.min(dt0, 1 / 20)
+    const dt = Math.max(1e-4, Math.min(dt0, 1 / 20)) // the first frame can arrive with a zero or negative step
     this.t += dt
     this.lastPos.copy(this.pos)
 
     // -- manual input takes over from any autonomous task
     const mag = Math.min(1, Math.hypot(input.x, input.y))
     this.manual = mag > 0.12
-    if (this.manual) {
+    if (this.manual && !this.seat && this.cur?.k !== 'mount' && this.cur?.k !== 'dismount') {
       if (this.cur || this.queue.length) this.cancel()
       this.idle = 0
       if (this.posture !== 'stand' && !this.cur && !this.queue.length) this.queue.push({ k: 'post', p: 'stand' })
     }
 
+    // -- swimming: derived from the water depth under us (the same maths runs on the partner's screen)
+    const depth = waterDepth(this.pos.x, this.pos.z)
+    if (!this.swimming && depth > 0.95) { this.swimming = true; this.cancel(); this.posture = 'stand'; this.ev.splash?.(this.pos.x, this.pos.z) }
+    else if (this.swimming && depth < 0.7) { this.swimming = false; this.ev.splash?.(this.pos.x, this.pos.z) }
+    this.swimW += ((this.swimming ? 1 : 0) - this.swimW) * (1 - Math.exp(-dt * 4))
+    if (this.swimW < 0.002) this.swimW = 0
+    const waterK = this.swimming ? 0.62 : depth > 0.3 ? 0.82 : 1 // swimming is slower than walking; wading slightly so
+
     // -- task runner
     if (!this.cur) { const nx = this.queue.shift(); if (nx) { this.cur = nx; this.start(nx) } else if (!this.manual) { this.idle += dt; if (this.idle > this.idleLimit) this.fidget() } }
     if (this.cur) this.idle = 0
     let wantSpeed = 0, faceDir: number | null = null, backpedal = false
+    this.backing = false
     const c = this.cur
     if (c) {
       this.tt += dt
@@ -233,7 +272,7 @@ export class Controller {
       else if (c.k === 'walk') {
         const dx = c.x - this.pos.x, dz = c.z - this.pos.z, dist = Math.hypot(dx, dz)
         if (dist < (c.r ?? 0.3) || this.stuck > 1.2) { this.cur = null; this.stuck = 0 }
-        else { wantSpeed = 2.4 * Math.min(1, 0.35 + dist / 2.5); faceDir = Math.atan2(dx, dz); this.speedDir = faceDir }
+        else { wantSpeed = WALK * 1.06 * Math.min(1, 0.35 + dist / 2.5); faceDir = Math.atan2(dx, dz); this.speedDir = faceDir }
       } else if (c.k === 'breath') {
         const T = 12, cyc = Math.floor(this.tt / T), q = this.tt % T, ph = q < 4 ? 'in' : q < 6 ? 'hold' : 'out'
         if (ph !== this.breathPhase) { this.breathPhase = ph; this.ev.breath?.(ph, cyc + 1) }
@@ -248,43 +287,92 @@ export class Controller {
       const d = f.multiplyScalar(input.y).add(r.multiplyScalar(input.x))
       if (d.lengthSq() > 1) d.normalize()
       const wantRun = input.run
-      wantSpeed = wantRun ? 4.4 * Math.min(1, mag) : 2.3 * mag
-      backpedal = input.y < -0.4 && Math.abs(input.x) < 0.55
-      if (backpedal) { wantSpeed *= 0.55; faceDir = camYaw; this.speedDir = Math.atan2(d.x, d.z) }
+      wantSpeed = wantRun ? RUN * Math.min(1, mag) : WALK * mag
+      backpedal = !this.swimming && input.y < -0.4 && Math.abs(input.x) < 0.55
+      if (backpedal) { wantSpeed *= 0.7; faceDir = camYaw; this.speedDir = Math.atan2(d.x, d.z) }
       else { faceDir = Math.atan2(d.x, d.z); this.speedDir = faceDir }
       this.runT = wantRun ? 1 : 0
     } else if (!this.manual) this.runT = 0
 
+    wantSpeed *= waterK
     // -- acceleration / deceleration
-    const k = wantSpeed > this.speed ? 5.5 : 8
-    this.speed += (wantSpeed - this.speed) * (1 - Math.exp(-dt * k))
-    if (this.speed < 0.02 && wantSpeed === 0) this.speed = 0
+    // the velocity vector itself accelerates, so the heading can never jump: a turn bends the path instead of sliding sideways
+    if (wantSpeed > 0 && !backpedal) { // the body pivots toward the new heading before it picks up speed
+      const off = Math.abs(angDiff(this.yaw, Math.atan2(Math.sin(this.speedDir), Math.cos(this.speedDir))))
+      wantSpeed *= 1 - 0.7 * smooth(0.7, 2.5, off) * (this.speed < RUN * 0.8 ? 1 : 0.5)
+    }
+    const dvx = Math.sin(this.speedDir) * wantSpeed, dvz = Math.cos(this.speedDir) * wantSpeed
+    let ex = dvx - this.vx, ez = dvz - this.vz
+    const el = Math.hypot(ex, ez), lim = (wantSpeed > this.speed ? ACCEL : DECEL) * dt
+    if (el > lim && el > 1e-9) { ex *= lim / el; ez *= lim / el }
+    this.vx += ex; this.vz += ez
+    this.speed = Math.hypot(this.vx, this.vz)
+    if (this.speed < 0.03 && wantSpeed === 0) { this.speed = 0; this.vx = this.vz = 0 }
+    if (this.speed > 0.05) this.velDir = Math.atan2(this.vx, this.vz)
     this.run += (this.runT - this.run) * (1 - Math.exp(-dt * 4))
 
     if (faceDir !== null && this.posture === 'stand') this.faceYaw = faceDir
-    this.yaw += angDiff(this.yaw, this.faceYaw) * (1 - Math.exp(-dt * (this.speed > 0.1 ? 11 : 7)))
+    {
+      const d = angDiff(this.yaw, this.faceYaw), want = d * (1 - Math.exp(-dt * (this.swimming ? 4.5 : this.speed > 0.1 ? 9 : 6)))
+      const maxStep = (this.speed > 0.1 ? 520 : 400) * Math.PI / 180 * dt // never snap, whatever the input does
+      this.yaw += Math.max(-maxStep, Math.min(maxStep, want))
+    }
 
-    if (this.speed > 0.01 && this.posture === 'stand') {
-      const sd = this.speedDir
+    if (this.speed > 0.01 && (this.posture === 'stand' || this.swimming)) {
+      const sd = this.velDir
       const moved = this.step(Math.sin(sd) * this.speed * dt, Math.cos(sd) * this.speed * dt)
       this.stuck = moved || !this.cur ? 0 : this.stuck + dt
     }
-    const gy = height(this.pos.x, this.pos.z)
-    this.pos.y += (gy - this.pos.y) * (1 - Math.exp(-dt * 18))
+    // on land the feet follow the ground; swimming, the body rides the water surface
+    const gy = this.swimming ? waterLevel(this.pos.x, this.pos.z) : height(this.pos.x, this.pos.z)
+    this.pos.y += (gy - this.pos.y) * (1 - Math.exp(-dt * (this.swimming || this.swimW > 0.01 ? 7 : 18)))
+
+    // -- on the swing: the body rides the seat (also while stepping on or off)
+    const tw = this.cur?.k === 'mount' || this.cur?.k === 'dismount'
+    if (this.swing && (this.seat || tw)) { this.seatedStep(dt, mag); return this.finishFrame(dt) }
+    this.tilt += (0 - this.tilt) * (1 - Math.exp(-dt * 8))
 
     const realSpeed = Math.hypot(this.pos.x - this.lastPos.x, this.pos.z - this.lastPos.z) / Math.max(dt, 1e-4)
     this.moving = this.speed > 0.15 && realSpeed > 0.3
-    this.walkW += ((this.moving ? 1 : 0) - this.walkW) * (1 - Math.exp(-dt * (this.moving ? 7 : 9)))
+    this.walkW += ((this.moving && !this.swimming ? 1 : 0) - this.walkW) * (1 - Math.exp(-dt * (this.moving ? 7 : 9)))
     if (this.walkW < 0.003) this.walkW = 0
-    const A = (30 + 18 * this.run) * (Math.PI / 180)
-    if (this.walkW > 0) this.phase += (Math.min(this.speed, realSpeed + 0.4) / (A * 0.47)) * 0.9 * dt * (backpedal ? -1 : 1)
+    this.swimSpeed += (Math.min(1, realSpeed / 1.3) - this.swimSpeed) * (1 - Math.exp(-dt * 5))
+    this.swimCycle += (0.28 + 0.7 * this.swimSpeed) * dt
+    // gait is driven by the speed the body really moves at, so feet stay planted and stop at walls
+    this.gaitSpeed += (realSpeed - this.gaitSpeed) * (1 - Math.exp(-dt * 18))
+    this.backing = backpedal
+    if (this.walkW > 0) this.phase += gait(this.gaitSpeed, this.legLen, this.run).rate * dt * (backpedal ? -1 : 1)
     this.inWater = waterDepth(this.pos.x, this.pos.z) > 0.04
 
+    return this.finishFrame(dt)
+  }
+
+  private seatedStep(dt: number, mag: number) {
+    const sw = this.swing!, hd = this.legLen / 2, ease = (x: number) => x * x * (3 - 2 * x)
+    this.speed = 0; this.vx = this.vz = 0; this.moving = false; this.walkW *= Math.exp(-dt * 8); this.gaitSpeed = 0; this.manual = mag > 0.12; this.idle = 0
+    this.faceYaw = sw.yaw; this.yaw += angDiff(this.yaw, sw.yaw) * (1 - Math.exp(-dt * 6))
+    const c = this.cur
+    if (c && (c.k === 'mount' || c.k === 'dismount')) {
+      this.tt += dt
+      const dur = c.k === 'mount' ? 0.95 : 0.7, e = ease(Math.min(1, this.tt / dur))
+      if (c.k === 'mount') sw.rootPos(c.slot, hd, this.to); else sw.standPoint(c.slot, this.to)
+      this.pos.lerpVectors(this.from, this.to, e); this.pos.y += Math.sin(Math.PI * e) * 0.28
+      this.tilt = c.k === 'mount' ? sw.angle * e : sw.angle * (1 - e)
+      if (this.tt >= dur) { this.cur = null; if (c.k === 'mount') { this.seat = { slot: c.slot }; this.ev.message?.('Hold on. The ropes are strong.') } }
+    } else if (this.seat) {
+      sw.rootPos(this.seat.slot, hd, this.pos); this.tilt = sw.angle
+      if (mag > 0.5) this.leaveSwing()
+    }
+    if (this.emote) { this.emote.t += dt; if (this.emote.t >= this.emote.d) this.emote = null }
+  }
+
+  private finishFrame(dt: number): AvatarFrame {
     // -- target pose (posture + emote + gaze) and spring-smoothing
     const tgt = clone(POSTURES[this.posture])
     if (this.emote) applyEmote(tgt, this.emote.n, this.emote.t, this.emote.d)
     tgt.breathAmt = this.breathAmt
     if (this.breathAmt > 0 || this.cur?.k === 'breath') { tgt.arc = -1; tgt.shR -= 10 * this.breathAmt }
+    if (this.seat && this.swing) applySwingLegs(tgt, this.swing.vel, this.swing.angle)
     this.gaze(tgt, dt)
 
     this.nextBlink -= dt
@@ -293,7 +381,7 @@ export class Controller {
 
     for (const key of KEYS) {
       const fast = key === 'lookX' || key === 'lookY' || key === 'open' || key === 'arc' || key === 'mouth' || key === 'smile'
-      const w = fast ? 14 : this.posture === 'lie' || this.posture === 'sit' ? 6.5 : 8.5, z = fast ? 0.9 : 0.72
+      const w = fast ? 14 : this.posture === 'lie' || this.posture === 'sit' || this.posture === 'perch' ? 6.5 : 8.5, z = fast ? 0.9 : 0.72
       const v = this.vel[key] + (w * w * (tgt[key] - this.pose[key]) - 2 * z * w * this.vel[key]) * dt
       this.vel[key] = v; this.pose[key] += v * dt
     }
@@ -308,15 +396,19 @@ export class Controller {
       this.lastMsg = i; this.ev.message?.(MESSAGES[i])
     }
     return {
-      p: this.pose, walkW: this.walkW, phase: this.phase, run: this.run, t: this.t, blink: this.blink,
+      p: this.pose, walkW: this.walkW, phase: this.phase, run: this.run, speed: this.gaitSpeed, swim: this.swimW, swimCycle: this.swimCycle, swimSpeed: this.swimSpeed, t: this.t, blink: this.blink,
       idleBreath: Math.sin(this.t * (this.breathAmt > 0 ? 0.6 : 1.7)) * 0.5 + 0.5,
       lookYaw: this.lookYaw, lookPitch: this.lookPitch, turnLean: this.turnLean, speedLean: this.speedLean,
+      dt, post: this.posture, rev: this.backing, emote: this.emote,
     }
   }
-  private speedDir = 0
+  private speedDir = 0; private velDir = 0; private vx = 0; private vz = 0
+  private backing = false
+  private gaitSpeed = 0
   private runT = 0
 
   private fidget() {
+    if (this.seat) return
     this.idle = 0; this.idleLimit = rnd(5, 9)
     if (this.quiet && Math.random() < 0.4) return
     if (this.posture !== 'stand') { if (this.posture === 'sit') this.queue.push({ k: 'emote', n: Math.random() < 0.5 ? 'look' : 'gaze', d: rnd(3, 5) }); return }

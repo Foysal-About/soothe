@@ -2,9 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Game } from './three/game'
 import { Joystick } from './ui/Joystick'
 import { Onboarding } from './ui/Onboarding'
-import { Humanoid, defaultLook } from './three/humanoid'
+import { defaultLook } from './three/humanoid'
+import { makeRig } from './three/skinned'
+import { loadAssets } from './three/models'
+
+void loadAssets().catch((e) => console.warn('character models failed to load', e))
 import { Multiplayer } from './three/multiplayer'
-import { Net, api, token, type Me, type Presence } from './net/client'
+import { Net, api, configured, sb, type Me, type Presence } from './net/client'
+import { LoopNet, devMe } from './net/loopback'
 
 const PHASE: Record<string, string> = { in: 'Breathe in', hold: 'Hold gently', out: 'Breathe out' }
 
@@ -19,13 +24,23 @@ export default function App() {
   const [locked, setLocked] = useState(false)
   const [error, setError] = useState('')
   const timer = useRef(0)
-  const [me, setMe] = useState<Me | null>(null)
-  const [booting, setBooting] = useState(!!token.get())
+  const dev = import.meta.env.DEV ? new URLSearchParams(location.search).get('dev') : null // ?dev=bf|gf: pretend couple over a BroadcastChannel, no backend
+  const [me, setMe] = useState<Me | null>(() => (dev === 'bf' || dev === 'gf' ? devMe(dev, defaultLook) : null))
+  const [booting, setBooting] = useState(configured && !dev)
   const [solo, setSolo] = useState(false)
   const [link, setLink] = useState<Presence>('connecting')
   const [partner, setPartner] = useState<{ name: string; status: Presence } | null>(null)
   const [together, setTogether] = useState(false)
   const [coupled, setCoupled] = useState(false)
+  const [sw, setSw] = useState({ near: false, on: false, pal: false }) // contextual swing menu
+  useEffect(() => {
+    const id = setInterval(() => {
+      const g = game.current; if (!g) return
+      const n = { near: g.swingNear(), on: !!g.ctl.seat, pal: !!g.mp?.remoteSeated }
+      setSw((o) => (o.near === n.near && o.on === n.on && o.pal === n.pal ? o : n))
+    }, 250)
+    return () => clearInterval(id)
+  }, [])
   const state = useRef({ started: false, quiet: false })
   state.current = { started, quiet }
 
@@ -52,8 +67,8 @@ export default function App() {
   useEffect(() => { if (game.current) game.current.ctl.quiet = quiet }, [quiet])
 
   useEffect(() => {
-    if (!token.get()) return
-    api('me').then(setMe).catch(() => token.set(null)).finally(() => setBooting(false))
+    if (!configured || dev) return
+    sb.auth.getSession().then(({ data }) => (data.session ? api('me').then(setMe) : undefined)).catch(() => {}).finally(() => setBooting(false))
   }, [])
   useEffect(() => () => { game.current?.mp?.dispose() }, [])
 
@@ -62,14 +77,15 @@ export default function App() {
 
   const enter = (g: Game) => {
     const w = me!.world!, mine = w.members.find((m) => m.userId === me!.user.id)!, other = w.members.find((m) => m.userId !== me!.user.id) ?? null
-    g.setRig(new Humanoid(w.myRole!, mine.appearance ?? defaultLook(w.myRole!)))
+    g.mySlot = w.myRole === 'gf' ? 1 : 0
+    g.setRig(makeRig(w.myRole!, mine.appearance ?? defaultLook(w.myRole!)))
     const s = mine.state
-    if (s) g.teleport(s.x, s.z, s.yaw, s.po); else g.teleport(0, 0, 2.1)
-    const net = new Net(token.get()!), mp = new Multiplayer(g, net, other)
+    if (s) g.teleport(s.x, s.z, s.yaw, s.po === 'perch' ? 'stand' : s.po); else g.teleport(0, 0, 2.1)
+    const net = dev ? new LoopNet(mine, w.code) : new Net(me!), mp = new Multiplayer(g, net, dev ? null : other)
     mp.onNote = say
     mp.onPartner = (m, st) => setPartner(m ? { name: m.display, status: st } : null)
     net.onStatus = (s, why) => { setLink(s); if (why === 'kicked') say('Soothe is open somewhere else, so this window has gone quiet.') }
-    setPartner(other ? { name: other.display, status: other.status } : null)
+    setPartner(other ? { name: other.display, status: dev ? 'offline' : other.status } : null)
     g.mp = mp; setCoupled(true)
   }
 
@@ -78,6 +94,7 @@ export default function App() {
     const g = game.current!
     if (role && !solo) { enter(g); g.ctl.greet() } else g.ctl.greet()
   }
+  useEffect(() => { if (dev && ready && !started) begin() }) // dev shortcut: skip the welcome screen
   const mp = () => game.current?.mp
   const sit = partner?.name ?? 'them'
   const act = (fn: () => void) => () => { setQuiet(false); fn() }
@@ -129,8 +146,20 @@ export default function App() {
         </div>
       )}
 
+      {ui && (sw.near || sw.on) && (
+        <div className="absolute left-1/2 top-[24%] flex -translate-x-1/2 flex-col items-center gap-2" role="group" aria-label="Swing">
+          {sw.on ? <>
+            <button className="chip" onClick={() => game.current?.swingLeave()}>Get off the swing</button>
+            {sw.pal && <span className="rounded-full bg-cream/90 px-3 py-1 text-xs font-semibold text-moss">Swinging together</span>}
+          </> : <>
+            <button className="chip" onClick={act(() => game.current?.swingMount())}>Sit on the swing</button>
+            {sw.pal && <button className="chip" onClick={() => game.current?.swingPush()}>Give a push</button>}
+          </>}
+        </div>
+      )}
+
       {coupled && ui && together && (
-        <div className="absolute bottom-[10.5rem] right-3 flex flex-col items-end gap-2 sm:bottom-24 sm:right-6" role="group" aria-label="Together">
+        <div className="absolute bottom-[14.5rem] right-3 flex flex-col items-end gap-2 sm:bottom-24 sm:right-6" role="group" aria-label="Together">
           <button className="chip" onClick={() => mp()?.wave()}>Wave at {sit}</button>
           <button className="chip" onClick={() => mp()?.heart()}>Send a heart</button>
           <button className="chip" onClick={act(() => mp()?.hug())}>Give a hug</button>
@@ -147,6 +176,7 @@ export default function App() {
       )}
       {quiet && <p className="pointer-events-none absolute inset-x-0 bottom-5 text-center font-serif text-sm italic text-cream/90 [text-shadow:0_1px_8px_rgba(47,74,54,.7)]">Tap anywhere to come back</p>}
 
+      {started && <button aria-label="Back to the welcome screen" className="chip absolute bottom-4 right-4 z-20 !px-4" onClick={() => location.reload()}>← Back</button>}
       {!started && !booting && setup && <Onboarding me={me} onMe={setMe} onSolo={() => setSolo(true)} />}
       <div className={`absolute inset-0 grid place-items-center bg-[#2f4a36]/45 px-6 transition-opacity duration-[1400ms] ${started || setup || booting ? 'pointer-events-none opacity-0' : 'opacity-100'}`}>
         <div className="flex max-w-md flex-col items-center gap-5 text-center">

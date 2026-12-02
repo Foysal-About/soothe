@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { api, token, type Me } from '../net/client'
+import { api, configured, signOut, type Me } from '../net/client'
 import { PALETTE, STYLES, defaultLook, type Look, type Role } from '../three/humanoid'
 import { CharacterPreview } from './CharacterPreview'
 
@@ -29,17 +29,18 @@ function Auth({ onMe, onSolo }: { onMe: (m: Me) => void; onSolo: () => void }) {
     e.preventDefault(); setErr(''); setBusy(true)
     try {
       const m = await api(mode === 'up' ? 'register' : 'login', { name, password: pw, display: display || name })
-      token.set(m.token ?? null); onMe(m)
+      onMe(m)
     } catch (x) { setErr((x as Error).message) } finally { setBusy(false) }
   }
   return (
     <Card step={1} title={mode === 'up' ? 'Make a little home for two' : 'Welcome back'} sub={mode === 'up' ? 'First, an account of your own.' : 'Your world kept your place.'}>
       <form onSubmit={go} className="grid gap-3">
-        <div><label className={label} htmlFor="u">Your name</label><input id="u" className={field} value={name} onChange={(e) => setName(e.target.value)} autoComplete="username" autoCapitalize="none" required minLength={3} /></div>
+        <div><label className={label} htmlFor="u">Email</label><input id="u" type="email" className={field} value={name} onChange={(e) => setName(e.target.value)} autoComplete="email" autoCapitalize="none" required /></div>
         {mode === 'up' && <div><label className={label} htmlFor="d">What should they call you?</label><input id="d" className={field} value={display} onChange={(e) => setDisplay(e.target.value)} maxLength={24} placeholder="Optional" /></div>}
         <div><label className={label} htmlFor="p">Password</label><input id="p" type="password" className={field} value={pw} onChange={(e) => setPw(e.target.value)} autoComplete={mode === 'up' ? 'new-password' : 'current-password'} required minLength={8} /></div>
+        {!configured && <Err e="This build has no Supabase keys yet. Add them to .env.local and restart." />}
         <Err e={err} />
-        <button className="cta mt-1 w-full" disabled={busy}>{busy ? 'One moment…' : mode === 'up' ? 'Create account' : 'Sign in'}</button>
+        <button className="cta mt-1 w-full" disabled={busy || !configured}>{busy ? 'One moment…' : mode === 'up' ? 'Create account' : 'Sign in'}</button>
       </form>
       <div className="flex items-center justify-between text-sm text-moss/75">
         <button className="underline underline-offset-4" onClick={() => { setMode(mode === 'up' ? 'in' : 'up'); setErr('') }}>{mode === 'up' ? 'I already have an account' : 'Create an account'}</button>
@@ -63,7 +64,7 @@ function WorldStep({ me, onMe }: { me: Me; onMe: (m: Me) => void }) {
         <Err e={err} />
         <button className="chip w-full" disabled={busy || code.trim().length < 4}>Join their world</button>
       </form>
-      <button className="text-sm text-moss/60 underline underline-offset-4" onClick={() => { token.set(null); location.reload() }}>Sign out</button>
+      <button className="text-sm text-moss/60 underline underline-offset-4" onClick={() => { signOut().finally(() => location.reload()) }}>Sign out</button>
     </Card>
   )
 }

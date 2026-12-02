@@ -1,0 +1,102 @@
+// Runs the real migration inside an in-memory Postgres (PGlite) with a stubbed Supabase auth/realtime layer.
+// Run: node --test supabase/sql.test.mjs
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import { PGlite } from '@electric-sql/pglite'
+
+const db = new PGlite()
+await db.exec(`
+  create role anon nologin; create role authenticated nologin;
+  create schema auth; create schema realtime;
+  create table auth.users (id uuid primary key default gen_random_uuid(), email text, raw_user_meta_data jsonb default '{}');
+  create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
+  create table realtime.messages (id serial primary key);
+  create function realtime.topic() returns text language sql stable as $$ select current_setting('realtime.topic', true) $$;
+  grant usage on schema public, auth, realtime to anon, authenticated;
+  alter table realtime.messages enable row level security; grant select, insert on realtime.messages to authenticated;
+`)
+await db.exec(fs.readFileSync(new URL('./migrations/0001_soothe.sql', import.meta.url), 'utf8'))
+
+const user = async (email, display) => (await db.query(`insert into auth.users (email, raw_user_meta_data) values ($1, $2) returning id`, [email, { display }])).rows[0].id
+// call a function as a signed-in user, the way PostgREST does (role + jwt sub)
+const as = async (uid, sql, params = [], role = 'authenticated') => {
+  await db.exec(`set role ${role}; select set_config('request.jwt.claim.sub', '${uid ?? ''}', false)`)
+  try { return (await db.query(sql, params)).rows } finally { await db.exec('reset role') }
+}
+const rpc = async (uid, fn, ...args) => (await as(uid, `select public.${fn}(${args.map((_, i) => `$${i + 1}`).join(',')}) as r`, args))[0].r
+const bad = async (p, re) => assert.rejects(p, (e) => re.test(e.message))
+const look = (role) => ({ hair: role === 'bf' ? 'short' : 'long', top: 'tee', bottom: 'jeans', skin: '#e8b898', hairColor: '#4a3020', topColor: '#88aacc', bottomColor: '#445566', shoeColor: '#ffffff' })
+
+let A, B, C, code
+test('profiles, worlds, two-member limit, roles', async () => {
+  A = await user('alex@x.io', 'Alex'); B = await user('bea@x.io', 'Bea'); C = await user('carl@x.io', 'Carl')
+  assert.equal((await db.query('select display from public.profiles where id = $1', [A])).rows[0].display, 'Alex', 'trigger made a profile')
+  await bad(as(null, 'select public.my_world()'), /sign in/)
+
+  const w = await rpc(A, 'create_world'); code = w.code
+  assert.match(code, /^SOOTHE-[A-HJKMNP-Z2-9]{6}$/)
+  await bad(rpc(A, 'create_world'), /already part/)
+  assert.match((await rpc(B, 'join_world', 'SOOTHE-ZZZZZZ')).error, /couldn't open/)
+  assert.equal((await rpc(B, 'join_world', code.toLowerCase())).members.length, 2, 'lowercase code works')
+  assert.match((await rpc(C, 'join_world', code)).error, /couldn't open/) // third person: same answer as unknown code
+
+  assert.equal((await rpc(A, 'set_role', 'bf', look('bf'))).my_role, 'bf')
+  await bad(rpc(B, 'set_role', 'bf', look('bf')), /already taken/)   // duplicate role
+  await bad(rpc(B, 'set_role', 'gf', look('bf')), /not available/)   // bf hair on a gf
+  await bad(rpc(B, 'set_role', 'gf', { ...look('gf'), skin: 'red' }), /not available/)
+  const w2 = await rpc(B, 'set_role', 'gf', look('gf'))
+  assert.equal(w2.members.find((m) => m.role === 'bf').display, 'Alex')
+  await bad(rpc(B, 'set_role', 'gf', look('gf')), /already chosen/)
+})
+
+test('rate limit on joining', async () => {
+  const D = await user('dan@x.io', 'Dan')
+  for (let i = 0; i < 6; i++) assert.match((await rpc(D, 'join_world', 'SOOTHE-AAAAAA')).error, /couldn't open/)
+  assert.match((await rpc(D, 'join_world', 'SOOTHE-AAAAAA')).error, /Too many/)
+})
+
+test('browser can not touch tables directly', async () => {
+  await bad(as(A, 'select * from public.members'), /permission denied/)
+  await bad(as(A, `update public.members set role = 'gf' where true`), /permission denied/)
+  await bad(as(A, 'select * from public.worlds'), /permission denied/)
+  await bad(as(null, 'select public.my_world_id()', [], 'anon'), /permission denied/)
+  await bad(as(null, 'select public.my_world()', [], 'anon'), /permission denied/)
+  await bad(as(A, 'select public.need_user()'), /permission denied/)
+})
+
+test('state is clamped, persisted, and visible to the partner only', async () => {
+  await rpc(A, 'save_state', { x: 12.5, y: 0.2, z: -30, yaw: 1.2, po: 'sit' })
+  assert.deepEqual((await rpc(B, 'my_world')).members.find((m) => m.role === 'bf').last_state, { x: 12.5, y: 0.2, z: -30, yaw: 1.2, po: 'sit' })
+  await rpc(A, 'save_state', { x: 99999, y: 0, z: 0, yaw: 0, po: 'fly' })
+  const s = (await rpc(A, 'my_world')).members.find((m) => m.role === 'bf').last_state
+  assert.equal(s.x, 400); assert.equal(s.po, 'stand')
+  await rpc(A, 'save_state', { x: 'oops' }) // garbage ignored, no error, no change
+  assert.equal((await rpc(A, 'my_world')).members.find((m) => m.role === 'bf').last_state.x, 400)
+  const C2 = await user('eve@x.io', 'Eve')
+  assert.equal(await rpc(C2, 'create_world').then((w) => w.members.length), 1) // a different couple sees none of this
+})
+
+test('realtime policy: only your own world topic', async () => {
+  const wid = (await rpc(A, 'my_world')).id
+  const can = async (uid, topic, op) => {
+    await db.exec(`select set_config('realtime.topic', '${topic}', false)`)
+    return (await as(uid, `select count(*)::int as n from (select 1 from realtime.messages limit 1) s`)).length >= 0 && op
+  }
+  void can
+  await db.exec(`insert into realtime.messages default values`)
+  const read = async (uid, topic) => { await db.exec(`select set_config('realtime.topic', '${topic}', false)`); return (await as(uid, 'select count(*)::int as n from realtime.messages'))[0].n }
+  assert.equal(await read(A, `world:${wid}`), 1, 'member A can listen')
+  assert.equal(await read(B, `world:${wid}`), 1, 'member B can listen')
+  assert.equal(await read(C, `world:${wid}`), 0, 'outsider C cannot')
+  assert.equal(await read(A, `world:${crypto.randomUUID()}`), 0, 'other topic denied')
+})
+
+test('leave before choosing a role, and codes are unique', async () => {
+  const E = await user('fay@x.io', 'Fay'), w = await rpc(E, 'create_world')
+  assert.equal(await rpc(E, 'leave_world'), null)
+  assert.equal((await db.query('select count(*)::int n from public.worlds where code = $1', [w.code])).rows[0].n, 0, 'empty world removed')
+  await bad(rpc(A, 'leave_world'), /only leave before/)
+  const codes = new Set(); for (let i = 0; i < 200; i++) codes.add((await db.query('select public.new_world_code() c')).rows[0].c)
+  assert.equal(codes.size, 200)
+})

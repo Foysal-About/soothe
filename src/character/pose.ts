@@ -1,4 +1,4 @@
-export type Posture = 'stand' | 'crouch' | 'sit' | 'lie'
+export type Posture = 'stand' | 'crouch' | 'sit' | 'lie' | 'perch'
 
 /** Every animatable joint / expression value. Angles in degrees; 0 = limb hanging down, negative = forward. */
 export const KEYS = [
@@ -19,6 +19,8 @@ export const POSTURES: Record<Posture, Pose> = {
   stand: base,
   crouch: { ...base, torso: 14, head: -8, shL: -35, elL: -30, shR: -35, elR: -30, hipL: -58, kneeL: 105, hipR: -62, kneeR: 108 },
   sit: { ...base, torso: -3, head: 2, shL: 28, elL: -6, shR: 22, elR: -10, hipL: -88, kneeL: 10, hipR: -80, kneeR: 16, smile: 0.7 },
+  // sitting on a seat (swing, bench): thighs level, shins hanging, hands on the ropes
+  perch: { ...base, torso: -2, head: 2, shL: -34, elL: -48, shR: -34, elR: -48, hipL: -88, kneeL: 92, hipR: -88, kneeR: 92, smile: 0.8, blush: 0.6 },
   lie: { ...base, lift: 13, torso: -90, head: 6, shL: 4, elL: -8, shR: 172, elR: -34, hipL: -92, kneeL: 4, hipR: -86, kneeR: 8, arc: -1, smile: 0.7, front: 0 },
 }
 
@@ -84,4 +86,10 @@ export function applyEmote(p: Pose, name: string, t: number, d: number) {
   }
 }
 
+/** legs pump with the swing: shins kick out going forward, tuck going back */
+export function applySwingLegs(p: Pose, vel: number, angle: number) {
+  const k = Math.max(-1, Math.min(1, vel * 1.7)) // + = travelling backward
+  p.kneeL = p.kneeR = 62 + 38 * k; p.hipL = p.hipR = -80 - 8 * k
+  p.torso += -3 + angle * 8; p.head += -angle * 6
+}
 export const lerp = (a: number, b: number, t: number) => a + (b - a) * t

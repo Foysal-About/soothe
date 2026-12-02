@@ -6,9 +6,11 @@ import { Controller, type Events } from './controller'
 import { POSTURES } from '../character/pose'
 import { rng } from './noise'
 import { HORIZON, SUN_DIR, ZENITH, buildSky } from './sky'
-import { WORLD, buildTerrain, height, waterDepth } from './terrain'
+import { WORLD, buildTerrain, height, waterDepth, waterLevel } from './terrain'
 import { buildVegetation, windU, type Quality } from './vegetation'
 import { buildWater } from './water'
+import { Swing } from './swing'
+import { buildNature, loadNature } from './nature'
 
 const FOG = 0.0034
 
@@ -19,13 +21,18 @@ export class Game {
   readonly ctl = new Controller()
   private avatar: Rig = new Avatar()
   mp: Multiplayer | null = null
+  readonly swing = new Swing()
+  mySlot = 0 // bf 0, gf 1: which end of the plank is theirs
   private sun = new THREE.DirectionalLight('#ffe1b0', 2.3)
   private water; private sky; private veg
   private butterflies: { g: THREE.Group; w: THREE.Mesh[]; a: number; b: number; sp: number; anchor: THREE.Vector3 }[] = []
+  private leaves!: THREE.InstancedMesh
+  private leafState: { x: number; y: number; z: number; a: number; s: number; p: number }[] = []
   private pollen: THREE.Points
   private hearts: { s: THREE.Sprite; t: number }[] = []
   private heartTex: THREE.Texture
   private raf = 0; private last = performance.now(); private disposed = false
+  private camD = 5; private camOrigin = new THREE.Vector3(); private camDir = new THREE.Vector3()
   private ray = new THREE.Raycaster(); private tmp = new THREE.Vector3()
 
   // input state
@@ -60,8 +67,10 @@ export class Game {
     const terrain = new THREE.Mesh(buildTerrain(mobile ? 200 : 280), new THREE.MeshLambertMaterial({ vertexColors: true }))
     terrain.receiveShadow = true; this.scene.add(terrain)
     this.veg = buildVegetation(q); this.scene.add(this.veg.group)
+    // the real plant models arrive a moment later and replace the low-poly stand-ins near the player
+    loadNature().then((A) => { if (!this.disposed) this.veg.nature = buildNature(this.veg, A, q, mobile) }).catch((e) => console.warn('nature models failed to load', e))
     this.water = buildWater(SUN_DIR, HORIZON, ZENITH, FOG); this.scene.add(this.water.group)
-    this.scene.add(this.avatar.root)
+    this.scene.add(this.avatar.root, this.swing.group)
 
     this.scene.add(new THREE.HemisphereLight('#cfe6ff', '#86a85a', 1.7))
     this.sun.position.copy(SUN_DIR).multiplyScalar(70)
@@ -87,13 +96,18 @@ export class Game {
     const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.BufferAttribute(pp, 3))
     this.pollen = new THREE.Points(pg, new THREE.PointsMaterial({ color: '#fff3b0', size: 0.07, transparent: true, opacity: 0.85, depthWrite: false, fog: false }))
     this.pollen.frustumCulled = false; this.scene.add(this.pollen)
+    // a few leaves drifting down on the wind
+    const leafGeo = new THREE.PlaneGeometry(0.11, 0.07), LN = mobile ? 24 : 48
+    this.leaves = new THREE.InstancedMesh(leafGeo, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, color: '#ffffff' }), LN); this.leaves.frustumCulled = false
+    const lc = new THREE.Color(); for (let i = 0; i < LN; i++) { this.leaves.setColorAt(i, lc.set(['#d9a441', '#c9772f', '#8fb83d', '#e0b84f'][i % 4])); this.leafState.push({ x: (R() - 0.5) * 40, y: R() * 9, z: (R() - 0.5) * 40, a: R() * 6.28, s: 0.5 + R(), p: R() * 6.28 }) }
+    this.scene.add(this.leaves)
     const hc = document.createElement('canvas'); hc.width = hc.height = 64
     const hx = hc.getContext('2d')!; hx.fillStyle = '#f56f92'; hx.beginPath(); hx.moveTo(32, 54); hx.bezierCurveTo(2, 32, 10, 6, 32, 20); hx.bezierCurveTo(54, 6, 62, 32, 32, 54); hx.fill()
     this.heartTex = new THREE.CanvasTexture(hc); this.heartTex.colorSpace = THREE.SRGBColorSpace
 
     this.ctl.yaw = this.ctl.faceYaw = 2.1
-    this.ctl.solids = this.veg.solids; this.ctl.bigTrees = this.veg.bigTrees
-    this.ctl.ev = { ...ev, ripple: (x, z, s) => { this.water.ripple(x, z, s); ev.ripple?.(x, z, s) }, heart: (p) => { this.spawnHeart(p); ev.heart?.(p) } }
+    this.ctl.solids = [...this.veg.solids, this.swing.solid]; this.ctl.swing = this.swing; this.ctl.bigTrees = this.veg.bigTrees
+    this.ctl.ev = { ...ev, splash: (x, z) => { this.water.ripple(x, z, 1.8); setTimeout(() => this.water.ripple(x, z, 1.2), 160) }, ripple: (x, z, s) => { this.water.ripple(x, z, s); ev.ripple?.(x, z, s) }, heart: (p) => { this.spawnHeart(p); ev.heart?.(p) } }
 
     this.bind()
     this.resize()
@@ -157,7 +171,7 @@ export class Game {
   /** swap the player's body (e.g. Momo -> the chosen BF/GF character) */
   setRig(rig: Rig) {
     this.scene.remove(this.avatar.root); (this.avatar as { dispose?: () => void }).dispose?.()
-    this.avatar = rig; this.scene.add(rig.root)
+    this.avatar = rig; this.scene.add(rig.root); this.ctl.legLen = rig.legLen
   }
   /** place the player instantly (used to restore the saved position) */
   teleport(x: number, z: number, yaw: number, posture: 'stand' | 'crouch' | 'sit' | 'lie' = 'stand') {
@@ -165,6 +179,12 @@ export class Game {
     c.pos.set(x, height(x, z), z); c.yaw = c.faceYaw = yaw; c.posture = posture; Object.assign(c.pose, POSTURES[posture])
     this.yaw = this.camYaw = yaw; this.pivot.set(x, c.pos.y + 1, z)
   }
+  ripple(x: number, z: number, s = 1) { this.water.ripple(x, z, s) }
+  /** what the contextual menu can offer right now */
+  swingNear() { return this.ctl.pos.distanceTo(this.tmp.set(this.swing.group.position.x, this.ctl.pos.y, this.swing.group.position.z)) < 6 }
+  swingMount() { this.ctl.mountSwing(this.mySlot); this.mp?.sendNow() }
+  swingLeave() { this.ctl.leaveSwing() }
+  swingPush() { this.swing.push(); this.mp?.emit('push') }
   spawnHeart(p: THREE.Vector3) {
     for (let i = 0; i < 3; i++) {
       const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.heartTex, transparent: true, depthWrite: false, fog: false }))
@@ -175,7 +195,7 @@ export class Game {
   /* ---------------- frame ---------------- */
   private loop = (now: number) => {
     if (this.disposed) return
-    const dt = Math.min(0.05, (now - this.last) / 1000); this.last = now
+    const dt = Math.max(1e-4, Math.min(0.05, (now - this.last) / 1000)); this.last = now
     this.step(dt, now / 1000)
     this.renderer.render(this.scene, this.camera)
     this.raf = requestAnimationFrame(this.loop)
@@ -200,13 +220,18 @@ export class Game {
     // smooth camera angles, then drive the avatar relative to them
     this.camYaw += (this.yaw - this.camYaw) * (1 - Math.exp(-dt * 16)); this.camPitch += (this.pitch - this.camPitch) * (1 - Math.exp(-dt * 16))
     this.ctl.butterflies = this.butterflies.map((b) => b.g.position)
+    this.ctl.legLen = this.avatar.legLen
     const frame = this.ctl.update(dt, { x: ix, y: iy, run: this.keys.has('shift') || (!this.keys.size && l > 0.93) }, this.camYaw)
-    this.avatar.root.position.copy(this.ctl.pos); this.avatar.root.rotation.y = this.ctl.yaw
+    this.avatar.root.rotation.order = 'YXZ'
+    this.avatar.root.position.copy(this.ctl.pos); this.avatar.root.rotation.y = this.ctl.yaw; this.avatar.root.rotation.x = this.ctl.tilt
     this.avatar.apply(frame)
     this.mp?.update(dt)
+    this.swing.riders = (this.ctl.seat ? 1 : 0) + (this.mp?.remoteSeated ? 1 : 0)
+    this.swing.update(dt, t)
 
     // shallow-water wading leaves ripples
-    if (this.ctl.inWater && this.ctl.moving && Math.floor(t * 3) !== Math.floor((t - dt) * 3)) this.water.ripple(this.ctl.pos.x, this.ctl.pos.z, 0.7)
+    if (this.ctl.swimming) { const f = this.ctl.moving || this.ctl.speed > 0.3 ? 4 : 1.2; if (Math.floor(t * f) !== Math.floor((t - dt) * f)) this.water.ripple(this.ctl.pos.x, this.ctl.pos.z, f > 2 ? 0.9 : 0.5) }
+    else if (this.ctl.inWater && this.ctl.moving && Math.floor(t * 3) !== Math.floor((t - dt) * 3)) this.water.ripple(this.ctl.pos.x, this.ctl.pos.z, 0.7)
 
     // third-person orbit camera behind the shoulder
     const cs = this.avatar.height > 1.3 ? 1.4 : 1
@@ -215,8 +240,35 @@ export class Game {
     const cy = Math.cos(this.camPitch), dir = new THREE.Vector3(Math.sin(this.camYaw) * cy, -Math.sin(this.camPitch), Math.cos(this.camYaw) * cy)
     const right = new THREE.Vector3(-Math.cos(this.camYaw), 0, Math.sin(this.camYaw))
     const d = this.dist * (this.ctl.posture === 'lie' ? 0.8 : 1) * (cs > 1 ? 1.25 : 1)
-    this.camera.position.copy(this.pivot).addScaledVector(dir, -d).addScaledVector(right, -0.45 * cs) // over-the-shoulder
-    const floor = height(this.camera.position.x, this.camera.position.z) + 0.55
+    // over-the-shoulder, but never inside a trunk, the leaves, or the ground: shorten the boom fast, let it out slowly
+    const o = this.camOrigin.copy(this.pivot).addScaledVector(right, -0.45 * cs), u = this.camDir.copy(dir).negate()
+    let hit = d
+    const near = (x: number, z: number, r: number) => (x - o.x) ** 2 + (z - o.z) ** 2 < (d + r + 1) ** 2
+    const sphere = (c: { x: number; y: number; z: number; r: number }) => {
+      const ox = o.x - c.x, oy = o.y - c.y, oz = o.z - c.z, b = ox * u.x + oy * u.y + oz * u.z, cc = ox * ox + oy * oy + oz * oz - c.r * c.r
+      if (cc < 0) return // the player is already inside this foliage: nothing to avoid
+      const disc = b * b - cc; if (disc < 0) return
+      const t = -b - Math.sqrt(disc); if (t > 0 && t < hit) hit = t
+    }
+    for (const c of this.veg.canopies) if (near(c.x, c.z, c.r)) sphere(c)
+    for (const c of this.swing.canopySpheres()) sphere(c)
+    for (const s of [...this.veg.solids, this.swing.solid]) { // trunks: vertical cylinders, 2D segment-circle test
+      if (!near(s.x, s.z, s.r)) continue
+      const ux = u.x, uz = u.z, a = ux * ux + uz * uz; if (a < 1e-6) continue
+      const ox = o.x - s.x, oz = o.z - s.z, b = ox * ux + oz * uz, cc = ox * ox + oz * oz - (s.r + 0.2) ** 2
+      if (cc < 0) continue
+      const disc = b * b - a * cc; if (disc < 0) continue
+      const t = (-b - Math.sqrt(disc)) / a
+      if (t > 0 && t < hit && o.y + u.y * t < height(s.x, s.z) + 4.5) hit = t
+    }
+    for (let i = 1; i <= 10; i++) { // terrain along the boom
+      const t = (d * i) / 10, px = o.x + u.x * t, pz = o.z + u.z * t
+      if (o.y + u.y * t < Math.max(height(px, pz), waterLevel(px, pz)) + 0.3) { hit = Math.min(hit, t - d / 10); break }
+    }
+    const want = Math.max(1.0, Math.min(d, hit - 0.3))
+    this.camD = want < this.camD ? this.camD + (want - this.camD) * (1 - Math.exp(-dt * 14)) : this.camD + (want - this.camD) * (1 - Math.exp(-dt * 1.8))
+    this.camera.position.copy(o).addScaledVector(u, this.camD)
+    const floor = Math.max(height(this.camera.position.x, this.camera.position.z), waterLevel(this.camera.position.x, this.camera.position.z)) + 0.45 // never dips under the water
     if (this.camera.position.y < floor) this.camera.position.y = floor
     this.camera.lookAt(this.pivot.x - right.x * 0.45 * cs, this.pivot.y + 0.1, this.pivot.z - right.z * 0.45 * cs)
 
@@ -242,6 +294,15 @@ export class Game {
       const f = Math.sin(t * 22 + i) * 0.9
       b.w[0].rotation.z = f; b.w[1].rotation.z = -f
     })
+    // falling leaves: they fall slowly, drift with the gust and tumble, then restart above the player
+    { const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), sc = new THREE.Vector3(1, 1, 1), pp = new THREE.Vector3(), gust = windU.uWind.value, P = this.ctl.pos
+      this.leafState.forEach((l, i) => { // l is a WORLD position
+        l.y -= (0.35 + 0.25 * l.s) * dt; l.x += (0.5 + gust * 1.6) * l.s * dt + Math.sin(t * 0.9 + l.p) * 0.3 * dt; l.z += Math.cos(t * 0.7 + l.p) * 0.35 * dt; l.a += dt * (1.5 + l.s)
+        if (l.y < height(l.x, l.z) + 0.05 || Math.hypot(l.x - P.x, l.z - P.z) > 22) { l.x = P.x + (Math.random() - 0.5) * 36; l.z = P.z + (Math.random() - 0.5) * 36; l.y = Math.max(P.y, height(l.x, l.z)) + 5 + Math.random() * 4 }
+        pp.set(l.x, l.y, l.z); e.set(Math.sin(l.a) * 1.2, l.a, Math.cos(l.a * 0.8)); q.setFromEuler(e)
+        m4.compose(pp, q, sc); this.leaves.setMatrixAt(i, m4)
+      })
+      this.leaves.instanceMatrix.needsUpdate = true }
     // drifting pollen
     const pa = this.pollen.geometry.attributes.position as THREE.BufferAttribute
     for (let i = 0; i < pa.count; i++) {

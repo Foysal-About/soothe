@@ -1,0 +1,330 @@
+import * as THREE from 'three'
+import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js'
+import type { AvatarFrame } from './avatar'
+import type { Look, Rig, Role } from './humanoid'
+import { assets, loadAssets } from './models'
+
+// A skinned human driven by real animation clips. Code only decides *which* clip, how fast (from the real ground
+// speed, so feet stay planted), and how they blend. Clothes are shells cut from the body mesh, skinned to the same bones.
+
+const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v))
+const sstep = (e0: number, e1: number, x: number) => { const t = clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t) }
+const damp = (a: number, b: number, k: number, dt: number) => a + (b - a) * (1 - Math.exp(-k * dt))
+
+// metres travelled per clip cycle (measured from the root-motion version of each clip)
+const STRIDE = { walk: 1.3, jog: 5.0, sprint: 5.5, swim: 2.9, crouch: 1.5 }
+const HAIR: Record<string, string> = {
+  short: 'Hair_Buzzed', quiff: 'Hair_SimpleParted', curly: 'Hair_SimpleParted', messy: 'Hair_Buzzed',
+  long: 'Hair_Long', ponytail: 'Hair_Long', bob: 'Hair_BuzzedFemale', bun: 'Hair_Buns',
+}
+const REF_SKIN = { bf: new THREE.Color('#9c6e4e'), gf: new THREE.Color('#a37351') }, REF_HAIR = new THREE.Color('#8f908d') // average colour of each base texture
+const tint = (target: string, ref: THREE.Color) => { const t = new THREE.Color(target); return new THREE.Color(clamp(t.r / ref.r, 0, 2.6), clamp(t.g / ref.g, 0, 2.6), clamp(t.b / ref.b, 0, 2.6)) }
+
+const TORSO = new Set(['spine_01', 'spine_02', 'spine_03', 'clavicle_l', 'clavicle_r'])
+const isLeg = (b: string) => /^(thigh|calf)_/.test(b)
+
+interface Cloth { smooth?: number; hem?: number; filter: (c: { y: number; bone: string; d: number; side: number; r: number }) => boolean; offset: number; color: string; rough?: number }
+
+export class SkinnedHuman implements Rig {
+  root = new THREE.Group()
+  headWorld = new THREE.Vector3()
+  height: number
+  legLen = 0.93
+  terrain = true
+  walkIK = false
+  ready = false
+  private model!: THREE.Object3D
+  private mixer!: THREE.AnimationMixer
+  private acts = new Map<string, THREE.AnimationAction>()
+  private w = new Map<string, number>()      // smoothed clip weights
+  private bones = new Map<string, THREE.Bone>()
+  private rest = new Map<string, THREE.Quaternion>()
+  private fingers: THREE.Bone[] = []
+  private cycle = 0                           // shared locomotion phase 0..1, so walk and jog blend foot-to-foot
+  private tSit = 0; private tLie = 0; private tCrouch = 0
+  private clock = 0
+  private emoteN = ''; private emoteSpring = 0
+  private look = { yaw: 0, pitch: 0 }
+  private role: Role; private lk: Look
+  private scale: number
+  private tmpQ = new THREE.Quaternion(); private tmpV = new THREE.Vector3(); private tmpV2 = new THREE.Vector3(); private tmpQ2 = new THREE.Quaternion()
+  private pelvisSit = 0.5
+
+  constructor(role: Role, look: Look) {
+    this.role = role; this.lk = look
+    this.scale = role === 'gf' ? 0.955 : 1
+    this.height = role === 'gf' ? 1.69 : 1.8
+    this.root.scale.setScalar(this.scale)
+    if (assets) this.build(); else void loadAssets().then(() => this.build())
+  }
+
+  private build() {
+    const A = assets!, src = this.role === 'gf' ? A.female : A.male
+    this.model = cloneSkinned(src.scene)
+    this.model.traverse((o) => {
+      if ((o as THREE.Bone).isBone) { this.bones.set(o.name, o as THREE.Bone); if (/^(index|middle|ring|pinky|thumb)_0[1-3]_/.test(o.name)) this.fingers.push(o as THREE.Bone) }
+      const m = o as THREE.Mesh
+      if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; m.material = (m.material as THREE.Material).clone() }
+    })
+    this.model.updateMatrixWorld(true)
+    this.bones.forEach((b, n) => this.rest.set(n, b.quaternion.clone()))
+
+    let body: THREE.SkinnedMesh | null = null
+    this.model.traverse((o) => {
+      const m = o as THREE.SkinnedMesh
+      if (m.isSkinnedMesh && /superhero/i.test(m.name)) body = m
+    })
+    if (body) {
+      const b = body as THREE.SkinnedMesh
+      ;(b.material as THREE.MeshStandardMaterial).color.copy(tint(this.lk.skin, REF_SKIN[this.role]))
+      this.dress(b)
+    }
+    this.addHair()
+    this.root.add(this.model)
+
+    this.mixer = new THREE.AnimationMixer(this.model)
+    for (const [n, clip] of Object.entries(A.clips)) {
+      const a = this.mixer.clipAction(clip); a.play(); a.paused = false; a.setEffectiveWeight(0); a.setEffectiveTimeScale(0); this.acts.set(n, a)
+    }
+    // pelvis height in the seated pose decides where the rig sits on a plank (see Controller.legLen)
+    this.acts.get('Sitting_Idle_Loop')!.setEffectiveWeight(1); this.acts.get('Sitting_Idle_Loop')!.time = 0; this.mixer.update(0)
+    this.model.updateMatrixWorld(true)
+    const pe = this.bones.get('pelvis')!; this.pelvisSit = pe.getWorldPosition(new THREE.Vector3()).y
+    this.acts.get('Sitting_Idle_Loop')!.setEffectiveWeight(0)
+    this.legLen = this.pelvisSit * 2 * this.scale
+    this.ready = true
+  }
+
+  /* ---------------- clothes cut from the body mesh ---------------- */
+  private dress(body: THREE.SkinnedMesh) {
+    const L = this.lk, gf = this.role === 'gf'
+    const wp = (n: string) => this.bones.get(n)!.getWorldPosition(new THREE.Vector3())
+    const pelvisY = wp('pelvis').y, neckY = wp('neck_01').y, kneeY = wp('calf_l').y, ankleY = wp('foot_l').y
+    const shoulderL = wp('upperarm_l'), shoulderR = wp('upperarm_r')
+    const sleeveLen = L.top === 'tee' ? 0.17 : 0.8
+    const top: Cloth = {
+      color: L.topColor, offset: L.top === 'tee' ? 0.022 : gf ? 0.046 : 0.04, rough: 0.92, smooth: gf ? 16 : 12, hem: pelvisY + 0.0,
+      filter: (c) => {
+        const arm = /^(upperarm|lowerarm)_/.test(c.bone)
+        if (arm) return c.d < sleeveLen
+        if (c.bone === 'neck_01') return c.y < neckY + 0.02 && c.r > 0.085 // trapezius slope, but not the neck itself
+        return TORSO.has(c.bone) || (c.bone === 'pelvis' && c.y > pelvisY - 0.03) ? c.y > pelvisY + 0.0 && c.y < neckY + 0.04 : false
+      },
+    }
+    const bottom: Cloth = {
+      color: L.bottomColor, offset: L.bottom === 'jeans' ? 0.02 : 0.012, rough: 0.85, smooth: 3, hem: L.bottom === 'skirt' ? pelvisY - (gf ? 0.26 : 0.3) : L.bottom === 'shorts' ? kneeY + 0.1 : ankleY + 0.07,
+      filter: (c) => {
+        if (L.bottom === 'skirt') return (c.bone === 'pelvis' || /^thigh_/.test(c.bone)) && c.y < pelvisY + 0.2 && c.y > pelvisY - (gf ? 0.26 : 0.3)
+        const base = c.bone === 'pelvis' || isLeg(c.bone) || /^foot_/.test(c.bone)
+        if (!base || c.y > pelvisY + 0.2) return false
+        return L.bottom === 'shorts' ? c.y > kneeY + 0.1 : c.y > ankleY + 0.07
+      },
+    }
+    const shoes: Cloth = { color: L.shoeColor, offset: 0.012, rough: 0.7, filter: (c) => /^(foot|ball)_/.test(c.bone) && c.y < ankleY + 0.075 }
+    const cut = (spec: Cloth, extra?: number) => {
+      const g = body.geometry, pos = g.attributes.position, nor = g.attributes.normal, uv = g.attributes.uv
+      const si = g.attributes.skinIndex, sw = g.attributes.skinWeight, ix = g.index!
+      const names = body.skeleton.bones.map((b) => b.name)
+      const keep = new Int32Array(pos.count), v = new THREE.Vector3()
+      for (let i = 0; i < pos.count; i++) {
+        let best = 0, bw = -1
+        for (let k = 0; k < 4; k++) { const w = sw.getComponent(i, k); if (w > bw) { bw = w; best = si.getComponent(i, k) } }
+        const bone = names[best]
+        v.fromBufferAttribute(pos, i).applyMatrix4(body.matrixWorld)
+        const side = bone.endsWith('_r') ? shoulderR : shoulderL
+        keep[i] = spec.filter({ y: v.y, bone, d: v.distanceTo(side), side: bone.endsWith('_r') ? 1 : 0, r: Math.hypot(v.x, v.z) }) ? 1 : 0
+      }
+      const idx: number[] = [], remap = new Map<number, number>(), P: number[] = [], N: number[] = [], U: number[] = [], SI: number[] = [], SW: number[] = [], O: number[] = [], WY: number[] = []
+      const take = (i: number) => {
+        let r = remap.get(i); if (r !== undefined) return r
+        r = P.length / 3; remap.set(i, r)
+        const o = spec.offset + (extra ?? 0)
+        P.push(pos.getX(i) + nor.getX(i) * o, pos.getY(i) + nor.getY(i) * o, pos.getZ(i) + nor.getZ(i) * o)
+        N.push(nor.getX(i), nor.getY(i), nor.getZ(i)); U.push(uv.getX(i), uv.getY(i)); O.push(pos.getX(i), pos.getY(i), pos.getZ(i)); WY.push(v.fromBufferAttribute(pos, i).applyMatrix4(body.matrixWorld).y)
+        for (let k = 0; k < 4; k++) { SI.push(si.getComponent(i, k)); SW.push(sw.getComponent(i, k)) }
+        return r
+      }
+      for (let t = 0; t < ix.count; t += 3) {
+        const a = ix.getX(t), b = ix.getX(t + 1), c = ix.getX(t + 2)
+        if (keep[a] && keep[b] && keep[c]) idx.push(take(a), take(b), take(c))
+      }
+      if (!idx.length) return
+      // shape the shell: straight hem, and a soft silhouette instead of the muscle contours of the body underneath
+      const nv = P.length / 3, nb: number[][] = Array.from({ length: nv }, () => []), edge = new Map<string, number>()
+      for (let t = 0; t < idx.length; t += 3) for (let e = 0; e < 3; e++) {
+        const a = idx[t + e], b = idx[t + (e + 1) % 3]; nb[a].push(b); nb[b].push(a)
+        const key = a < b ? `${a}_${b}` : `${b}_${a}`; edge.set(key, (edge.get(key) ?? 0) + 1)
+      }
+      const border = new Uint8Array(nv); edge.forEach((n, k) => { if (n === 1) { const [a, b] = k.split('_').map(Number); border[a] = border[b] = 1 } })
+      const so = Math.min(0.014, spec.offset * 0.5), sc = body.matrixWorld.elements[5] || 1
+      for (let it = 0; it < (spec.smooth ?? 0); it++) {
+        const Q = P.slice()
+        for (let i = 0; i < nv; i++) {
+          if (border[i] || !nb[i].length) continue
+          let x = 0, y = 0, z = 0; for (const j of nb[i]) { x += P[j * 3]; y += P[j * 3 + 1]; z += P[j * 3 + 2] }
+          const k = nb[i].length; Q[i * 3] = P[i * 3] * 0.35 + (x / k) * 0.65; Q[i * 3 + 1] = P[i * 3 + 1] * 0.35 + (y / k) * 0.65; Q[i * 3 + 2] = P[i * 3 + 2] * 0.35 + (z / k) * 0.65
+          const d = (Q[i * 3] - O[i * 3]) * N[i * 3] + (Q[i * 3 + 1] - O[i * 3 + 1]) * N[i * 3 + 1] + (Q[i * 3 + 2] - O[i * 3 + 2]) * N[i * 3 + 2]
+          if (d < so) { Q[i * 3] += N[i * 3] * (so - d); Q[i * 3 + 1] += N[i * 3 + 1] * (so - d); Q[i * 3 + 2] += N[i * 3 + 2] * (so - d) }
+        }
+        for (let i = 0; i < P.length; i++) P[i] = Q[i]
+      }
+      if (spec.hem !== undefined) for (let i = 0; i < nv; i++) if (border[i] && Math.abs(WY[i] - spec.hem) < 0.07) P[i * 3 + 1] += (spec.hem - WY[i]) / sc
+      const ng = new THREE.BufferGeometry()
+      ng.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); ng.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); ng.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2))
+      ng.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(SI, 4)); ng.setAttribute('skinWeight', new THREE.Float32BufferAttribute(SW, 4)); ng.setIndex(idx)
+      if (spec.smooth) ng.computeVertexNormals() // shade the soft silhouette, not the muscles underneath
+      const m = new THREE.SkinnedMesh(ng, new THREE.MeshStandardMaterial({ color: spec.color, roughness: spec.rough ?? 0.9, metalness: 0 }))
+      m.bind(body.skeleton, body.bindMatrix); m.castShadow = m.receiveShadow = true; m.frustumCulled = false
+      body.parent!.add(m)
+    }
+    cut(bottom, L.bottom === 'skirt' ? 0.03 : 0); cut(top); cut(shoes)
+  }
+
+  private addHair() {
+    const A = assets!, g = A.hair[HAIR[this.lk.hair] ?? (this.role === 'gf' ? 'Hair_Long' : 'Hair_SimpleParted')]
+    const h = cloneSkinned(g.scene), skel = (this.model.getObjectByProperty('isSkinnedMesh', true) as THREE.SkinnedMesh).skeleton
+    const names = skel.bones.map((b) => b.name)
+    const meshes: THREE.SkinnedMesh[] = []
+    h.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) meshes.push(o as THREE.SkinnedMesh) })
+    for (const m of meshes) {
+      const own = m.skeleton.bones.map((b) => names.indexOf(b.name)), si = m.geometry.attributes.skinIndex
+      const ng = m.geometry.clone(), ni = ng.attributes.skinIndex as THREE.BufferAttribute
+      for (let i = 0; i < ni.count; i++) for (let k = 0; k < 4; k++) ni.setComponent(i, k, Math.max(0, own[si.getComponent(i, k)]))
+      m.geometry = ng
+      const mat = (m.material as THREE.MeshStandardMaterial).clone(); mat.color.copy(tint(this.lk.hairColor, REF_HAIR)); m.material = mat
+      m.parent?.remove(m); m.bind(skel, m.bindMatrix); m.castShadow = true; m.frustumCulled = false
+      this.model.add(m)
+    }
+  }
+
+  /* ---------------- per frame ---------------- */
+  private setClip(name: string, weight: number, time: number) {
+    const a = this.acts.get(name); if (!a) return
+    a.setEffectiveWeight(weight); if (weight > 0.001) a.time = ((time % a.getClip().duration) + a.getClip().duration) % a.getClip().duration
+  }
+  private target(name: string, t: number, dt: number, k = 9) { this.w.set(name, damp(this.w.get(name) ?? 0, t, k, dt)); return this.w.get(name)! }
+
+  apply(f: AvatarFrame) {
+    if (!this.ready) return
+    const dt = Math.min(f.dt ?? 1 / 60, 0.05); this.clock += dt
+    const post = f.post ?? 'stand', s = Math.max(0, f.speed), rev = f.rev ? -1 : 1
+    const swim = f.swim, moving = s > 0.08
+    this.tSit = damp(this.tSit, post === 'sit' ? 1 : 0, 5, dt)
+    this.tLie = damp(this.tLie, post === 'lie' ? 1 : 0, 3.2, dt)
+    this.tCrouch = damp(this.tCrouch, post === 'crouch' ? 1 : 0, 7, dt)
+    const perch = post === 'perch' ? 1 : 0
+    const seated = clamp(this.tSit + perch, 0, 1) // chair-sit pose is the base of both
+    const land = (1 - swim) * (1 - seated) * (1 - this.tLie) * (1 - this.tCrouch)
+
+    // --- locomotion: stride-matched cycle shared by walk / jog / sprint so blends stay foot-to-foot
+    const wWalk = sstep(0.06, 0.5, s) * (1 - sstep(1.9, 3.0, s))
+    const wJog = sstep(1.9, 3.0, s) * (1 - sstep(5.2, 6.6, s))
+    const wSpr = sstep(5.2, 6.6, s)
+    const rate = (wWalk * clamp(s / STRIDE.walk, 0.3, 1.55) + wJog * clamp(s / STRIDE.jog, 0.55, 1.2) + wSpr * (s / STRIDE.sprint)) / Math.max(1e-3, wWalk + wJog + wSpr)
+    if (moving) this.cycle = (this.cycle + rev * rate * dt + 1) % 1
+    const idleT = this.clock
+    const cl = (n: string) => this.acts.get(n)!.getClip().duration
+
+    this.acts.forEach((a) => a.setEffectiveWeight(0))
+    const wI = this.target('Idle_Loop', land * (1 - sstep(0.06, 0.5, s)) + 0 * seated, dt, 8)
+    const wW = this.target('Walk_Loop', land * wWalk, dt, 12), wJ = this.target('Jog_Fwd_Loop', land * wJog, dt, 12), wS = this.target('Sprint_Loop', land * wSpr, dt, 12)
+    this.setClip('Idle_Loop', wI, idleT); this.setClip('Walk_Loop', wW, this.cycle * cl('Walk_Loop')); this.setClip('Jog_Fwd_Loop', wJ, this.cycle * cl('Jog_Fwd_Loop')); this.setClip('Sprint_Loop', wS, this.cycle * cl('Sprint_Loop'))
+
+    // --- other states
+    const sitW = this.target('Sitting_Idle_Loop', seated, dt, 7)
+    this.setClip('Sitting_Idle_Loop', sitW, this.clock)
+    const crW = this.target('Crouch_Idle_Loop', this.tCrouch * (1 - sstep(0.05, 0.3, s)), dt, 8), crF = this.target('Crouch_Fwd_Loop', this.tCrouch * sstep(0.05, 0.3, s), dt, 8)
+    this.setClip('Crouch_Idle_Loop', crW, this.clock); this.setClip('Crouch_Fwd_Loop', crF, this.clock * clamp(s / STRIDE.crouch, 0.4, 1.5))
+    const lieW = this.target('Idle_Loop', 0, dt, 1) // lying reuses the idle pose, rotated onto the ground below
+    void lieW
+    if (this.tLie > 0.01) this.setClip('Idle_Loop', Math.max(wI, this.tLie), idleT)
+    const swI = this.target('Swim_Idle_Loop', swim * (1 - sstep(0.1, 0.6, s)), dt, 8), swF = this.target('Swim_Fwd_Loop', swim * sstep(0.1, 0.6, s), dt, 8)
+    this.setClip('Swim_Idle_Loop', swI, this.clock); this.setClip('Swim_Fwd_Loop', swF, this.clock * clamp(s / STRIDE.swim, 0.5, 1.4) / cl('Swim_Fwd_Loop') * cl('Swim_Fwd_Loop'))
+    const dance = f.emote?.n === 'hop' ? 0 : 0
+    void dance
+
+    this.mixer.update(0)
+    this.model.updateMatrixWorld(true)
+    this.overlays(f, dt, post, seated)
+
+    // --- whole-body placement: ground sit and lying lower / rotate the root
+    const sitDrop = (this.pelvisSit - 0.1) * this.tSit
+    this.model.position.y = -sitDrop + 0.13 * this.tLie
+    this.model.rotation.set(-Math.PI / 2 * this.tLie, 0, 0)
+    this.model.position.z = -0.0 * this.tLie
+    // swimming: the body floats flat at the surface
+    this.root.position.y += 0
+
+    this.root.updateMatrixWorld(true)
+    const head = this.bones.get('Head')!; head.getWorldPosition(this.headWorld); this.headWorld.y += 0.12
+  }
+
+  /** procedural layers on top of the clips: gaze, lean, a wave, stretching, straight legs on the ground */
+  private overlays(f: AvatarFrame, dt: number, post: string, seated: number) {
+    const B = (n: string) => this.bones.get(n)!
+    // relaxed hands: the clips close the fingers; blend them half way back to the open rest pose
+    this.fingers.forEach((b) => b.quaternion.slerp(this.rest.get(b.name)!, 0.55))
+    // legs straight out when sitting on the ground (the clip is a chair)
+    if (this.tSit > 0.01) for (const n of ['calf_l', 'calf_r']) B(n).quaternion.slerp(this.rest.get(n)!, this.tSit * 0.92)
+    // aim a bone at a world direction (axis-agnostic), weight 0..1
+    const aim = (bone: string, child: string, dir: THREE.Vector3, k: number) => {
+      if (k < 0.002) return
+      const b = B(bone), c = B(child)
+      const p0 = b.getWorldPosition(this.tmpV), p1 = c.getWorldPosition(this.tmpV2), cur = p1.sub(p0).normalize()
+      const dq = this.tmpQ.setFromUnitVectors(cur, dir.clone().normalize())
+      const wq = b.getWorldQuaternion(this.tmpQ2); wq.premultiply(dq)
+      const par = b.parent!.getWorldQuaternion(new THREE.Quaternion()).invert()
+      const local = par.multiply(wq)
+      b.quaternion.slerp(local, k); b.updateMatrixWorld(true)
+    }
+    const yaw = this.root.rotation.y
+    const toWorld = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z).applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw)
+    // --- emotes
+    const em = f.emote
+    if (em) {
+      const e = Math.min(1, em.t / 0.35, (em.d - em.t) / 0.35), k = clamp(e, 0, 1)
+      this.emoteN = em.n; this.emoteSpring = damp(this.emoteSpring, k, 12, dt)
+    } else this.emoteSpring = damp(this.emoteSpring, 0, 8, dt)
+    const k = this.emoteSpring, t = em?.t ?? 0
+    if (k > 0.003) switch (this.emoteN) {
+      case 'wave':
+        aim('upperarm_r', 'lowerarm_r', toWorld(0.55, 0.45, 0.35), k)
+        aim('lowerarm_r', 'hand_r', toWorld(0.25 + 0.55 * Math.sin(t * 9), 1, 0.15), k)
+        break
+      case 'stretch':
+        aim('upperarm_l', 'lowerarm_l', toWorld(-0.25, 1, 0.1), k); aim('upperarm_r', 'lowerarm_r', toWorld(0.25, 1, 0.1), k)
+        aim('lowerarm_l', 'hand_l', toWorld(-0.15, 1, 0), k); aim('lowerarm_r', 'hand_r', toWorld(0.15, 1, 0), k)
+        break
+      case 'hug':
+        aim('upperarm_l', 'lowerarm_l', toWorld(-0.55, 0.0, 0.8), k); aim('upperarm_r', 'lowerarm_r', toWorld(0.55, 0.0, 0.8), k)
+        aim('lowerarm_l', 'hand_l', toWorld(0.7, 0.1, 0.7), k); aim('lowerarm_r', 'hand_r', toWorld(-0.7, 0.1, 0.7), k)
+        break
+      case 'reach':
+        aim('upperarm_r', 'lowerarm_r', toWorld(0.3, -0.6, 0.75), k); aim('lowerarm_r', 'hand_r', toWorld(0.2, -0.7, 0.7), k)
+        break
+    }
+    // --- gaze and lean (springs, so the head follows through)
+    this.look.yaw = damp(this.look.yaw, f.lookYaw + f.p.lookX * 0.4, 6, dt); this.look.pitch = damp(this.look.pitch, f.lookPitch + f.p.lookY * -0.2, 6, dt)
+    const turn = (n: string, ry: number, rx: number, rz: number) => {
+      const b = B(n); const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz, 'YXZ'))
+      // express the rotation in the bone's parent space so it does not depend on bone axes
+      const wq = new THREE.Quaternion(); b.parent!.getWorldQuaternion(wq)
+      const rootQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw)
+      const dq = rootQ.clone().multiply(q).multiply(rootQ.clone().invert())
+      b.quaternion.premultiply(wq.clone().invert().multiply(dq).multiply(wq))
+    }
+    if (post !== 'lie') {
+      turn('neck_01', this.look.yaw * 0.4, this.look.pitch * 0.4, 0); turn('Head', this.look.yaw * 0.6, this.look.pitch * 0.6, 0)
+      turn('spine_03', 0, f.speedLean * 0.06 * (1 - seated) * (1 - f.swim), -f.turnLean * 0.6)
+    }
+    void seated
+  }
+
+  dispose() {
+    this.root.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) (m.material as THREE.Material)?.dispose() }) // geometry is shared with the cached model
+    this.mixer?.stopAllAction()
+  }
+}
+
+/** Builds the rigged character; the model files load once and are shared. */
+export const makeRig = (role: Role, look: Look): Rig => new SkinnedHuman(role, look)
