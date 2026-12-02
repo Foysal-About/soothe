@@ -1,16 +1,22 @@
 // Dummy backend: accounts, worlds and roles live in this browser's localStorage. No Supabase, no email.
-// Two tabs of one browser can make and join a world. Passwords are stored as plain text: demo only.
+// Two tabs of one browser can make and join a world. Passwords are kept only as salted PBKDF2 hashes.
 import type { Me, Member } from './client'
 import type { Look, Role } from '../three/humanoid'
 
 interface DB {
-  users: Record<string, { id: string; password: string; display: string }>
+  users: Record<string, { id: string; pass: string; display: string }> // pass = "<salt hex>:<hash hex>"
   session: string | null
   worlds: Record<string, { id: string; code: string; members: { userId: string; role: Role | null; appearance: Look | null }[] }>
 }
 const KEY = 'soothe-dummy-db'
 const load = (): DB => { try { return { users: {}, session: null, worlds: {}, ...JSON.parse(localStorage.getItem(KEY) || '{}') } } catch { return { users: {}, session: null, worlds: {} } } }
 const save = (d: DB) => { try { localStorage.setItem(KEY, JSON.stringify(d)) } catch { /* private mode: state lasts until reload */ } }
+const hex = (b: ArrayBuffer | Uint8Array) => Array.from(new Uint8Array(b), (x) => x.toString(16).padStart(2, '0')).join('')
+async function hash(pw: string, saltHex: string) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveBits'])
+  const salt = new Uint8Array(saltHex.match(/../g)!.map((h) => parseInt(h, 16)))
+  return hex(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations: 310000, hash: 'SHA-256' }, key, 256))
+}
 const uid = () => (crypto.randomUUID?.() ?? String(Math.random()).slice(2))
 
 function toMe(d: DB): Me {
@@ -34,11 +40,13 @@ export async function localApi(path: string, b: Record<string, unknown> = {}): P
     case 'register': {
       if (d.users[email]) throw new Error('That email already has an account. Try signing in.')
       if (pw.length < 8) throw new Error('Please use a password with at least 8 characters.')
-      d.users[email] = { id: uid(), password: pw, display: String(b.display ?? '').trim().slice(0, 24) || email.split('@')[0] }
+      const salt = hex(crypto.getRandomValues(new Uint8Array(16)))
+      d.users[email] = { id: uid(), pass: `${salt}:${await hash(pw, salt)}`, display: String(b.display ?? '').trim().slice(0, 24) || email.split('@')[0] }
       d.session = email; break
     }
     case 'login': {
-      if (d.users[email]?.password !== pw) throw new Error("That email and password don't match.")
+      const [salt, want] = (d.users[email]?.pass ?? '').split(':')
+      if (!salt || !want || (await hash(pw, salt)) !== want) throw new Error("That email and password don't match.")
       d.session = email; break
     }
     case 'me': break
