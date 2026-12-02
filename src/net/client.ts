@@ -3,6 +3,7 @@
 // the database (supabase/migrations/0001_soothe.sql); this file only calls it.
 import { createClient, type RealtimeChannel } from '@supabase/supabase-js'
 import type { Look, Role } from '../three/humanoid'
+import { localApi, localSignOut } from './local'
 
 export type Presence = 'connecting' | 'online' | 'reconnecting' | 'offline'
 export interface NetState { x: number; y: number; z: number; yaw: number; sp: number; run: number; po: 'stand' | 'crouch' | 'sit' | 'lie' | 'perch'; em: string | null; ed: number; ei: number; br: number; sg: number; sa: number; sv: number }
@@ -11,7 +12,9 @@ export interface Me { user: { id: string; name: string; display: string }; world
 
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const anon = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
-export const configured = !!(url && anon)
+/** Dummy (localStorage) accounts unless the build sets VITE_REAL_BACKEND=1 and has Supabase keys. */
+export const dummy = import.meta.env.VITE_REAL_BACKEND !== '1'
+export const configured = dummy || !!(url && anon)
 export const sb = createClient(url || 'http://localhost:54321', anon || 'not-configured', {
   auth: { persistSession: true, autoRefreshToken: true },
   realtime: { params: { eventsPerSecond: 25 } },
@@ -68,6 +71,7 @@ const friendly = (m: string) =>
 
 /** Same call shape the UI always used; each path maps to Supabase auth or one SQL function. */
 export async function api(path: string, body?: Record<string, unknown>): Promise<Me> {
+  if (dummy) return localApi(path, body)
   if (!configured) throw new Error('Supabase is not set up yet. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to .env.local.')
   switch (path) {
     case 'register': {
@@ -90,7 +94,7 @@ export async function api(path: string, body?: Record<string, unknown>): Promise
   }
   throw new Error('Unknown request')
 }
-export const signOut = () => sb.auth.signOut()
+export const signOut = () => (dummy ? localSignOut() : sb.auth.signOut())
 
 /* ---------------- realtime ---------------- */
 export interface Welcome { t: 'welcome'; me: Member; partner: Member | null; code: string }

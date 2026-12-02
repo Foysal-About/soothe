@@ -68,3 +68,10 @@ Soothe is a calm 3D open-world website for emotional wellness. The player walks 
 - Camera boom shortens against canopy spheres, trunks, the swing solid and terrain (snap in, ease out).
 - `nature.ts`: near-ring instanced GLB trees/bushes/ferns/flowers with shader wind (`windify`); far low-poly proxies hide near the player. Falling leaves live in `game.ts`.
 - Limits: no facial morphs (no blink/expressions), no foot IK on slopes, bodies are muscular, wardrobe/hair choices map coarsely onto the available hair GLBs, ~39 MB of models, never tested on a real phone or live Supabase.
+
+## Styled girl (gf.glb)
+
+- `public/models/gf.glb` (built in `~/gf-character-sandbox`, script `scripts/build_dress_and_rig.py`) replaces the base female for the `gf` role when it loads (`assets.gf`); without it the old base female and procedural clothes are used. Finished outfit and hair: the Look choices (hair, top, bottom, colours) are ignored for gf in this mode.
+- Extra bones: `hair_{a..e}_NN`, `skirt_{0..7}_NN`, `eye_l/eye_r`. `src/character/secondary.ts` runs the hair/skirt spring chains; `src/character/feminineWalk.ts` builds `Walk_Feminine` from `Walk_Formal_Loop` at load and measures its stride. `skinned.ts` (`setupStyled`) wires both and aims the eyes.
+- `public/models/bf.glb` is the boyfriend (built by `~/gf-character-sandbox/scripts/build_bf_coat.py` from the male base: long open brown/gold monogram overcoat with collar, espresso work suit with bib, tan leather belt/strap/bag, cognac lace-up boots, swept dark hair and beard, lean build; previous hoodie version kept as `~/gf-character-sandbox/output/bf_hoodie_backup.glb` and `build_bf.py`). Same loader path (`assets.bf`); he keeps the stock walk/jog clips (only gf gets the feminine restyles) and has eye bones, no spring chains.
+- Not tested: sit/lie/swim/emotes with the styled model, run blends (walk phase may not line up with jog), a real phone, two-player view. gf.glb is ~17 MB.

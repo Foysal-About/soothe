@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Game } from './three/game'
 import { Joystick } from './ui/Joystick'
+import { Home } from './ui/Home'
 import { Onboarding } from './ui/Onboarding'
 import { defaultLook } from './three/humanoid'
 import { makeRig } from './three/skinned'
@@ -8,7 +9,7 @@ import { loadAssets } from './three/models'
 
 void loadAssets().catch((e) => console.warn('character models failed to load', e))
 import { Multiplayer } from './three/multiplayer'
-import { Net, api, configured, sb, type Me, type Presence } from './net/client'
+import { Net, api, configured, dummy, sb, signOut, type Me, type Presence } from './net/client'
 import { LoopNet, devMe } from './net/loopback'
 
 const PHASE: Record<string, string> = { in: 'Breathe in', hold: 'Hold gently', out: 'Breathe out' }
@@ -27,7 +28,7 @@ export default function App() {
   const dev = import.meta.env.DEV ? new URLSearchParams(location.search).get('dev') : null // ?dev=bf|gf: pretend couple over a BroadcastChannel, no backend
   const [me, setMe] = useState<Me | null>(() => (dev === 'bf' || dev === 'gf' ? devMe(dev, defaultLook) : null))
   const [booting, setBooting] = useState(configured && !dev)
-  const [solo, setSolo] = useState(false)
+  const [solo, setSolo] = useState(() => { try { return sessionStorage.getItem('soothe-guest') === '1' } catch { return false } }) // a guest who leaves lands back on home, not the login
   const [link, setLink] = useState<Presence>('connecting')
   const [partner, setPartner] = useState<{ name: string; status: Presence } | null>(null)
   const [together, setTogether] = useState(false)
@@ -68,7 +69,7 @@ export default function App() {
 
   useEffect(() => {
     if (!configured || dev) return
-    sb.auth.getSession().then(({ data }) => (data.session ? api('me').then(setMe) : undefined)).catch(() => {}).finally(() => setBooting(false))
+    (dummy ? api('me').then(setMe) : sb.auth.getSession().then(({ data }) => (data.session ? api('me').then(setMe) : undefined))).catch(() => {}).finally(() => setBooting(false))
   }, [])
   useEffect(() => () => { game.current?.mp?.dispose() }, [])
 
@@ -81,11 +82,11 @@ export default function App() {
     g.setRig(makeRig(w.myRole!, mine.appearance ?? defaultLook(w.myRole!)))
     const s = mine.state
     if (s) g.teleport(s.x, s.z, s.yaw, s.po === 'perch' ? 'stand' : s.po); else g.teleport(0, 0, 2.1)
-    const net = dev ? new LoopNet(mine, w.code) : new Net(me!), mp = new Multiplayer(g, net, dev ? null : other)
+    const loop = dev || dummy, net = loop ? new LoopNet(mine, w.code) : new Net(me!), mp = new Multiplayer(g, net, loop ? null : other)
     mp.onNote = say
     mp.onPartner = (m, st) => setPartner(m ? { name: m.display, status: st } : null)
     net.onStatus = (s, why) => { setLink(s); if (why === 'kicked') say('Soothe is open somewhere else, so this window has gone quiet.') }
-    setPartner(other ? { name: other.display, status: dev ? 'offline' : other.status } : null)
+    setPartner(other ? { name: other.display, status: loop ? 'offline' : other.status } : null)
     g.mp = mp; setCoupled(true)
   }
 
@@ -176,15 +177,12 @@ export default function App() {
       )}
       {quiet && <p className="pointer-events-none absolute inset-x-0 bottom-5 text-center font-serif text-sm italic text-cream/90 [text-shadow:0_1px_8px_rgba(47,74,54,.7)]">Tap anywhere to come back</p>}
 
-      {started && <button aria-label="Back to the welcome screen" className="chip absolute bottom-4 right-4 z-20 !px-4" onClick={() => location.reload()}>← Back</button>}
-      {!started && !booting && setup && <Onboarding me={me} onMe={setMe} onSolo={() => setSolo(true)} />}
-      <div className={`absolute inset-0 grid place-items-center bg-[#2f4a36]/45 px-6 transition-opacity duration-[1400ms] ${started || setup || booting ? 'pointer-events-none opacity-0' : 'opacity-100'}`}>
-        <div className="flex max-w-md flex-col items-center gap-5 text-center">
-          <h1 className="text-[clamp(4rem,16vw,7.5rem)] font-bold leading-[.9] tracking-[-0.04em] text-cream">soothe</h1>
-          <p className="font-serif text-xl italic leading-snug text-cream/95 sm:text-2xl">A small, quiet place to slow down.<br />{role && !solo ? 'Your world kept your place.' : 'Momo is already here.'}</p>
-          {error ? <p className="rounded-2xl bg-cream px-4 py-3 text-sm text-moss">This browser can't show the 3D world: {error}</p> : <button className="cta mt-3" disabled={!ready} onClick={begin}>{ready ? 'Come in' : 'Growing the meadow…'}</button>}
-        </div>
-      </div>
+      {started && <button aria-label="Back to the home screen" className="chip absolute bottom-4 right-4 z-20 !px-4" onClick={() => location.reload()}>← Home</button>}
+      {!started && !booting && setup && <Onboarding me={me} onMe={setMe} onSolo={() => { try { sessionStorage.setItem('soothe-guest', '1') } catch { /* fine */ } setSolo(true) }} />}
+      {!started && !setup && !booting && (
+        <Home name={me && role && !solo ? me.user.display : null} code={role && !solo ? me?.world?.code ?? null : null} partner={partner?.name ?? null} ready={ready} error={error} onPlay={begin}
+          onAccount={() => { try { sessionStorage.removeItem('soothe-guest') } catch { /* fine */ } signOut().finally(() => location.reload()) }} />
+      )}
     </div>
   )
 }

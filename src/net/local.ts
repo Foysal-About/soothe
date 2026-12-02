@@ -1,0 +1,69 @@
+// Dummy backend: accounts, worlds and roles live in this browser's localStorage. No Supabase, no email.
+// Two tabs of one browser can make and join a world. Passwords are stored as plain text: demo only.
+import type { Me, Member } from './client'
+import type { Look, Role } from '../three/humanoid'
+
+interface DB {
+  users: Record<string, { id: string; password: string; display: string }>
+  session: string | null
+  worlds: Record<string, { id: string; code: string; members: { userId: string; role: Role | null; appearance: Look | null }[] }>
+}
+const KEY = 'soothe-dummy-db'
+const load = (): DB => { try { return { users: {}, session: null, worlds: {}, ...JSON.parse(localStorage.getItem(KEY) || '{}') } } catch { return { users: {}, session: null, worlds: {} } } }
+const save = (d: DB) => { try { localStorage.setItem(KEY, JSON.stringify(d)) } catch { /* private mode: state lasts until reload */ } }
+const uid = () => (crypto.randomUUID?.() ?? String(Math.random()).slice(2))
+
+function toMe(d: DB): Me {
+  const email = d.session, u = email && d.users[email]
+  if (!email || !u) throw new Error('Please sign in.')
+  const w = Object.values(d.worlds).find((x) => x.members.some((m) => m.userId === u.id))
+  const name = (id: string) => Object.values(d.users).find((x) => x.id === id)?.display ?? 'Friend'
+  return {
+    user: { id: u.id, name: email, display: u.display },
+    world: w ? { id: w.id, code: w.code, myRole: w.members.find((m) => m.userId === u.id)?.role ?? null,
+      members: w.members.map((m): Member => ({ userId: m.userId, display: name(m.userId), role: m.role, appearance: m.appearance, status: 'offline', state: null })) } : null,
+  }
+}
+
+export async function localApi(path: string, b: Record<string, unknown> = {}): Promise<Me> {
+  const d = load()
+  const email = String(b.name ?? '').trim().toLowerCase(), pw = String(b.password ?? '')
+  const me = () => { const u = d.session && d.users[d.session]; if (!u) throw new Error('Please sign in.'); return u }
+  const mine = () => Object.values(d.worlds).find((w) => w.members.some((m) => m.userId === me().id))
+  switch (path) {
+    case 'register': {
+      if (d.users[email]) throw new Error('That email already has an account. Try signing in.')
+      if (pw.length < 8) throw new Error('Please use a password with at least 8 characters.')
+      d.users[email] = { id: uid(), password: pw, display: String(b.display ?? '').trim().slice(0, 24) || email.split('@')[0] }
+      d.session = email; break
+    }
+    case 'login': {
+      if (d.users[email]?.password !== pw) throw new Error("That email and password don't match.")
+      d.session = email; break
+    }
+    case 'me': break
+    case 'world/create': {
+      if (mine()) throw new Error('You already have a world.')
+      let code = ''; do { code = 'SOOTHE-' + Math.random().toString(36).slice(2, 6).toUpperCase() } while (d.worlds[code])
+      d.worlds[code] = { id: uid(), code, members: [{ userId: me().id, role: null, appearance: null }] }; break
+    }
+    case 'world/join': {
+      const w = d.worlds[String(b.code ?? '').trim().toUpperCase()]
+      if (!w) throw new Error('No world with that code.')
+      if (mine()) throw new Error('You already have a world.')
+      if (w.members.length >= 2) throw new Error('That world is full.')
+      w.members.push({ userId: me().id, role: null, appearance: null }); break
+    }
+    case 'world/role': {
+      const w = mine(); if (!w) throw new Error('Join a world first.')
+      if (w.members.some((m) => m.userId !== me().id && m.role === b.role)) throw new Error('That role is taken.')
+      const m = w.members.find((x) => x.userId === me().id)!; m.role = b.role as Role; m.appearance = b.appearance as Look; break
+    }
+    case 'world/appearance': { const m = mine()?.members.find((x) => x.userId === me().id); if (m) m.appearance = b.appearance as Look; break }
+    case 'world/leave': { const w = mine(); if (w) { w.members = w.members.filter((m) => m.userId !== me().id); if (!w.members.length) delete d.worlds[w.code] } break }
+    default: throw new Error('Unknown request')
+  }
+  save(d)
+  return toMe(d)
+}
+export const localSignOut = async () => { const d = load(); d.session = null; save(d) }

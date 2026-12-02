@@ -3,13 +3,23 @@ import { api, configured, signOut, type Me } from '../net/client'
 import { PALETTE, STYLES, defaultLook, type Look, type Role } from '../three/humanoid'
 import { CharacterPreview } from './CharacterPreview'
 
-const field = 'w-full rounded-2xl border-2 border-moss/15 bg-white/70 px-4 py-3 text-base text-moss outline-none transition focus:border-moss/60 focus:bg-white'
+const field = 'w-full rounded-2xl border-[3px] border-moss/20 bg-white px-4 py-3 text-base text-moss outline-none transition focus:border-[#5f9a63] focus:bg-white focus:ring-4 focus:ring-[#8fbf8a]/30'
 const label = 'mb-1 block text-sm font-semibold text-moss/80'
+
+export function Brand({ tag = 'a cozy game for two' }: { tag?: string }) {
+  return (
+    <div className="mb-6 text-center">
+      <svg viewBox="0 0 48 48" className="game-bob mx-auto -mb-1 h-14 w-14 drop-shadow-[0_4px_0_rgba(20,45,28,.5)]" aria-hidden="true"><path d="M24 44V22" stroke="#e8ff7a" strokeWidth="3.5" strokeLinecap="round" fill="none" /><path d="M24 24C24 12 16 7 5 8c0 11 6 17 19 16Z" fill="#8fbf8a" stroke="#2f4a36" strokeWidth="2" /><path d="M24 20c0-9 6-13 19-12 0 10-6 15-19 12Z" fill="#b6e08a" stroke="#2f4a36" strokeWidth="2" /></svg>
+      <h1 className="game-logo text-[5.5rem] font-bold leading-none tracking-tight text-cream">soothe</h1>
+      <p className="mt-3 inline-block rounded-full bg-[#1d3023]/70 px-4 py-1 text-sm font-semibold uppercase tracking-[.2em] text-[#e8ff7a] backdrop-blur">{tag}</p>
+    </div>
+  )
+}
 
 function Card({ step, title, sub, children }: { step?: number; title: string; sub?: string; children: ReactNode }) {
   return (
-    <div className="onb grid max-h-[100dvh] w-full max-w-md gap-4 overflow-y-auto rounded-[32px] bg-cream/95 p-6 text-left shadow-[0_30px_80px_-30px_rgba(47,74,54,.6)] sm:p-8">
-      {step ? <div className="flex gap-1.5" aria-label={`Step ${step} of 3`}>{[1, 2, 3].map((i) => <span key={i} className={`h-1.5 flex-1 rounded-full transition-colors duration-500 ${i <= step ? 'bg-[#e58fa5]' : 'bg-moss/15'}`} />)}</div> : null}
+    <div className="onb grid max-h-[100dvh] w-full max-w-md gap-4 overflow-y-auto rounded-[32px] border-4 border-[#2f4a36] bg-cream p-6 text-left shadow-[0_8px_0_#1d3023,0_40px_60px_-20px_rgba(10,30,18,.7)] sm:p-8 grid max-h-[100dvh] w-full max-w-md gap-4 overflow-y-auto rounded-[32px] bg-cream/95 p-6 text-left shadow-[0_30px_80px_-30px_rgba(47,74,54,.6)] sm:p-8">
+      {step ? <div className="flex gap-1.5" aria-label={`Step ${step} of 3`}>{[1, 2, 3].map((i) => <span key={i} className={`h-1.5 flex-1 rounded-full transition-colors duration-500 ${i <= step ? 'bg-[#5f9a63]' : 'bg-moss/15'}`} />)}</div> : null}
       <div>
         <h2 className="font-serif text-[1.7rem] italic leading-tight text-moss">{title}</h2>
         {sub && <p className="mt-1 text-[.95rem] text-moss/70">{sub}</p>}
@@ -24,28 +34,28 @@ const Err = ({ e }: { e: string }) => (e ? <p role="alert" className="rounded-2x
 function Auth({ onMe, onSolo }: { onMe: (m: Me) => void; onSolo: () => void }) {
   const [mode, setMode] = useState<'in' | 'up'>('up')
   const [name, setName] = useState(''); const [display, setDisplay] = useState(''); const [pw, setPw] = useState('')
-  const [err, setErr] = useState(''); const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState(''); const [busy, setBusy] = useState(false); const [show, setShow] = useState(false)
   const go = async (e: React.FormEvent) => {
     e.preventDefault(); setErr(''); setBusy(true)
     try {
-      const m = await api(mode === 'up' ? 'register' : 'login', { name, password: pw, display: display || name })
+      const m = await api(mode === 'up' ? 'register' : 'login', { name, password: pw, display })
       onMe(m)
     } catch (x) { setErr((x as Error).message) } finally { setBusy(false) }
   }
   return (
-    <Card step={1} title={mode === 'up' ? 'Make a little home for two' : 'Welcome back'} sub={mode === 'up' ? 'First, an account of your own.' : 'Your world kept your place.'}>
+    <Card title={mode === 'up' ? 'New game' : 'Continue'} sub={mode === 'up' ? 'Make a little home for two. First, a player of your own.' : 'Your world kept your place.'}>
+      <div role="tablist" className="grid grid-cols-2 gap-1 rounded-full bg-moss/10 p-1">
+        {(['up', 'in'] as const).map((m) => <button key={m} type="button" role="tab" aria-selected={mode === m} onClick={() => { setMode(m); setErr('') }} className="rounded-full py-2 text-sm font-bold text-moss/70 transition aria-selected:bg-moss aria-selected:text-cream aria-selected:shadow-[0_3px_0_#1d3023]">{m === 'up' ? 'New game' : 'Continue'}</button>)}
+      </div>
       <form onSubmit={go} className="grid gap-3">
         <div><label className={label} htmlFor="u">Email</label><input id="u" type="email" className={field} value={name} onChange={(e) => setName(e.target.value)} autoComplete="email" autoCapitalize="none" required /></div>
         {mode === 'up' && <div><label className={label} htmlFor="d">What should they call you?</label><input id="d" className={field} value={display} onChange={(e) => setDisplay(e.target.value)} maxLength={24} placeholder="Optional" /></div>}
-        <div><label className={label} htmlFor="p">Password</label><input id="p" type="password" className={field} value={pw} onChange={(e) => setPw(e.target.value)} autoComplete={mode === 'up' ? 'new-password' : 'current-password'} required minLength={8} /></div>
+        <div><label className={label} htmlFor="p">Password</label><div className="relative"><input id="p" type={show ? 'text' : 'password'} className={`${field} pr-16`} value={pw} onChange={(e) => setPw(e.target.value)} autoComplete={mode === 'up' ? 'new-password' : 'current-password'} required minLength={8} /><button type="button" onClick={() => setShow(!show)} aria-label={show ? 'Hide password' : 'Show password'} className="absolute inset-y-0 right-4 text-sm font-semibold text-moss/60 hover:text-moss">{show ? 'Hide' : 'Show'}</button></div></div>
         {!configured && <Err e="This build has no Supabase keys yet. Add them to .env.local and restart." />}
         <Err e={err} />
-        <button className="cta mt-1 w-full" disabled={busy || !configured}>{busy ? 'One moment…' : mode === 'up' ? 'Create account' : 'Sign in'}</button>
+        <button className="cta mt-1 w-full" disabled={busy || !configured}>{busy ? 'One moment…' : mode === 'up' ? 'Start playing' : 'Press start'}</button>
       </form>
-      <div className="flex items-center justify-between text-sm text-moss/75">
-        <button className="underline underline-offset-4" onClick={() => { setMode(mode === 'up' ? 'in' : 'up'); setErr('') }}>{mode === 'up' ? 'I already have an account' : 'Create an account'}</button>
-        <button className="underline underline-offset-4" onClick={onSolo}>Just visit Momo</button>
-      </div>
+      <button className="chip w-full" onClick={onSolo}>Play as guest</button>
     </Card>
   )
 }
@@ -130,10 +140,16 @@ function RoleStep({ me, onMe }: { me: Me; onMe: (m: Me) => void }) {
   )
 }
 
+export const Fireflies = () => <>{[8, 22, 38, 54, 70, 86].map((l, i) => <span key={l} className="fly" style={{ left: `${l}%`, bottom: '8%', ['--d' as string]: `${8 + (i % 3) * 3}s`, ['--delay' as string]: `${i * 1.3}s`, ['--dx' as string]: `${(i % 2 ? 1 : -1) * 30}px` }} />)}</>
+
+/** the green title-screen backdrop shared by the login and home screens */
+export const SCRIM = 'bg-[radial-gradient(ellipse_at_50%_20%,rgba(182,224,138,.35),transparent_60%),linear-gradient(to_bottom,rgba(47,90,58,.45),rgba(24,52,34,.8))] backdrop-blur-[3px]'
+
 export function Onboarding({ me, onMe, onSolo }: { me: Me | null; onMe: (m: Me) => void; onSolo: () => void }) {
   return (
-    <div className="absolute inset-0 grid place-items-center overflow-hidden bg-gradient-to-b from-[#f7d9e0]/55 via-[#2f4a36]/35 to-[#2f4a36]/55 px-4 backdrop-blur-[3px]">
-      {!me ? <Auth onMe={onMe} onSolo={onSolo} /> : !me.world ? <WorldStep me={me} onMe={onMe} /> : <RoleStep me={me} onMe={onMe} />}
+    <div className={`absolute inset-0 grid place-items-center overflow-y-auto ${SCRIM} px-4 py-6`}>
+      {!me && <Fireflies />}
+      {!me ? <div className="relative w-full max-w-md"><Brand /><Auth onMe={onMe} onSolo={onSolo} /></div> : !me.world ? <WorldStep me={me} onMe={onMe} /> : <RoleStep me={me} onMe={onMe} />}
     </div>
   )
 }

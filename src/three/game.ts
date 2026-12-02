@@ -123,7 +123,7 @@ export class Game {
     document.addEventListener('pointerlockchange', this.plc)
     c.addEventListener('wheel', this.wheel, { passive: true })
   }
-  private kd = (e: KeyboardEvent) => { const k = e.key.toLowerCase(); if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift'].includes(k)) { e.preventDefault(); this.keys.add(k) } else if (k === 'e') this.ctl.wave() }
+  private kd = (e: KeyboardEvent) => { if ((e.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable]')) return; const k = e.key.toLowerCase(); if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift'].includes(k)) { e.preventDefault(); this.keys.add(k) } else if (k === 'e') this.ctl.wave() }
   private ku = (e: KeyboardEvent) => { this.keys.delete(e.key.toLowerCase()) }
   private blur = () => this.keys.clear()
   private plc = () => { this.locked = document.pointerLockElement === this.canvas; this.onLock?.(this.locked) }

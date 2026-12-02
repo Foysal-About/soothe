@@ -3,6 +3,8 @@ import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js
 import type { AvatarFrame } from './avatar'
 import type { Look, Rig, Role } from './humanoid'
 import { assets, loadAssets } from './models'
+import { Secondary } from '../character/secondary'
+import { makeFeminineJog, makeFeminineWalk } from '../character/feminineWalk'
 
 // A skinned human driven by real animation clips. Code only decides *which* clip, how fast (from the real ground
 // speed, so feet stay planted), and how they blend. Clothes are shells cut from the body mesh, skinned to the same bones.
@@ -49,17 +51,26 @@ export class SkinnedHuman implements Rig {
   private scale: number
   private tmpQ = new THREE.Quaternion(); private tmpV = new THREE.Vector3(); private tmpV2 = new THREE.Vector3(); private tmpQ2 = new THREE.Quaternion()
   private pelvisSit = 0.5
+  private styled = false                      // gf.glb: finished outfit, hair and skirt/hair spring bones (no procedural clothes)
+  private walkName = 'Walk_Loop'; private walkStride = STRIDE.walk
+  private jogName = 'Jog_Fwd_Loop'; private jogStride = STRIDE.jog; private blendLo = 1.9; private blendHi = 3.0
+  private second: Secondary | null = null
+  private eyes: THREE.Bone[] = []; private eyeSac = [0, 0]; private eyeNext = 1
 
   constructor(role: Role, look: Look) {
     this.role = role; this.lk = look
-    this.scale = role === 'gf' ? 0.955 : 1
-    this.height = role === 'gf' ? 1.69 : 1.8
+    this.styled = !!assets?.[role]
+    this.scale = role === 'gf' && !this.styled ? 0.955 : 1
+    this.height = this.styled ? (role === 'gf' ? 1.65 : 1.78) : role === 'gf' ? 1.69 : 1.8
     this.root.scale.setScalar(this.scale)
     if (assets) this.build(); else void loadAssets().then(() => this.build())
   }
 
   private build() {
-    const A = assets!, src = this.role === 'gf' ? A.female : A.male
+    const A = assets!
+    this.styled = !!A[this.role]
+    if (this.styled) { this.scale = 1; this.height = this.role === 'gf' ? 1.65 : 1.78; this.root.scale.setScalar(1) }
+    const src = this.styled ? A[this.role]! : this.role === 'gf' ? A.female : A.male
     this.model = cloneSkinned(src.scene)
     this.model.traverse((o) => {
       if ((o as THREE.Bone).isBone) { this.bones.set(o.name, o as THREE.Bone); if (/^(index|middle|ring|pinky|thumb)_0[1-3]_/.test(o.name)) this.fingers.push(o as THREE.Bone) }
@@ -70,20 +81,23 @@ export class SkinnedHuman implements Rig {
     this.bones.forEach((b, n) => this.rest.set(n, b.quaternion.clone()))
 
     let body: THREE.SkinnedMesh | null = null
+    if (this.styled) this.setupStyled(A)
     this.model.traverse((o) => {
       const m = o as THREE.SkinnedMesh
-      if (m.isSkinnedMesh && /superhero/i.test(m.name)) body = m
+      if (!this.styled && m.isSkinnedMesh && /superhero/i.test(m.name)) body = m
     })
     if (body) {
       const b = body as THREE.SkinnedMesh
       ;(b.material as THREE.MeshStandardMaterial).color.copy(tint(this.lk.skin, REF_SKIN[this.role]))
       this.dress(b)
     }
-    this.addHair()
+    if (!this.styled) this.addHair()
     this.root.add(this.model)
 
     this.mixer = new THREE.AnimationMixer(this.model)
-    for (const [n, clip] of Object.entries(A.clips)) {
+    const clips = { ...A.clips }; if (this.styled && this.femClip) clips.Walk_Feminine = this.femClip
+    if (this.styled && this.femJog) clips.Jog_Feminine = this.femJog
+    for (const [n, clip] of Object.entries(clips)) {
       const a = this.mixer.clipAction(clip); a.play(); a.paused = false; a.setEffectiveWeight(0); a.setEffectiveTimeScale(0); this.acts.set(n, a)
     }
     // pelvis height in the seated pose decides where the rig sits on a plank (see Controller.legLen)
@@ -93,6 +107,23 @@ export class SkinnedHuman implements Rig {
     this.acts.get('Sitting_Idle_Loop')!.setEffectiveWeight(0)
     this.legLen = this.pelvisSit * 2 * this.scale
     this.ready = true
+  }
+
+  private femClip: THREE.AnimationClip | null = null; private femJog: THREE.AnimationClip | null = null
+  /** gf.glb / bf.glb: finished outfit; gf gets the feminine walk + jog, hair/skirt springs; both get eye bones */
+  private setupStyled(A: NonNullable<typeof assets>) {
+    const src = A.clips.Walk_Formal_Loop
+    const fem = this.role === 'gf'                     // the feminine walk and jog restyles are for her; he keeps the stock clips
+    if (!fem) { this.blendLo = 1.5; this.blendHi = 2.1 }
+    if (fem && src) {
+      try { const f = makeFeminineWalk(cloneSkinned(this.model), src); this.femClip = f.clip; this.walkName = 'Walk_Feminine'; this.walkStride = f.stride } catch (e) { console.warn('feminine walk failed', e) }
+    }
+    const jog = A.clips.Jog_Fwd_Loop
+    if (fem && jog) {
+      try { const j = makeFeminineJog(cloneSkinned(this.model), jog); this.femJog = j.clip; this.jogName = 'Jog_Feminine'; this.jogStride = j.stride; this.blendLo = 1.5; this.blendHi = 2.1 } catch (e) { console.warn('feminine jog failed', e) }
+    }
+    this.eyes = ['eye_l', 'eye_r'].map((n) => this.bones.get(n)).filter(Boolean) as THREE.Bone[]
+    this.second = new Secondary(this.model, this.root)
   }
 
   /* ---------------- clothes cut from the body mesh ---------------- */
@@ -217,18 +248,18 @@ export class SkinnedHuman implements Rig {
     const land = (1 - swim) * (1 - seated) * (1 - this.tLie) * (1 - this.tCrouch)
 
     // --- locomotion: stride-matched cycle shared by walk / jog / sprint so blends stay foot-to-foot
-    const wWalk = sstep(0.06, 0.5, s) * (1 - sstep(1.9, 3.0, s))
-    const wJog = sstep(1.9, 3.0, s) * (1 - sstep(5.2, 6.6, s))
+    const bLo = this.blendLo, bHi = this.blendHi, wWalk = sstep(0.06, 0.5, s) * (1 - sstep(bLo, bHi, s)), stW = this.walkStride
+    const wJog = sstep(bLo, bHi, s) * (1 - sstep(5.2, 6.6, s))
     const wSpr = sstep(5.2, 6.6, s)
-    const rate = (wWalk * clamp(s / STRIDE.walk, 0.3, 1.55) + wJog * clamp(s / STRIDE.jog, 0.55, 1.2) + wSpr * (s / STRIDE.sprint)) / Math.max(1e-3, wWalk + wJog + wSpr)
+    const rate = (wWalk * clamp(s / stW, 0.3, 1.55) + wJog * clamp(s / this.jogStride, 0.55, 1.2) + wSpr * (s / STRIDE.sprint)) / Math.max(1e-3, wWalk + wJog + wSpr)
     if (moving) this.cycle = (this.cycle + rev * rate * dt + 1) % 1
     const idleT = this.clock
     const cl = (n: string) => this.acts.get(n)!.getClip().duration
 
     this.acts.forEach((a) => a.setEffectiveWeight(0))
     const wI = this.target('Idle_Loop', land * (1 - sstep(0.06, 0.5, s)) + 0 * seated, dt, 8)
-    const wW = this.target('Walk_Loop', land * wWalk, dt, 12), wJ = this.target('Jog_Fwd_Loop', land * wJog, dt, 12), wS = this.target('Sprint_Loop', land * wSpr, dt, 12)
-    this.setClip('Idle_Loop', wI, idleT); this.setClip('Walk_Loop', wW, this.cycle * cl('Walk_Loop')); this.setClip('Jog_Fwd_Loop', wJ, this.cycle * cl('Jog_Fwd_Loop')); this.setClip('Sprint_Loop', wS, this.cycle * cl('Sprint_Loop'))
+    const wW = this.target(this.walkName, land * wWalk, dt, 12), wJ = this.target(this.jogName, land * wJog, dt, 12), wS = this.target('Sprint_Loop', land * wSpr, dt, 12)
+    this.setClip('Idle_Loop', wI, idleT); this.setClip(this.walkName, wW, this.cycle * cl(this.walkName)); this.setClip(this.jogName, wJ, this.cycle * cl(this.jogName)); this.setClip('Sprint_Loop', wS, this.cycle * cl('Sprint_Loop'))
 
     // --- other states
     const sitW = this.target('Sitting_Idle_Loop', seated, dt, 7)
@@ -246,6 +277,7 @@ export class SkinnedHuman implements Rig {
     this.mixer.update(0)
     this.model.updateMatrixWorld(true)
     this.overlays(f, dt, post, seated)
+    this.second?.update(dt)   // hair and skirt springs, after the pose is final
 
     // --- whole-body placement: ground sit and lying lower / rotate the root
     const sitDrop = (this.pelvisSit - 0.1) * this.tSit
@@ -316,6 +348,12 @@ export class SkinnedHuman implements Rig {
     if (post !== 'lie') {
       turn('neck_01', this.look.yaw * 0.4, this.look.pitch * 0.4, 0); turn('Head', this.look.yaw * 0.6, this.look.pitch * 0.6, 0)
       turn('spine_03', 0, f.speedLean * 0.06 * (1 - seated) * (1 - f.swim), -f.turnLean * 0.6)
+    }
+    // eyes lead the head: a little extra aim plus tiny random jumps (saccades); no clip animates them, so reset first
+    if (this.eyes.length) {
+      this.eyes.forEach((b) => b.quaternion.copy(this.rest.get(b.name)!))
+      this.eyeNext -= dt; if (this.eyeNext < 0) { this.eyeSac = [(Math.random() - 0.5) * 0.07, (Math.random() - 0.5) * 0.05]; this.eyeNext = 0.6 + Math.random() * 2.4 }
+      if (post !== 'lie') for (const e of this.eyes) turn(e.name, this.look.yaw * 0.35 + this.eyeSac[0], this.look.pitch * 0.3 + this.eyeSac[1], 0)
     }
     void seated
   }

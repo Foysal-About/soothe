@@ -37,7 +37,7 @@ export const MESSAGES = [
   'You made it to this moment. That counts.',
 ]
 
-const WALK = 1.6, RUN = 4.2, ACCEL = 3.6, DECEL = 6 // m/s and m/s²; walk matches the stride of the walk clip
+const WALK = 1.15, RUN = 2.6, ACCEL = 2.6, DECEL = 4.5 // m/s and m/s²: a calm stroll and a light jog (relaxing world); the walk matches the stride of the walk clip
 const smooth = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
 const rnd = (a: number, b: number) => a + Math.random() * (b - a)
 const ease = (t: number) => t * t * (3 - 2 * t)
