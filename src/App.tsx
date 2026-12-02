@@ -49,11 +49,11 @@ export default function App() {
   useKeys(brain, started)
 
   return (
-    <div className="fixed inset-0 overflow-hidden bg-[#cfe8d2]">
+    <div className="fixed inset-0 overflow-hidden bg-[#1b1850]">
       <World brain={brain} L={L} running onBackgroundTap={() => quiet && setQuiet(false)} />
 
       {/* wordmark */}
-      <div className={`pointer-events-none absolute left-5 top-4 text-2xl font-bold tracking-tight text-moss transition-opacity duration-700 sm:left-8 sm:top-6 ${started && !quiet ? 'opacity-90' : 'opacity-0'}`} style={{ paddingTop: 'env(safe-area-inset-top)' }}>
+      <div className={`pointer-events-none absolute left-5 top-4 text-2xl font-bold tracking-tight text-cream [text-shadow:0_2px_10px_rgba(27,24,80,.6)] transition-opacity duration-700 sm:left-8 sm:top-6 ${started && !quiet ? 'opacity-90' : 'opacity-0'}`} style={{ paddingTop: 'env(safe-area-inset-top)' }}>
         soothe
       </div>
 
@@ -84,17 +84,17 @@ export default function App() {
         <button className="chip" onClick={act(() => brain.stretch())}>Stretch</button>
         <button className="chip" onClick={() => { brain.cancel(); setQuiet(true); setMsg(null) }}>Just watch</button>
       </nav>
-      {quiet && <p className="pointer-events-none absolute inset-x-0 bottom-5 text-center font-serif text-sm italic text-moss/70">Tap anywhere to come back</p>}
+      {quiet && <p className="pointer-events-none absolute inset-x-0 bottom-5 text-center font-serif text-sm italic text-cream/80">Tap anywhere to come back</p>}
 
       <div className={`transition-opacity duration-700 ${started && !quiet ? 'opacity-100' : 'pointer-events-none opacity-0'}`}>
         <Joystick onMove={(x, y) => { brain.stick.x = x; brain.stick.y = y }} />
       </div>
 
       {/* welcome */}
-      <div className={`absolute inset-0 grid place-items-center bg-cream/70 px-6 transition-opacity duration-[1400ms] ${started ? 'pointer-events-none opacity-0' : 'opacity-100'}`}>
+      <div className={`absolute inset-0 grid place-items-center bg-[#241a5a]/60 px-6 transition-opacity duration-[1400ms] ${started ? 'pointer-events-none opacity-0' : 'opacity-100'}`}>
         <div className="flex max-w-md flex-col items-center gap-5 text-center">
-          <h1 className="text-[clamp(4rem,16vw,7.5rem)] font-bold leading-[.9] tracking-[-0.04em] text-moss">soothe</h1>
-          <p className="font-serif text-xl italic leading-snug text-moss/85 sm:text-2xl">A small, quiet place to slow down.<br />Momo is already here.</p>
+          <h1 className="text-[clamp(4rem,16vw,7.5rem)] font-bold leading-[.9] tracking-[-0.04em] text-cream">soothe</h1>
+          <p className="font-serif text-xl italic leading-snug text-cream/90 sm:text-2xl">A small, quiet place to slow down.<br />Momo is already here.</p>
           <button className="cta mt-3" onClick={begin}>Come in</button>
         </div>
       </div>

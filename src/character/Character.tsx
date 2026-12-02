@@ -29,6 +29,10 @@ export const Character = memo(function Character() {
 
   return (
     <g data-j="root">
+      <defs>
+        <radialGradient id="bodyG" cx=".38" cy=".3" r=".8"><stop offset="0" stopColor="#ffc3a0" /><stop offset=".6" stopColor="#f2a07b" /><stop offset="1" stopColor="#e07f69" /></radialGradient>
+        <radialGradient id="rim" cx=".5" cy=".5" r=".5"><stop offset="0" stopColor="#ffb7e0" stopOpacity=".55" /><stop offset="1" stopColor="#ffb7e0" stopOpacity="0" /></radialGradient>
+      </defs>
       <ellipse data-j="shadow" cx="0" cy="2" rx="30" ry="7" fill="#2f4a36" opacity=".2" />
       <g data-j="body">
         <g data-j="tail"><circle cx="-20" cy="-8" r="9" fill={CREAM} /></g>
@@ -37,7 +41,7 @@ export const Character = memo(function Character() {
           <g data-j="shoulderL" transform="translate(2 -32)">{arm('L', BODY_D)}</g>
         </g>
         <g data-j="tMain">
-          <ellipse data-j="torsoShape" cx="0" cy="-20" rx="20" ry="26" fill={BODY} />
+          <ellipse cx="0" cy="-22" rx="52" ry="62" fill="url(#rim)" /><ellipse data-j="torsoShape" cx="0" cy="-20" rx="20" ry="26" fill="url(#bodyG)" />
           <ellipse data-j="belly" cx="4" cy="-16" rx="12.5" ry="16" fill={CREAM} />
           <g data-j="scarfTail" transform="translate(-14 -40)">
             <path d="M0 0 q-12 4 -16 16 q8 -2 18 -8z" fill={SCARF} />
@@ -52,19 +56,19 @@ export const Character = memo(function Character() {
               <ellipse cx="-4" cy="-15" rx="8" ry="4.5" transform="rotate(-30 -4 -15)" fill="#8bc58a" />
               <ellipse cx="9" cy="-17" rx="8.5" ry="4.5" transform="rotate(25 9 -17)" fill="#a9d796" />
             </g>
-            <circle cx="0" cy="0" r="26" fill={BODY} />
+            <circle cx="0" cy="0" r="26" fill="url(#bodyG)" />
             <g data-j="face">
               <circle data-j="cheekL" cx="-12" cy="8" r="5" fill="#f2808a" />
               <circle data-j="cheekR" cx="14" cy="8" r="5" fill="#f2808a" />
               <g data-j="eyeL">
-                <ellipse data-j="eyeLo" rx="4.6" ry="6.2" fill={INK} />
-                <circle cx="1.4" cy="-2.2" r="1.7" fill="#fff" />
+                <ellipse data-j="eyeLo" rx="5" ry="6.8" fill={INK} />
+                <circle cx="1.6" cy="-2.6" r="2" fill="#fff" /><circle cx="-1.6" cy="2.4" r="1" fill="#fff" opacity=".7" />
                 <path data-j="arcUp" d="M-5.5 2.5 Q0 -6 5.5 2.5" stroke={INK} strokeWidth="2.8" fill="none" strokeLinecap="round" opacity="0" />
                 <path data-j="arcDn" d="M-5.5 -1 Q0 5.5 5.5 -1" stroke={INK} strokeWidth="2.8" fill="none" strokeLinecap="round" opacity="0" />
               </g>
               <g data-j="eyeR">
-                <ellipse data-j="eyeRo" rx="4.6" ry="6.2" fill={INK} />
-                <circle cx="1.4" cy="-2.2" r="1.7" fill="#fff" />
+                <ellipse data-j="eyeRo" rx="5" ry="6.8" fill={INK} />
+                <circle cx="1.6" cy="-2.6" r="2" fill="#fff" /><circle cx="-1.6" cy="2.4" r="1" fill="#fff" opacity=".7" />
                 <path data-j="arcUp" d="M-5.5 2.5 Q0 -6 5.5 2.5" stroke={INK} strokeWidth="2.8" fill="none" strokeLinecap="round" opacity="0" />
                 <path data-j="arcDn" d="M-5.5 -1 Q0 5.5 5.5 -1" stroke={INK} strokeWidth="2.8" fill="none" strokeLinecap="round" opacity="0" />
               </g>
@@ -164,7 +168,7 @@ export function makeRig(root: SVGGElement) {
     const open = Math.max(0.05, p.open * (1 - f.blink))
     const arcA = Math.abs(p.arc)
     for (const e of [eL, eR]) {
-      e.o.setAttribute('ry', f2(6.2 * open)); e.o.setAttribute('opacity', f2(1 - arcA)); e.hi.setAttribute('opacity', f2((1 - arcA) * Math.min(1, open * 1.4)))
+      e.o.setAttribute('ry', f2(6.8 * open)); e.o.setAttribute('opacity', f2(1 - arcA)); e.hi.setAttribute('opacity', f2((1 - arcA) * Math.min(1, open * 1.4)))
       e.up.setAttribute('opacity', f2(Math.max(0, p.arc))); e.dn.setAttribute('opacity', f2(Math.max(0, -p.arc)))
     }
     set(J.mouthG, `translate(${f2(7 * (1 - fr) + p.lookX * 1.5)} 12)`)

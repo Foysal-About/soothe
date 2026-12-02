@@ -12,7 +12,7 @@
 
 html, body, #root { height: 100%; margin: 0; }
 body {
-  background: #cfe8d2;
+  background: #1b1850;
   font-family: var(--font-sans);
   color: var(--color-moss);
   overflow: hidden;
@@ -106,3 +106,8 @@ body {
 @media (max-width: 520px) {
   .chip { min-height: 44px; padding: 0 .9rem; font-size: .85rem; }
 }
+
+.star { animation: tw var(--d, 3s) ease-in-out infinite alternate; animation-delay: var(--delay, 0s); }
+@keyframes tw { from { opacity: .25 } to { opacity: 1 } }
+.mote { filter: drop-shadow(0 0 4px #e8ff7a); }
+@media (prefers-reduced-motion: reduce) { .star { animation: none !important; } }
