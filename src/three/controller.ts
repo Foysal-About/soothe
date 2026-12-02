@@ -52,6 +52,7 @@ export class Controller {
   solids: Solid[] = []; bigTrees: Solid[] = []
   breathAmt = 0; breathing = false; breathPhase: string | null = null
   quiet = false
+  emoteSeq = 0
   moving = false; manual = false; inWater = false
   private idle = 0; private idleLimit = 7; private msgAt = 18; private lastMsg = -1
   private lookYaw = 0; private lookPitch = 0; private prevYaw = 0; private turnLean = 0; private speedLean = 0
@@ -118,6 +119,42 @@ export class Controller {
     this.ev.message?.("Take a little breath. You're doing okay.")
   }
 
+  /* ---- together ---- */
+  private near(px: number, pz: number, dist: number) {
+    const dx = this.pos.x - px, dz = this.pos.z - pz, l = Math.hypot(dx, dz) || 1
+    return { x: px + (dx / l) * dist, z: pz + (dz / l) * dist }
+  }
+  /** walk up beside them and stand there */
+  goToPartner(px: number, pz: number) {
+    this.cancel(); const t = this.near(px, pz, 1.2)
+    this.goTo(t.x, t.z, [{ k: 'face', yaw: Math.atan2(px - t.x, pz - t.z) }])
+  }
+  /** sit down next to them, looking the same way */
+  sitBeside(px: number, pz: number, pyaw: number) {
+    this.cancel()
+    const x = px - Math.cos(pyaw) * 0.85, z = pz + Math.sin(pyaw) * 0.85
+    this.goTo(x, z, [{ k: 'face', yaw: pyaw }, { k: 'post', p: 'sit' }, { k: 'emote', n: 'gaze', d: 6 }])
+  }
+  /** walk over, then give a hug; onArrive fires when the hug starts */
+  hugTo(px: number, pz: number, onArrive: () => void) {
+    this.cancel(); const t = this.near(px, pz, 0.85)
+    this.goTo(t.x, t.z, [
+      { k: 'face', yaw: Math.atan2(px - t.x, pz - t.z) },
+      { k: 'emote', n: 'hug', d: 3.4, fx: () => { onArrive(); this.ev.heart?.(new THREE.Vector3(this.pos.x, this.pos.y + 2, this.pos.z)) } },
+    ])
+  }
+  /** they hugged us: turn toward them and hug back */
+  hugBack(fx: number, fz: number) {
+    this.cancel(); if (this.posture !== 'stand') this.queue.push({ k: 'post', p: 'stand' })
+    this.queue.push({ k: 'face', yaw: Math.atan2(fx - this.pos.x, fz - this.pos.z) }, { k: 'emote', n: 'hug', d: 3.2, fx: () => this.ev.heart?.(new THREE.Vector3(this.pos.x, this.pos.y + 2, this.pos.z)) })
+  }
+  sunset(yaw: number) {
+    this.cancel(); this.queue.push({ k: 'post', p: 'stand' }, { k: 'face', yaw }, { k: 'post', p: 'sit' }, { k: 'emote', n: 'gaze', d: 14 }, { k: 'call', fn: () => this.ev.message?.('The light is soft tonight.') })
+  }
+  startBreath() { if (!this.breathing) this.breathe() }
+  /** a little heart floats up without interrupting what you are doing */
+  sendHeart() { this.ev.heart?.(new THREE.Vector3(this.pos.x, this.pos.y + 2, this.pos.z)) }
+
   tap() {
     this.ev.heart?.(new THREE.Vector3(this.pos.x, this.pos.y + 1.7, this.pos.z))
     const keep = this.posture === 'lie'
@@ -163,7 +200,7 @@ export class Controller {
         break
       }
       case 'face': this.faceYaw = task.yaw; this.cur = { k: 'wait', d: 0.5 }; break
-      case 'emote': this.emote = { n: task.n, t: 0, d: task.d }; task.fx?.(); break
+      case 'emote': this.emote = { n: task.n, t: 0, d: task.d }; this.emoteSeq++; task.fx?.(); break
       case 'call': task.fn(); this.cur = null; break
       case 'breath': this.breathing = true; break
       case 'walk': if (this.posture !== 'stand') { this.queue.unshift({ k: 'post', p: 'stand' }, task); this.cur = null }

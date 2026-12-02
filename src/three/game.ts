@@ -1,6 +1,9 @@
 import * as THREE from 'three'
 import { Avatar } from './avatar'
+import type { Rig } from './humanoid'
+import type { Multiplayer } from './multiplayer'
 import { Controller, type Events } from './controller'
+import { POSTURES } from '../character/pose'
 import { rng } from './noise'
 import { HORIZON, SUN_DIR, ZENITH, buildSky } from './sky'
 import { WORLD, buildTerrain, height, waterDepth } from './terrain'
@@ -14,7 +17,8 @@ export class Game {
   readonly scene = new THREE.Scene()
   readonly camera = new THREE.PerspectiveCamera(58, 1, 0.1, 1800)
   readonly ctl = new Controller()
-  private avatar = new Avatar()
+  private avatar: Rig = new Avatar()
+  mp: Multiplayer | null = null
   private sun = new THREE.DirectionalLight('#ffe1b0', 2.3)
   private water; private sky; private veg
   private butterflies: { g: THREE.Group; w: THREE.Mesh[]; a: number; b: number; sp: number; anchor: THREE.Vector3 }[] = []
@@ -150,7 +154,18 @@ export class Game {
     this.dist = Math.max(this.dist, w / h < 0.8 ? 6.4 : 5.4)
   }
 
-  private spawnHeart(p: THREE.Vector3) {
+  /** swap the player's body (e.g. Momo -> the chosen BF/GF character) */
+  setRig(rig: Rig) {
+    this.scene.remove(this.avatar.root); (this.avatar as { dispose?: () => void }).dispose?.()
+    this.avatar = rig; this.scene.add(rig.root)
+  }
+  /** place the player instantly (used to restore the saved position) */
+  teleport(x: number, z: number, yaw: number, posture: 'stand' | 'crouch' | 'sit' | 'lie' = 'stand') {
+    const c = this.ctl; c.cancel()
+    c.pos.set(x, height(x, z), z); c.yaw = c.faceYaw = yaw; c.posture = posture; Object.assign(c.pose, POSTURES[posture])
+    this.yaw = this.camYaw = yaw; this.pivot.set(x, c.pos.y + 1, z)
+  }
+  spawnHeart(p: THREE.Vector3) {
     for (let i = 0; i < 3; i++) {
       const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.heartTex, transparent: true, depthWrite: false, fog: false }))
       s.scale.setScalar(0.3); s.position.set(p.x + (i - 1) * 0.35, p.y + i * 0.15, p.z); this.scene.add(s); this.hearts.push({ s, t: -i * 0.15 })
@@ -188,20 +203,22 @@ export class Game {
     const frame = this.ctl.update(dt, { x: ix, y: iy, run: this.keys.has('shift') || (!this.keys.size && l > 0.93) }, this.camYaw)
     this.avatar.root.position.copy(this.ctl.pos); this.avatar.root.rotation.y = this.ctl.yaw
     this.avatar.apply(frame)
+    this.mp?.update(dt)
 
     // shallow-water wading leaves ripples
     if (this.ctl.inWater && this.ctl.moving && Math.floor(t * 3) !== Math.floor((t - dt) * 3)) this.water.ripple(this.ctl.pos.x, this.ctl.pos.z, 0.7)
 
     // third-person orbit camera behind the shoulder
-    const target = this.tmp.set(this.ctl.pos.x, this.ctl.pos.y + (this.ctl.posture === 'lie' ? 0.5 : 1.05), this.ctl.pos.z)
+    const cs = this.avatar.height > 1.3 ? 1.4 : 1
+    const target = this.tmp.set(this.ctl.pos.x, this.ctl.pos.y + (this.ctl.posture === 'lie' ? 0.5 : 1.05) * cs, this.ctl.pos.z)
     this.pivot.lerp(target, 1 - Math.exp(-dt * 9))
     const cy = Math.cos(this.camPitch), dir = new THREE.Vector3(Math.sin(this.camYaw) * cy, -Math.sin(this.camPitch), Math.cos(this.camYaw) * cy)
     const right = new THREE.Vector3(-Math.cos(this.camYaw), 0, Math.sin(this.camYaw))
-    const d = this.dist * (this.ctl.posture === 'lie' ? 0.8 : 1)
-    this.camera.position.copy(this.pivot).addScaledVector(dir, -d).addScaledVector(right, -0.45) // over-the-shoulder
+    const d = this.dist * (this.ctl.posture === 'lie' ? 0.8 : 1) * (cs > 1 ? 1.25 : 1)
+    this.camera.position.copy(this.pivot).addScaledVector(dir, -d).addScaledVector(right, -0.45 * cs) // over-the-shoulder
     const floor = height(this.camera.position.x, this.camera.position.z) + 0.55
     if (this.camera.position.y < floor) this.camera.position.y = floor
-    this.camera.lookAt(this.pivot.x - right.x * 0.45, this.pivot.y + 0.1, this.pivot.z - right.z * 0.45)
+    this.camera.lookAt(this.pivot.x - right.x * 0.45 * cs, this.pivot.y + 0.1, this.pivot.z - right.z * 0.45 * cs)
 
     // sun + shadows follow the player
     this.sun.target.position.copy(this.ctl.pos); this.sun.position.copy(this.ctl.pos).addScaledVector(SUN_DIR, 70)

@@ -72,6 +72,12 @@ export function applyEmote(p: Pose, name: string, t: number, d: number) {
       p.arc = -1; p.smile = 0.8
       break
     }
+    case 'hug': { // arms open, then wrap in
+      const wrap = ramp(t, d, 0.8)
+      p.shL = lerp(p.shL, -78, wrap); p.shR = lerp(p.shR, -78, wrap); p.elL = lerp(p.elL, -55, wrap); p.elR = lerp(p.elR, -55, wrap)
+      p.torso += 5 * wrap; p.head += 6 * wrap; p.arc = lerp(p.arc, 1, wrap); p.smile = 1; p.blush = 1
+      break
+    }
     case 'hop':
       p.lift += 14 * Math.sin(Math.PI * Math.min(1, t / d)); p.shL = -40; p.shR = -40; p.smile = 1; p.mouth = 0.5
       break

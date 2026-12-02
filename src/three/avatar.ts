@@ -40,6 +40,7 @@ export class Avatar {
   private mouth: THREE.Mesh; private mouthO: THREE.Mesh
   private belly: THREE.Mesh
   headWorld = new THREE.Vector3()
+  height = 0.95
 
   constructor() {
     const BODY = mat('#f2a07b'), CREAM = mat('#fff0d8'), SCARF = mat('#8cc6e6'), INK = new THREE.MeshToonMaterial({ color: '#2e2a3a', gradientMap: toon }), PINK = mat('#f2808a'), LEAF = mat('#7fc16f'), LEAF2 = mat('#a9d796'), EAR = mat('#f7b9a0')
