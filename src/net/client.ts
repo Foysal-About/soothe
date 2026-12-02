@@ -65,9 +65,11 @@ async function rpc(fn: string, args?: Record<string, unknown>) {
 }
 
 const friendly = (m: string) =>
-  /invalid login/i.test(m) ? "That email and password don't match." :
-  /already registered/i.test(m) ? 'That email already has an account. Try signing in.' :
-  /password/i.test(m) && /6|short|weak/i.test(m) ? 'Please use a password with at least 8 characters.' : m
+  /invalid login/i.test(m) ? "That player ID and password don't match." :
+  /already registered/i.test(m) ? 'That player ID is taken. Try signing in, or pick another.' :
+  /password/i.test(m) && /6|short|weak/i.test(m) ? 'Please use a password with at least 6 characters.' : m
+/** Players sign in with an ID, not an email; Supabase auth still wants an email, so the ID is wrapped in a fixed fake domain. */
+const idEmail = (id: unknown) => `${String(id ?? '').trim().toLowerCase()}@players.soothe.app`
 
 /** Same call shape the UI always used; each path maps to Supabase auth or one SQL function. */
 export async function api(path: string, body?: Record<string, unknown>): Promise<Me> {
@@ -75,13 +77,15 @@ export async function api(path: string, body?: Record<string, unknown>): Promise
   if (!configured) throw new Error('Supabase is not set up yet. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to .env.local.')
   switch (path) {
     case 'register': {
-      const { data, error } = await sb.auth.signUp({ email: String(body!.name).trim(), password: String(body!.password), options: { data: { display: String(body!.display ?? '').trim().slice(0, 24) } } })
+      const id = String(body!.name ?? '').trim().toLowerCase()
+      if (!/^[a-z0-9_.-]{3,20}$/.test(id)) throw new Error('Player ID: 3 to 20 letters, numbers, dots, dashes or underscores.')
+      const { data, error } = await sb.auth.signUp({ email: idEmail(id), password: String(body!.password), options: { data: { display: id } } })
       if (error) throw new Error(friendly(error.message))
-      if (!data.session) throw new Error('Almost there: confirm the email we just sent, then sign in.')
+      if (!data.session) throw new Error('Sign-up needs "Confirm email" turned off in Supabase Auth settings.')
       return toMe()
     }
     case 'login': {
-      const { error } = await sb.auth.signInWithPassword({ email: String(body!.name).trim(), password: String(body!.password) })
+      const { error } = await sb.auth.signInWithPassword({ email: idEmail(body!.name), password: String(body!.password) })
       if (error) throw new Error(friendly(error.message))
       return toMe()
     }

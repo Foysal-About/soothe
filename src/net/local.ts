@@ -1,4 +1,4 @@
-// Dummy backend: accounts, worlds and roles live in this browser's localStorage. No Supabase, no email.
+// Dummy backend: accounts (player ID + password), worlds and roles live in this browser's localStorage. No Supabase, no email.
 // Two tabs of one browser can make and join a world. Passwords are kept only as salted PBKDF2 hashes.
 import type { Me, Member } from './client'
 import type { Look, Role } from '../three/humanoid'
@@ -9,8 +9,17 @@ interface DB {
   worlds: Record<string, { id: string; code: string; members: { userId: string; role: Role | null; appearance: Look | null }[] }>
 }
 const KEY = 'soothe-dummy-db'
-const load = (): DB => { try { return { users: {}, session: null, worlds: {}, ...JSON.parse(localStorage.getItem(KEY) || '{}') } } catch { return { users: {}, session: null, worlds: {} } } }
-const save = (d: DB) => { try { localStorage.setItem(KEY, JSON.stringify(d)) } catch { /* private mode: state lasts until reload */ } }
+// The signed-in player is per tab (sessionStorage), so two tabs can be two players. A new tab starts as the last one to sign in.
+const SESSION = 'soothe-dummy-session'
+const load = (): DB => {
+  try {
+    const d: DB = { users: {}, session: null, worlds: {}, ...JSON.parse(localStorage.getItem(KEY) || '{}') }
+    const tab = sessionStorage.getItem(SESSION)
+    if (tab !== null) d.session = tab || null
+    return d
+  } catch { return { users: {}, session: null, worlds: {} } }
+}
+const save = (d: DB) => { try { localStorage.setItem(KEY, JSON.stringify(d)); sessionStorage.setItem(SESSION, d.session ?? '') } catch { /* private mode: state lasts until reload */ } }
 const hex = (b: ArrayBuffer | Uint8Array) => Array.from(new Uint8Array(b), (x) => x.toString(16).padStart(2, '0')).join('')
 async function hash(pw: string, saltHex: string) {
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveBits'])
@@ -33,20 +42,21 @@ function toMe(d: DB): Me {
 
 export async function localApi(path: string, b: Record<string, unknown> = {}): Promise<Me> {
   const d = load()
-  const email = String(b.name ?? '').trim().toLowerCase(), pw = String(b.password ?? '')
+  const email = String(b.name ?? '').trim().toLowerCase(), pw = String(b.password ?? '') // email = the player ID
   const me = () => { const u = d.session && d.users[d.session]; if (!u) throw new Error('Please sign in.'); return u }
   const mine = () => Object.values(d.worlds).find((w) => w.members.some((m) => m.userId === me().id))
   switch (path) {
     case 'register': {
-      if (d.users[email]) throw new Error('That email already has an account. Try signing in.')
-      if (pw.length < 8) throw new Error('Please use a password with at least 8 characters.')
+      if (!/^[a-z0-9_.-]{3,20}$/.test(email)) throw new Error('Player ID: 3 to 20 letters, numbers, dots, dashes or underscores.')
+      if (d.users[email]) throw new Error('That player ID is taken. Try signing in, or pick another.')
+      if (pw.length < 6) throw new Error('Please use a password with at least 6 characters.')
       const salt = hex(crypto.getRandomValues(new Uint8Array(16)))
-      d.users[email] = { id: uid(), pass: `${salt}:${await hash(pw, salt)}`, display: String(b.display ?? '').trim().slice(0, 24) || email.split('@')[0] }
+      d.users[email] = { id: uid(), pass: `${salt}:${await hash(pw, salt)}`, display: email }
       d.session = email; break
     }
     case 'login': {
       const [salt, want] = (d.users[email]?.pass ?? '').split(':')
-      if (!salt || !want || (await hash(pw, salt)) !== want) throw new Error("That email and password don't match.")
+      if (!salt || !want || (await hash(pw, salt)) !== want) throw new Error("That player ID and password don't match.")
       d.session = email; break
     }
     case 'me': break

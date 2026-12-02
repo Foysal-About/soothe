@@ -1,41 +1,85 @@
-import { useState } from 'react'
-import { Brand, Fireflies, SCRIM } from './Onboarding'
+import { useEffect, useState } from 'react'
+import { api, type Me } from '../net/client'
+import { defaultLook, type Role } from '../three/humanoid'
+import { Brand, Card, Err, Fireflies, SCRIM, field } from './Onboarding'
 
 interface Props {
-  name: string | null // signed-in display name, null for a guest
-  code: string | null
-  partner: string | null
+  me: Me | null // null = guest
+  onMe: (m: Me) => void
   ready: boolean
   error: string
-  onPlay: () => void
+  onPlay: (m: Me | null) => void
   onAccount: () => void // sign out, or go to sign in for a guest
 }
 
-/** The title screen a player lands on after signing in, and returns to from "← Home". */
-export function Home({ name, code, partner, ready, error, onPlay, onAccount }: Props) {
-  const [copied, setCopied] = useState(false)
-  const copy = () => { if (code) navigator.clipboard?.writeText(code).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1800) }).catch(() => {}) }
+const NAME: Record<Role, string> = { bf: 'Him', gf: 'Her' }
+
+/** The hub after sign-in: pick a character once, optionally join a partner, then Play. */
+export function Home({ me, onMe, ready, error, onPlay, onAccount }: Props) {
+  const w = me?.world ?? null
+  const partner = w?.members.find((m) => m.userId !== me!.user.id) ?? null
+  const [role, setRole] = useState<Role>(w?.myRole ?? (partner?.role === 'bf' ? 'gf' : 'bf'))
+  const [code, setCode] = useState(''); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false); const [copied, setCopied] = useState(false)
+  const picked = w?.myRole ?? null
+
+  // notice the partner joining or taking a role while this screen is open
+  useEffect(() => { if (!me) return; const id = setInterval(() => api('me').then(onMe).catch(() => {}), 3000); return () => clearInterval(id) }, [me?.user.id, onMe]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!picked && partner?.role === role) setRole(role === 'bf' ? 'gf' : 'bf') }, [picked, partner?.role, role])
+
+  const run = async (fn: () => Promise<Me | void>) => { setErr(''); setBusy(true); try { await fn() } catch (x) { setErr((x as Error).message) } finally { setBusy(false) } }
+  const play = () => run(async () => {
+    if (!me) return onPlay(null)
+    let m = me
+    if (!m.world) m = await api('world/create', {})
+    if (!m.world!.myRole) m = await api('world/role', { role, appearance: defaultLook(role) })
+    onMe(m); onPlay(m)
+  })
+  const join = () => run(async () => {
+    if (w && !partner) await api('world/leave', {}) // alone in my own world: swap it for theirs
+    onMe(await api('world/join', { code }))
+    setCode('')
+  })
+  const copy = () => { if (w) navigator.clipboard?.writeText(w.code).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1800) }).catch(() => {}) }
+
   return (
     <div className={`absolute inset-0 grid place-items-center overflow-y-auto px-4 py-6 ${SCRIM}`}>
       <Fireflies />
       <div className="relative w-full max-w-sm">
-        <Brand tag={name ? `Welcome back, ${name}` : 'Guest visit'} />
-        <div className="grid gap-4 rounded-[32px] border-4 border-[#2f4a36] bg-cream p-6 text-center shadow-[0_8px_0_#1d3023,0_40px_60px_-20px_rgba(10,30,18,.7)]">
-          <p className="font-serif text-xl italic leading-snug text-moss">
-            {name ? (partner ? `${partner} is waiting for you.` : 'Your world kept your place.') : 'Momo is already here.'}
-          </p>
+        <Brand tag={me ? `Hi, ${me.user.display}` : 'Guest visit'} />
+        <Card>
+          {me ? <>
+            <div>
+              <span className="mb-1.5 block text-sm font-semibold text-moss/80">{picked ? 'You play as' : 'Choose your character'}</span>
+              <div className="grid grid-cols-2 gap-2">
+                {(['bf', 'gf'] as Role[]).map((r) => {
+                  const taken = partner?.role === r
+                  return <button key={r} aria-pressed={(picked ?? role) === r} disabled={busy || !!picked || taken} onClick={() => setRole(r)} className="chip !min-h-14 !text-base disabled:cursor-default [&:disabled:not([aria-pressed=true])]:opacity-40">
+                    {NAME[r]}{taken ? ' · taken' : ''}
+                  </button>
+                })}
+              </div>
+            </div>
+            {partner
+              ? <p className="rounded-2xl bg-[#eef5e4] px-4 py-2.5 text-center text-sm font-semibold text-moss">Playing with {partner.display}</p>
+              : <div className="grid gap-2 rounded-2xl border-2 border-dashed border-moss/25 bg-[#eef5e4] p-3">
+                {w && <button onClick={copy} aria-label="Copy world code" className="flex items-center justify-between text-left">
+                  <span><span className="block text-[11px] font-semibold uppercase tracking-wider text-moss/60">Your code · send it to your partner</span><span className="text-lg font-bold tracking-[.14em] text-moss">{w.code}</span></span>
+                  <span className="text-sm font-semibold text-[#4f8a56]">{copied ? 'Copied' : 'Copy'}</span>
+                </button>}
+                <form onSubmit={(e) => { e.preventDefault(); join() }} className="flex gap-2">
+                  <input aria-label="Partner's code" className={`${field} !py-2 text-center font-bold uppercase tracking-[.12em]`} value={code} onChange={(e) => setCode(e.target.value)} placeholder="Partner's code" autoCapitalize="characters" autoComplete="off" />
+                  <button className="chip shrink-0" disabled={busy || code.trim().length < 4}>Join</button>
+                </form>
+                {!w && <p className="text-center text-xs text-moss/60">No code? Just press Play. You get one to share.</p>}
+              </div>}
+          </> : <p className="text-center font-serif text-xl italic leading-snug text-moss">Momo is already here.</p>}
+          <Err e={err} />
           {error
             ? <p role="alert" className="rounded-2xl bg-[#f8dcd6] px-4 py-3 text-sm text-[#7a2f25]">This browser can't show the 3D world: {error}</p>
-            : <button className="cta w-full !text-xl" disabled={!ready} onClick={onPlay}>{ready ? '▶  Play' : 'Growing the meadow…'}</button>}
-          {code && (
-            <button onClick={copy} aria-label="Copy world code" className="flex items-center justify-between rounded-2xl border-2 border-dashed border-moss/25 bg-[#eef5e4] px-4 py-2.5 text-left">
-              <span><span className="block text-[11px] font-semibold uppercase tracking-wider text-moss/60">World code · share with your partner</span><span className="text-lg font-bold tracking-[.14em] text-moss">{code}</span></span>
-              <span className="text-sm font-semibold text-[#4f8a56]">{copied ? 'Copied' : 'Copy'}</span>
-            </button>
-          )}
-          <p className="text-xs text-moss/60">WASD or joystick to walk · Shift to run · E to wave</p>
-          <button className="text-sm font-semibold text-moss/70 underline underline-offset-4 hover:text-moss" onClick={onAccount}>{name ? 'Sign out' : 'Sign in or make an account'}</button>
-        </div>
+            : <button className="cta w-full !text-xl" disabled={!ready || busy} onClick={play}>{!ready ? 'Growing the meadow…' : busy ? 'One moment…' : '▶  Play'}</button>}
+          <p className="text-center text-xs text-moss/60">WASD or joystick to walk · Shift to run · E to wave</p>
+          <button className="text-sm font-semibold text-moss/70 underline underline-offset-4 hover:text-moss" onClick={onAccount}>{me ? 'Sign out' : 'Sign in'}</button>
+        </Card>
       </div>
     </div>
   )

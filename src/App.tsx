@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Game } from './three/game'
 import { Joystick } from './ui/Joystick'
 import { Home } from './ui/Home'
-import { Onboarding } from './ui/Onboarding'
+import { Login } from './ui/Onboarding'
 import { defaultLook } from './three/humanoid'
 import { makeRig } from './three/skinned'
 import { loadAssets } from './three/models'
@@ -73,16 +73,13 @@ export default function App() {
   }, [])
   useEffect(() => () => { game.current?.mp?.dispose() }, [])
 
-  const role = me?.world?.myRole ?? null
-  const setup = !solo && !role // still on the account / world / role steps
-
-  const enter = (g: Game) => {
-    const w = me!.world!, mine = w.members.find((m) => m.userId === me!.user.id)!, other = w.members.find((m) => m.userId !== me!.user.id) ?? null
+  const enter = (g: Game, me: Me) => {
+    const w = me.world!, mine = w.members.find((m) => m.userId === me.user.id)!, other = w.members.find((m) => m.userId !== me.user.id) ?? null
     g.mySlot = w.myRole === 'gf' ? 1 : 0
     g.setRig(makeRig(w.myRole!, mine.appearance ?? defaultLook(w.myRole!)))
     const s = mine.state
     if (s) g.teleport(s.x, s.z, s.yaw, s.po === 'perch' ? 'stand' : s.po); else g.teleport(0, 0, 2.1)
-    const loop = dev || dummy, net = loop ? new LoopNet(mine, w.code) : new Net(me!), mp = new Multiplayer(g, net, loop ? null : other)
+    const loop = dev || dummy, net = loop ? new LoopNet(mine, w.code) : new Net(me), mp = new Multiplayer(g, net, loop ? null : other)
     mp.onNote = say
     mp.onPartner = (m, st) => setPartner(m ? { name: m.display, status: st } : null)
     net.onStatus = (s, why) => { setLink(s); if (why === 'kicked') say('Soothe is open somewhere else, so this window has gone quiet.') }
@@ -90,12 +87,14 @@ export default function App() {
     g.mp = mp; setCoupled(true)
   }
 
-  const begin = () => {
+  const begin = (m: Me | null) => {
     setStarted(true)
     const g = game.current!
-    if (role && !solo) { enter(g); g.ctl.greet() } else g.ctl.greet()
+    g.active = true
+    if (m?.world?.myRole) enter(g, m)
+    g.ctl.greet()
   }
-  useEffect(() => { if (dev && ready && !started) begin() }) // dev shortcut: skip the welcome screen
+  useEffect(() => { if (dev && ready && !started) begin(me) }) // dev shortcut: skip the welcome screen
   const mp = () => game.current?.mp
   const sit = partner?.name ?? 'them'
   const act = (fn: () => void) => () => { setQuiet(false); fn() }
@@ -178,9 +177,9 @@ export default function App() {
       {quiet && <p className="pointer-events-none absolute inset-x-0 bottom-5 text-center font-serif text-sm italic text-cream/90 [text-shadow:0_1px_8px_rgba(47,74,54,.7)]">Tap anywhere to come back</p>}
 
       {started && <button aria-label="Back to the home screen" className="chip absolute bottom-4 right-4 z-20 !px-4" onClick={() => location.reload()}>← Home</button>}
-      {!started && !booting && setup && <Onboarding me={me} onMe={setMe} onSolo={() => { try { sessionStorage.setItem('soothe-guest', '1') } catch { /* fine */ } setSolo(true) }} />}
-      {!started && !setup && !booting && (
-        <Home name={me && role && !solo ? me.user.display : null} code={role && !solo ? me?.world?.code ?? null : null} partner={partner?.name ?? null} ready={ready} error={error} onPlay={begin}
+      {!started && !booting && !me && !solo && <Login onMe={setMe} onGuest={() => { try { sessionStorage.setItem('soothe-guest', '1') } catch { /* fine */ } setSolo(true) }} />}
+      {!started && !booting && (me || solo) && (
+        <Home me={me} onMe={setMe} ready={ready} error={error} onPlay={begin}
           onAccount={() => { try { sessionStorage.removeItem('soothe-guest') } catch { /* fine */ } signOut().finally(() => location.reload()) }} />
       )}
     </div>

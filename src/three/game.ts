@@ -37,6 +37,7 @@ export class Game {
 
   // input state
   stick = { x: 0, y: 0 }
+  active = false // keys do nothing until the player presses Play on the home screen
   private keys = new Set<string>()
   private yaw = 2.1; private pitch = 0.3; private dist = 5.4
   private camYaw = 2.1; private camPitch = 0.3
@@ -123,7 +124,7 @@ export class Game {
     document.addEventListener('pointerlockchange', this.plc)
     c.addEventListener('wheel', this.wheel, { passive: true })
   }
-  private kd = (e: KeyboardEvent) => { if ((e.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable]')) return; const k = (e.key ?? "").toLowerCase(); if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift'].includes(k)) { e.preventDefault(); this.keys.add(k) } else if (k === 'e') this.ctl.wave() }
+  private kd = (e: KeyboardEvent) => { if (!this.active || (e.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable]')) return; const k = (e.key ?? "").toLowerCase(); if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift'].includes(k)) { e.preventDefault(); this.keys.add(k) } else if (k === 'e') this.ctl.wave() }
   private ku = (e: KeyboardEvent) => { this.keys.delete((e.key ?? "").toLowerCase()) }
   private blur = () => this.keys.clear()
   private plc = () => { this.locked = document.pointerLockElement === this.canvas; this.onLock?.(this.locked) }
