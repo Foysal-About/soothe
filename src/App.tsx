@@ -58,10 +58,10 @@ export default function App() {
         soothe
       </div>
 
-      <button className={`chip absolute right-4 top-4 transition-opacity duration-700 sm:right-8 sm:top-6 ${started && !quiet ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
-        aria-label="Switch camera view" onClick={() => setMode((m) => (m === 'third' ? 'first' : 'third'))} style={{ marginTop: 'env(safe-area-inset-top)' }}>
-        {mode === 'third' ? 'Third person' : 'First person'}
-      </button>
+      <div role="group" aria-label="Camera view" className={`absolute right-4 top-4 flex gap-1.5 transition-opacity duration-700 sm:right-8 sm:top-6 ${started && !quiet ? 'opacity-100' : 'pointer-events-none opacity-0'}`} style={{ marginTop: 'env(safe-area-inset-top)' }}>
+        <button className="chip" aria-pressed={mode === 'third'} onClick={() => setMode('third')}>Third person</button>
+        <button className="chip" aria-pressed={mode === 'first'} onClick={() => setMode('first')}>First person</button>
+      </div>
 
       {/* gentle line */}
       <div aria-live="polite" className="pointer-events-none absolute inset-x-0 top-[12%] flex justify-center px-6 sm:top-[10%]">

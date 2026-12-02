@@ -100,8 +100,8 @@ export function World({ brain, L, mode, onBackgroundTap }: Props) {
       rig(f)
       const c = cam.current, first = modeRef.current === 'first'
       c.x += (f.x + (first ? 0 : Math.sign(f.facing) * vw * 0.06) - c.x) * (1 - Math.exp(-dt * (first ? 8 : 3.2)))
-      const tz = first ? 1.75 : 1
-      const tfy = first ? (f.y + horizon) / 2 + Math.sin(f.phase * 2) * 4 * f.walkW : vh / 2
+      const tz = first ? 1.75 : 1.3
+      const tfy = first ? (f.y + horizon) / 2 + Math.sin(f.phase * 2) * 4 * f.walkW : Math.max(vh * 0.38, f.y - vh * 0.15)
       c.z += (tz - c.z) * (1 - Math.exp(-dt * 3)); c.fy += (tfy - c.fy) * (1 - Math.exp(-dt * 3))
       c.op += ((first ? 0 : 1) - c.op) * (1 - Math.exp(-dt * 6))
       camG.current!.setAttribute('transform', `translate(${vw / 2} ${vh / 2}) scale(${c.z.toFixed(4)}) translate(${-vw / 2} ${-c.fy.toFixed(1)})`)
