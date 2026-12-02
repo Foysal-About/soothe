@@ -1,0 +1,98 @@
+import * as THREE from 'three'
+import { fbm, rng } from './noise'
+
+export const SUN_DIR = new THREE.Vector3(-0.55, 0.42, 0.62).normalize()
+export const HORIZON = new THREE.Color('#e9f0e2')
+export const ZENITH = new THREE.Color('#4d9be0')
+
+export function buildSky() {
+  const group = new THREE.Group()
+  const dome = new THREE.Mesh(
+    new THREE.SphereGeometry(900, 32, 16),
+    new THREE.ShaderMaterial({
+      side: THREE.BackSide, depthWrite: false, fog: false,
+      uniforms: { uSun: { value: SUN_DIR }, uZ: { value: ZENITH }, uH: { value: HORIZON }, uMid: { value: new THREE.Color('#9fd3f2') } },
+      vertexShader: 'varying vec3 vD; void main(){ vD = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+      fragmentShader: /* glsl */ `
+        uniform vec3 uSun, uZ, uH, uMid; varying vec3 vD;
+        void main(){
+          vec3 d = normalize(vD); float y = d.y;
+          vec3 c = mix(uH, uMid, smoothstep(0.0, 0.22, y));
+          c = mix(c, uZ, smoothstep(0.18, 0.85, y));
+          float s = max(dot(d, normalize(uSun)), 0.0);
+          c += vec3(1.0, 0.8, 0.5) * (pow(s, 6.0) * 0.28 + pow(s, 600.0) * 3.0);
+          c = mix(c, uH, smoothstep(0.02, -0.08, y));
+          gl_FragColor = vec4(c, 1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
+    }),
+  )
+  dome.renderOrder = -10; group.add(dome)
+
+  // layered mountain ranges far beyond the walkable land: lighter and bluer the further they are
+  const ranges: THREE.Mesh[] = []
+  const layers = [{ r: 340, h: 120, c: '#6f84a8', seed: 1 }, { r: 420, h: 150, c: '#92a6c6', seed: 2 }, { r: 500, h: 130, c: '#b6c6dc', seed: 3 }]
+  for (const L of layers) {
+    const n = 240, pos: number[] = [], colr: number[] = [], idx: number[] = []
+    const base = new THREE.Color(L.c), snow = new THREE.Color('#eef2fa'), haze = new THREE.Color(HORIZON)
+    for (let i = 0; i <= n; i++) {
+      const a = (i / n) * Math.PI * 2, nx = Math.cos(a) * 2.2, nz = Math.sin(a) * 2.2
+      const ridge = 1 - Math.abs(2 * fbm(nx + L.seed * 7, nz + L.seed * 3, 5) - 1)
+      const h = L.h * (0.25 + 0.75 * Math.pow(ridge, 1.4))
+      pos.push(Math.cos(a) * L.r, -30, Math.sin(a) * L.r, Math.cos(a) * L.r, h, Math.sin(a) * L.r)
+      const bottom = base.clone().lerp(haze, 0.7), top = base.clone().lerp(snow, Math.max(0, (h / L.h - 0.72) * 3.2))
+      colr.push(bottom.r, bottom.g, bottom.b, top.r, top.g, top.b)
+      if (i < n) { const k = i * 2; idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2) }
+    }
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(colr, 3)); g.setIndex(idx)
+    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, fog: true }))
+    m.frustumCulled = false; ranges.push(m); group.add(m)
+  }
+
+  // soft sprite clouds drifting with the wind
+  const c = document.createElement('canvas'); c.width = c.height = 128
+  const x = c.getContext('2d')!, gr = x.createRadialGradient(64, 64, 4, 64, 64, 62)
+  gr.addColorStop(0, 'rgba(255,255,255,.95)'); gr.addColorStop(0.5, 'rgba(255,255,255,.55)'); gr.addColorStop(1, 'rgba(255,255,255,0)')
+  x.fillStyle = gr; x.fillRect(0, 0, 128, 128)
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace
+  const R = rng(5), clouds: { s: THREE.Sprite; v: number }[] = []
+  for (let k = 0; k < 20; k++) {
+    const cx = (R() - 0.5) * 1400, cz = (R() - 0.5) * 1400, cy = 110 + R() * 70, sz = 60 + R() * 80
+    for (let j = 0; j < 6; j++) {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, opacity: 0.8, depthWrite: false, fog: false, color: j < 2 ? '#e8e6f0' : '#fffaf0' }))
+      sp.position.set(cx + (R() - 0.5) * sz * 1.4, cy + (R() - 0.3) * 12 + (j < 2 ? -6 : 0), cz + (R() - 0.5) * sz * 0.5)
+      sp.scale.set(sz * (0.7 + R() * 0.6), sz * 0.42, 1); group.add(sp); clouds.push({ s: sp, v: 1.4 + (k % 4) * 0.35 })
+    }
+  }
+
+  // distant birds
+  const wingG = new THREE.BufferGeometry()
+  wingG.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 1.1, 0.05, -0.2, 0.9, 0, 0.3], 3))
+  const birdMat = new THREE.MeshBasicMaterial({ color: '#3d4a52', side: THREE.DoubleSide, fog: true })
+  const birds = Array.from({ length: 7 }, (_, i) => {
+    const b = new THREE.Group(), l = new THREE.Mesh(wingG, birdMat), r = new THREE.Mesh(wingG, birdMat)
+    r.scale.x = -1; b.add(l, r); b.scale.setScalar(0.9 + (i % 3) * 0.3); group.add(b)
+    return { b, l, r, a: R() * 6.28, rad: 50 + R() * 90, h: 22 + R() * 26, sp: 0.05 + R() * 0.05, cx: (R() - 0.5) * 120, cz: (R() - 0.5) * 120, ph: R() * 6 }
+  })
+
+  return {
+    group,
+    update(t: number, dt: number, cam: THREE.Vector3, wind: number) {
+      dome.position.copy(cam)
+      for (const m of ranges) m.position.set(cam.x * 0.98, 0, cam.z * 0.98)
+      for (const c of clouds) {
+        c.s.position.x += c.v * dt * (0.6 + wind)
+        if (c.s.position.x - cam.x > 800) c.s.position.x -= 1600
+      }
+      for (const b of birds) {
+        const a = b.a + t * b.sp
+        b.b.position.set(cam.x + b.cx + Math.cos(a) * b.rad, b.h + Math.sin(t * 0.3 + b.ph) * 3, cam.z + b.cz + Math.sin(a) * b.rad)
+        b.b.rotation.y = -a + Math.PI
+        const f = Math.sin(t * 7 + b.ph) * 0.7
+        b.l.rotation.z = f; b.r.rotation.z = -f
+      }
+    },
+  }
+}

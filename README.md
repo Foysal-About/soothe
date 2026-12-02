@@ -1,20 +1,32 @@
 # Soothe
 
-A small, quiet world to slow down in. Spend a few minutes with **Momo**, a round little creature who wanders a meadow, sits by the pond, lies in the grass and breathes with you. No scores, no goals, no notifications.
+A small, quiet 3D world to slow down in. Walk through an open meadow with **Momo**, a round little creature: sit by the pond, climb a hill, rest under a tree, breathe together. No scores, no goals, no notifications.
 
-Animation and interaction are inspired by the feel of living-world companion apps (such as Tolan). Characters, art and code here are original.
+Camera and movement take their cue from third-person games (over-the-shoulder follow camera, free look, camera-relative movement). The world, character and code are original.
+
+## Controls
+
+| | Desktop | Mobile |
+|---|---|---|
+| Move | `W A S D` / arrow keys, `Shift` to run | Left joystick (push fully to run) |
+| Look | Click the world to capture the mouse, move it to look. `Esc` releases. Scroll to zoom | Drag anywhere on the right side |
+| Interact | Click Momo to say hi, click the water for ripples, `E` to wave | Tap Momo or the water |
+
+`S` makes Momo back-pedal so you keep seeing Momo from behind; every other direction turns Momo smoothly toward the way of travel.
 
 ## What's inside
 
-- **Procedural character rig** (SVG). Walking is a real gait cycle, not a slide: hip/knee/arm swing, feet grounded by a tiny IK-style rule (the lowest foot always touches the floor, which produces natural body bob), weight sway, head lag and secondary motion on the sprout, scarf and tail.
-- **Posture state machine** with transitions (`stand ⇄ crouch ⇄ sit ⇄ lie`), so Momo never snaps between poses. All joints are driven by springs for soft overshoot.
-- **A living meadow**: swaying grass/flowers/trees, drifting clouds, birds, butterflies the character follows with its eyes, sun beams, floating motes, a pond with shimmer, lily pads and ripples.
-- **Interactions**: tap the pond (ripples), tap Momo (acknowledges you), tap the ground (Momo walks there and routes around the pond), sit by the pond, lie in the grass, guided breathing, stretch, "Just watch" quiet mode. Gentle messages appear now and then.
-- **Responsive**: the world re-composes for portrait and landscape; touch-friendly controls; respects `prefers-reduced-motion` for ambient effects.
+- **Real 3D (three.js)**: ~440 m of terrain with rolling hills, summits, a pond basin, a shallow stream, winding paths, and mountain ranges that rise around the walkable land plus three layers of hazy ranges beyond for atmospheric depth. Terrain is a height function (`src/three/terrain.ts`) so collision, grass, water depth and shading all agree.
+- **Living vegetation**: ~70k GPU-animated grass blades in culled cells that bend away from Momo; instanced trees (oak, pine, birch), bushes, rocks, reeds and flowers with per-plant wind phase. One shared wind clock with moving gusts; different areas sway at different speeds.
+- **Water**: custom shader with waves, sky + cloud reflection, sun glint, depth tint, shore foam and radial ripples (click it, wade into it, or let Momo dip a hand in).
+- **Sky and life**: gradient dome with a low sun, drifting cloud sprites, birds circling in the distance, butterflies around flowers (Momo watches them), drifting pollen.
+- **Momo**: a rigged 3D character built from primitives with a procedural gait. The lowest foot is always grounded, so bob and weight come from the legs; arms counter-swing, the torso leans into speed, the body banks in turns, and the sprout, scarf and tail follow through. Spring-smoothed pose blending between stand, crouch, sit and lie, with idle breathing, blinking and fidgets.
+- **Collision**: slope limits make mountains solid, circle colliders for trunks and boulders, and deep water is blocked while shallows can be waded.
+- **Adaptive quality**: fewer blades, trees and a smaller shadow map on touch devices; resolution drops automatically if the frame rate does.
 
 ## Stack
 
-React 19 + TypeScript, Vite, Tailwind CSS v4. No animation library: the rig runs in one `requestAnimationFrame` loop and writes SVG transforms directly, so React never re-renders per frame.
+React 19 + TypeScript, Vite, Tailwind CSS v4, three.js. No physics engine or model files: terrain collision is analytic and the character is procedural, which keeps the download small (about 190 KB gzipped).
 
 ## Run it
 
@@ -27,7 +39,8 @@ npm run build    # production build in dist/
 ## Layout
 
 ```
-src/character/  pose.ts (postures + emotes), brain.ts (state machine, director), Character.tsx (SVG rig)
-src/world/      layout.ts (responsive layout + pathing), Scene.tsx (props, pond, light), World.tsx (stage)
-src/App.tsx     welcome screen, controls, messages, breathing guide
+src/three/   terrain, vegetation (wind + grass shader), water, sky, avatar (3D rig), controller (movement + actions), game (camera, input, loop)
+src/character/pose.ts   postures and emotes shared by the rig
+src/ui/      joystick
+src/App.tsx  welcome screen, controls, messages, breathing guide
 ```

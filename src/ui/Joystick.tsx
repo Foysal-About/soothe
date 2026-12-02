@@ -1,5 +1,4 @@
-import { useEffect, useRef } from 'react'
-import type { Brain } from '../character/brain'
+import { useRef } from 'react'
 
 const R = 46 // max knob travel (px)
 
@@ -35,20 +34,3 @@ export function Joystick({ onMove }: { onMove: (x: number, y: number) => void })
   )
 }
 
-export function useKeys(brain: Brain, on: boolean) {
-  useEffect(() => {
-    if (!on) return
-    const down = new Set<string>()
-    const map: Record<string, [number, number]> = { arrowleft: [-1, 0], a: [-1, 0], arrowright: [1, 0], d: [1, 0], arrowup: [0, -1], w: [0, -1], arrowdown: [0, 1], s: [0, 1] }
-    const sync = () => {
-      let x = 0, y = 0
-      down.forEach((k) => { x += map[k][0]; y += map[k][1] })
-      const m = Math.hypot(x, y) || 1
-      brain.stick.x = x / m; brain.stick.y = y / m
-    }
-    const kd = (e: KeyboardEvent) => { const k = e.key.toLowerCase(); if (k in map) { e.preventDefault(); down.add(k); sync() } }
-    const ku = (e: KeyboardEvent) => { down.delete(e.key.toLowerCase()); sync() }
-    window.addEventListener('keydown', kd); window.addEventListener('keyup', ku)
-    return () => { window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku) }
-  }, [brain, on])
-}

@@ -1,0 +1,261 @@
+import * as THREE from 'three'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { fbm, mix, rng, smoothstep } from './noise'
+import { HILLS, POND, WORLD, height, pathDist, slope, waterDepth, waterLevel } from './terrain'
+
+export interface Solid { x: number; z: number; r: number }
+export interface Quality { grass: number; trees: number; flowers: number; grassFar: number }
+
+/** shared wind state: every plant reads the same clock and gust, but phases by its own position */
+export const windU = {
+  uTime: { value: 0 },
+  uWind: { value: 0.6 },
+  uPlayer: { value: new THREE.Vector3(1e5, 0, 1e5) },
+  uCam: { value: new THREE.Vector3() },
+  uFar: { value: 70 },
+}
+
+function windify<T extends THREE.Material>(m: T, amp: number, top: number): T {
+  m.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, { uTime: windU.uTime, uWind: windU.uWind })
+    s.vertexShader = 'uniform float uTime;\nuniform float uWind;\n' + s.vertexShader.replace('#include <begin_vertex>', `
+      #include <begin_vertex>
+      #ifdef USE_INSTANCING
+        vec2 ip = vec2(instanceMatrix[3].x, instanceMatrix[3].z);
+      #else
+        vec2 ip = vec2(0.0);
+      #endif
+      float hgt = clamp(position.y / ${top.toFixed(2)}, 0.0, 1.0);
+      float ph = ip.x * 0.37 + ip.y * 0.23;
+      float gust = 0.55 + 0.45 * sin(uTime * 0.35 + ip.x * 0.02 + ip.y * 0.015);
+      float sw = sin(uTime * (1.0 + 0.5 * sin(ip.x * 0.05 + 1.0)) + ph) * ${amp.toFixed(3)} * hgt * hgt * (0.35 + uWind * gust);
+      transformed.x += sw;
+      transformed.z += sw * 0.5 * cos(ph);
+    `)
+  }
+  return m
+}
+
+const col = (h: string) => new THREE.Color(h)
+function paint(g: THREE.BufferGeometry, fn: (y: number, x: number, z: number) => THREE.Color) {
+  const p = g.attributes.position, c = new Float32Array(p.count * 3)
+  for (let i = 0; i < p.count; i++) { const k = fn(p.getY(i), p.getX(i), p.getZ(i)); c[i * 3] = k.r; c[i * 3 + 1] = k.g; c[i * 3 + 2] = k.b }
+  g.setAttribute('color', new THREE.BufferAttribute(c, 3))
+  return g
+}
+/** knock sphere vertices around so canopies look like foliage, not geometry */
+function jitter(g: THREE.BufferGeometry, amt: number, seed: number) {
+  const r = rng(seed), p = g.attributes.position, seen = new Map<string, THREE.Vector3>()
+  for (let i = 0; i < p.count; i++) {
+    const k = `${p.getX(i).toFixed(3)},${p.getY(i).toFixed(3)},${p.getZ(i).toFixed(3)}`
+    let d = seen.get(k)
+    if (!d) { d = new THREE.Vector3((r() - 0.5) * amt, (r() - 0.5) * amt, (r() - 0.5) * amt); seen.set(k, d) }
+    p.setXYZ(i, p.getX(i) + d.x, p.getY(i) + d.y, p.getZ(i) + d.z)
+  }
+  g.computeVertexNormals()
+  return g
+}
+const blob = (r: number, x: number, y: number, z: number, sy = 0.85, seed = 1) => {
+  const g = jitter(new THREE.IcosahedronGeometry(r, 1), r * 0.28, seed)
+  g.scale(1, sy, 1); g.translate(x, y, z)
+  return g
+}
+
+export interface Vegetation {
+  group: THREE.Group
+  solids: Solid[]
+  bigTrees: Solid[]
+  flowerSpots: THREE.Vector3[]
+  update(player: THREE.Vector3, cam: THREE.Vector3): void
+}
+
+export function buildVegetation(q: Quality): Vegetation {
+  const group = new THREE.Group()
+  const solids: Solid[] = [], bigTrees: Solid[] = []
+  const R = rng(1234)
+  const lambert = (o: THREE.MeshLambertMaterialParameters = {}) => new THREE.MeshLambertMaterial(o)
+  const place = (n: number, test: (x: number, z: number) => boolean, tries = 12) => {
+    const out: { x: number; z: number; y: number }[] = []
+    for (let i = 0; i < n * tries && out.length < n; i++) {
+      const a = R() * Math.PI * 2, d = Math.sqrt(R()) * WORLD.walk * 1.02, x = Math.cos(a) * d, z = Math.sin(a) * d
+      if (test(x, z)) out.push({ x, z, y: height(x, z) })
+    }
+    return out
+  }
+  const nearWater = (x: number, z: number, m: number) => waterLevel(x, z) > -1e5 && waterDepth(x, z) + 1 > 0 && height(x, z) < waterLevel(x, z) + m
+  const free = (x: number, z: number) => pathDist(x, z) > 2.4 && !nearWater(x, z, 0.7) && slope(x, z) < 0.5 && Math.hypot(x, z) > 5
+
+  /* ------------ trees: three silhouettes, instanced ------------ */
+  const oakCanopy = mergeGeometries([blob(1.5, 0, 3.7, 0, 0.8, 1), blob(1.15, 1.2, 3.2, 0.3, 0.85, 2), blob(1.2, -1.1, 3.1, -0.4, 0.85, 3), blob(1.0, 0.2, 4.5, 0.6, 0.85, 4), blob(0.9, -0.3, 3.4, 1.3, 0.85, 5)])!
+  paint(oakCanopy, (y) => col('#3f8a3c').lerp(col('#a6cf4e'), smoothstep(2.4, 5.3, y)))
+  const pineCanopy = mergeGeometries([0, 1, 2, 3].map((i) => { const g = new THREE.ConeGeometry(1.5 - i * 0.28, 1.9, 7, 1); g.translate(0, 2.2 + i * 1.05, 0); return jitter(g, 0.18, 9 + i) }))!
+  paint(pineCanopy, (y) => col('#2d6a45').lerp(col('#5da35a'), smoothstep(2, 6, y)))
+  const birchCanopy = mergeGeometries([blob(0.9, 0, 3.8, 0, 1.1, 6), blob(0.7, 0.6, 3.1, 0.3, 1, 7), blob(0.7, -0.5, 4.5, -0.2, 1, 8)])!
+  paint(birchCanopy, (y) => col('#7fb544').lerp(col('#d3e56b'), smoothstep(2.4, 5.2, y)))
+  const trunk = (rb: number, rt: number, h: number) => { const g = new THREE.CylinderGeometry(rt, rb, h, 7, 3); g.translate(0, h / 2, 0); return g }
+
+  const kinds = [
+    { canopy: oakCanopy, trunk: trunk(0.32, 0.18, 3.6), tc: '#7d5a45', share: 0.5, r: 0.45, top: 6, amp: 0.2 },
+    { canopy: pineCanopy, trunk: trunk(0.26, 0.12, 3.0), tc: '#6a4b3a', share: 0.3, r: 0.38, top: 6, amp: 0.12 },
+    { canopy: birchCanopy, trunk: trunk(0.18, 0.1, 4.4), tc: '#e6e0d2', share: 0.2, r: 0.28, top: 6, amp: 0.26 },
+  ]
+  const total = Math.round(520 * q.trees)
+  const spots = place(total, (x, z) => free(x, z) && fbm(x * 0.012 + 5, z * 0.012 + 9, 3) > 0.46 - 0.12 * smoothstep(60, 130, Math.hypot(x, z)) && Math.hypot(x - 0, z - 0) > 12)
+  let idx = 0
+  for (const k of kinds) {
+    const n = Math.round(spots.length * k.share), list = spots.slice(idx, idx + n); idx += n
+    const cm = lambert({ vertexColors: true, flatShading: true }), tm = lambert({ color: k.tc })
+    windify(cm, k.amp, k.top); windify(tm, k.amp * 0.15, 4)
+    const canopy = new THREE.InstancedMesh(k.canopy, cm, list.length), tr = new THREE.InstancedMesh(k.trunk, tm, list.length)
+    const m = new THREE.Matrix4(), c = new THREE.Color()
+    list.forEach((s, i) => {
+      const sc = 0.75 + R() * 0.9 + (R() > 0.93 ? 0.7 : 0)
+      m.compose(new THREE.Vector3(s.x, s.y - 0.1, s.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, R() * 6.28, 0)), new THREE.Vector3(sc, sc * (0.9 + R() * 0.3), sc))
+      canopy.setMatrixAt(i, m); tr.setMatrixAt(i, m)
+      c.setHSL(0.27 + (R() - 0.5) * 0.06, 0.5 + R() * 0.2, 0.5 + (R() - 0.5) * 0.14); canopy.setColorAt(i, c.set('#ffffff').lerp(c.setHSL(0.26 + R() * 0.06, 0.6, 0.62), 0.35))
+      const sol = { x: s.x, z: s.z, r: k.r * sc }
+      solids.push(sol); if (sc > 1.2) bigTrees.push(sol)
+    })
+    for (const o of [canopy, tr]) { o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; group.add(o) }
+  }
+
+  /* ------------ rocks + bushes ------------ */
+  const rockG = jitter(new THREE.DodecahedronGeometry(1, 1), 0.35, 77); rockG.scale(1, 0.7, 1); rockG.translate(0, 0.25, 0)
+  paint(rockG, (y) => col('#7e7b88').lerp(col('#b3b0bd'), smoothstep(-0.2, 1, y)))
+  const rocks = place(Math.round(170 * q.trees), (x, z) => pathDist(x, z) > 1.8 && !nearWater(x, z, 0.1) || (Math.hypot(x - POND.x, z - POND.z) < POND.r + 3 && !nearWater(x, z, 0.1)))
+  const rockM = new THREE.InstancedMesh(rockG, lambert({ vertexColors: true, flatShading: true }), rocks.length), mm = new THREE.Matrix4()
+  rocks.forEach((s, i) => {
+    const sc = 0.35 + Math.pow(R(), 2.2) * 2.2
+    mm.compose(new THREE.Vector3(s.x, s.y - sc * 0.15, s.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(R() * 0.3, R() * 6.28, R() * 0.3)), new THREE.Vector3(sc * (0.9 + R() * 0.5), sc * (0.7 + R() * 0.6), sc))
+    rockM.setMatrixAt(i, mm)
+    if (sc > 0.6) solids.push({ x: s.x, z: s.z, r: sc * 0.85 })
+  })
+  rockM.castShadow = rockM.receiveShadow = true; rockM.frustumCulled = false; group.add(rockM)
+
+  const bushG = mergeGeometries([blob(0.55, 0, 0.45, 0, 0.8, 21), blob(0.45, 0.4, 0.35, 0.2, 0.8, 22), blob(0.42, -0.35, 0.33, -0.2, 0.8, 23)])!
+  paint(bushG, (y) => col('#3c8a3e').lerp(col('#9fcd4f'), smoothstep(0.1, 0.95, y)))
+  const bushes = place(Math.round(260 * q.trees), (x, z) => free(x, z))
+  const bushM = new THREE.InstancedMesh(bushG, lambert({ vertexColors: true, flatShading: true }), bushes.length)
+  windify(bushM.material as THREE.Material, 0.08, 1)
+  bushes.forEach((s, i) => { const sc = 0.8 + R() * 1.3; mm.compose(new THREE.Vector3(s.x, s.y - 0.05, s.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, R() * 6.28, 0)), new THREE.Vector3(sc, sc, sc)); bushM.setMatrixAt(i, mm) })
+  bushM.castShadow = bushM.receiveShadow = true; bushM.frustumCulled = false; group.add(bushM)
+
+  /* ------------ reeds around the water ------------ */
+  const reedG = mergeGeometries([0, 1, 2].map((i) => { const g = new THREE.CylinderGeometry(0.012, 0.02, 1.3 + i * 0.25, 4); g.translate((i - 1) * 0.07, (1.3 + i * 0.25) / 2, (i % 2) * 0.05); return g }).concat((() => { const g = new THREE.CylinderGeometry(0.035, 0.035, 0.22, 6); g.translate(0.07, 1.65, 0.05); return g })()))!
+  paint(reedG, (y) => (y > 1.5 ? col('#7a5238') : col('#5f9a47').lerp(col('#a9cf6a'), y / 1.6)))
+  const reeds = place(Math.round(150 * q.flowers), (x, z) => { const w = waterLevel(x, z); return w > -1e5 && height(x, z) > w - 0.35 && height(x, z) < w + 0.55 }, 40)
+  const reedM = new THREE.InstancedMesh(reedG, windify(lambert({ vertexColors: true }), 0.18, 1.6), reeds.length)
+  reeds.forEach((s, i) => { const sc = 0.55 + R() * 0.55; mm.compose(new THREE.Vector3(s.x, s.y, s.z), new THREE.Quaternion().setFromEuler(new THREE.Euler((R() - 0.5) * 0.2, R() * 6.28, (R() - 0.5) * 0.2)), new THREE.Vector3(sc, sc, sc)); reedM.setMatrixAt(i, mm) })
+  reedM.frustumCulled = false; group.add(reedM)
+
+  /* ------------ flowers, one mesh per colour ------------ */
+  const flowerSpots: THREE.Vector3[] = []
+  const flowerCols = ['#fff6e6', '#ff8fb8', '#8fd3ff', '#ffd84a', '#c9a6ff']
+  const fl = place(Math.round(3600 * q.flowers), (x, z) => free(x, z) && fbm(x * 0.05 + 99, z * 0.05, 2) > 0.5 && Math.hypot(x, z) < WORLD.walk - 8, 6)
+  flowerCols.forEach((hex, ci) => {
+    const stem = new THREE.CylinderGeometry(0.008, 0.012, 0.36, 4); stem.translate(0, 0.18, 0); paint(stem, () => col('#4f9a45'))
+    const petals = [0, 1, 2, 3, 4].map((k) => { const g = new THREE.SphereGeometry(0.045, 5, 4); g.scale(1, 0.45, 1); g.translate(Math.cos((k / 5) * 6.283) * 0.05, 0.37, Math.sin((k / 5) * 6.283) * 0.05); return g })
+    const head = mergeGeometries(petals)!; paint(head, () => col(hex))
+    const eye = new THREE.SphereGeometry(0.03, 5, 4); eye.translate(0, 0.38, 0); paint(eye, () => col('#ffcf3a'))
+    const geo = mergeGeometries([stem, head, eye])!
+    const mine = fl.filter((_, i) => i % flowerCols.length === ci)
+    const mesh = new THREE.InstancedMesh(geo, windify(lambert({ vertexColors: true }), 0.22, 0.4), mine.length)
+    mine.forEach((s, i) => { const sc = 0.8 + R() * 0.9; mm.compose(new THREE.Vector3(s.x, s.y, s.z), new THREE.Quaternion().setFromEuler(new THREE.Euler((R() - 0.5) * 0.3, R() * 6.28, (R() - 0.5) * 0.3)), new THREE.Vector3(sc, sc, sc)); mesh.setMatrixAt(i, mm); if (R() < 0.12) flowerSpots.push(new THREE.Vector3(s.x, s.y + 0.4, s.z)) })
+    mesh.frustumCulled = false; group.add(mesh)
+  })
+
+  /* ------------ grass: GPU-animated blades in 36 m cells ------------ */
+  const blade = new THREE.BufferGeometry()
+  blade.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, 0, 0, 0.5, 0, 0, -0.34, 0.5, 0, 0.34, 0.5, 0, 0, 1, 0], 3))
+  blade.setIndex([0, 1, 2, 1, 3, 2, 2, 3, 4])
+  const gm = new THREE.ShaderMaterial({
+    side: THREE.DoubleSide, fog: true,
+    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, windU, {
+      uB1: { value: col('#3a7d36') }, uB2: { value: col('#4a9640') }, uT1: { value: col('#9bd651') }, uT2: { value: col('#cfe86a') }, uTint: { value: new THREE.Vector3(1.04, 1.0, 0.9) },
+    }]),
+    vertexShader: /* glsl */ `
+      uniform float uTime, uWind, uFar; uniform vec3 uPlayer, uCam, uB1, uB2, uT1, uT2;
+      attribute vec3 aPos; attribute vec4 aRand;
+      varying vec3 vColor;
+      #include <fog_pars_vertex>
+      void main() {
+        float h = aRand.y, w = aRand.z;
+        float dist = distance(aPos.xz, uCam.xz);
+        float fade = 1.0 - smoothstep(uFar * 0.72, uFar, dist);
+        vec3 p = position;
+        float t = p.y;
+        p.x *= w * (1.0 + (1.0 - fade) * 2.0); p.y *= h * fade;
+        float c = cos(aRand.x), s = sin(aRand.x);
+        p.xz = vec2(c * p.x, s * p.x);
+        vec2 wp = aPos.xz;
+        float region = 0.75 + 0.45 * sin(wp.x * 0.021 + 1.3) * sin(wp.y * 0.017 + 0.4);
+        float gust = 0.5 + 0.5 * sin(uTime * 0.4 + wp.x * 0.03 + wp.y * 0.02);
+        float sway = sin(uTime * 1.7 * region + wp.x * 0.45 + wp.y * 0.3 + aRand.w * 6.283) * 0.5 + sin(uTime * 3.1 + wp.x * 1.3 + aRand.x * 3.0) * 0.12;
+        float amt = (0.07 + uWind * 0.2 * gust) * t * t * h;
+        p.x += sway * amt; p.z += sway * amt * 0.45;
+        vec2 d = wp - uPlayer.xz; float dl = length(d);
+        float push = 1.0 - smoothstep(0.0, 1.4, dl);
+        p.xz += d / max(dl, 0.001) * push * t * t * 0.55 * h;
+        p.y *= 1.0 - push * 0.35 * t;
+        vec3 world = vec3(wp.x, aPos.y, wp.y) + p;
+        vec3 base = mix(uB1, uB2, aRand.w), tip = mix(uT1, uT2, fract(aRand.w * 7.3));
+        vColor = mix(base, tip, t * t * 0.9 + 0.1 * t) * (0.7 + 0.3 * t);
+        vec4 mvPosition = viewMatrix * vec4(world, 1.0);
+        gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uTint; varying vec3 vColor;
+      #include <fog_pars_fragment>
+      void main() {
+        gl_FragColor = vec4(vColor * uTint, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        #include <fog_fragment>
+      }`,
+  })
+  const CELL = 36, cells = new Map<string, THREE.Mesh>()
+  const dens = 2.4 * q.grass
+  for (let cx = -Math.ceil(WORLD.walk / CELL); cx < Math.ceil(WORLD.walk / CELL); cx++) {
+    for (let cz = -Math.ceil(WORLD.walk / CELL); cz < Math.ceil(WORLD.walk / CELL); cz++) {
+      const x0 = cx * CELL, z0 = cz * CELL, pos: number[] = [], rnd: number[] = []
+      const n = Math.round(CELL * CELL * dens)
+      for (let i = 0; i < n; i++) {
+        const x = x0 + R() * CELL, z = z0 + R() * CELL
+        if (Math.hypot(x, z) > WORLD.walk) continue
+        const y = height(x, z), wl = waterLevel(x, z)
+        if (wl > -1e5 && y < wl + 0.28) continue
+        if (slope(x, z) > 0.62) continue
+        const pd = pathDist(x, z); if (pd < 1.7 && R() < 0.9 * (1 - pd / 2.4)) continue
+        const d = fbm(x * 0.03 + 5, z * 0.03 + 5, 2); if (d < 0.3 && R() < 0.6) continue
+        let blocked = false
+        for (const s of solids) if ((s.x - x) ** 2 + (s.z - z) ** 2 < (s.r * 0.8) ** 2) { blocked = true; break }
+        if (blocked) continue
+        pos.push(x, y - 0.02, z)
+        rnd.push(R() * 3.1416, 0.26 + R() * 0.4 + d * 0.2, 0.08 + R() * 0.06, R())
+      }
+      if (!pos.length) continue
+      const g = new THREE.InstancedBufferGeometry()
+      g.index = blade.index; g.setAttribute('position', blade.attributes.position)
+      g.setAttribute('aPos', new THREE.InstancedBufferAttribute(new Float32Array(pos), 3))
+      g.setAttribute('aRand', new THREE.InstancedBufferAttribute(new Float32Array(rnd), 4))
+      g.instanceCount = pos.length / 3
+      g.boundingSphere = new THREE.Sphere(new THREE.Vector3(x0 + CELL / 2, 4, z0 + CELL / 2), CELL)
+      const mesh = new THREE.Mesh(g, gm); mesh.frustumCulled = true
+      group.add(mesh); cells.set(`${cx},${cz}`, mesh)
+    }
+  }
+  void mix; void HILLS
+
+  windU.uFar.value = q.grassFar
+  return {
+    group, solids, bigTrees, flowerSpots,
+    update(player, cam) {
+      windU.uPlayer.value.copy(player); windU.uCam.value.copy(cam)
+      for (const m of cells.values()) {
+        const c = (m.geometry as THREE.InstancedBufferGeometry).boundingSphere!.center
+        m.visible = Math.hypot(c.x - cam.x, c.z - cam.z) < q.grassFar + CELL * 0.9
+      }
+    },
+  }
+}

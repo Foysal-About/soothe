@@ -104,7 +104,7 @@ body {
 @keyframes bout { from { transform: scale(1) }   to { transform: scale(.45) } }
 
 @media (max-width: 520px) {
-  .chip { min-height: 44px; padding: 0 .9rem; font-size: .85rem; }
+  .chip { min-height: 40px; padding: 0 .8rem; font-size: .8rem; }
 }
 
 .star { animation: tw var(--d, 3s) ease-in-out infinite alternate; animation-delay: var(--delay, 0s); }
