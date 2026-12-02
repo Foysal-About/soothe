@@ -222,6 +222,14 @@ export class Brain {
     }
     if (this.cur) this.idle = 0
 
+    // manual control (joystick / keys): drop autonomy, stand up, walk where pushed
+    const mag = Math.min(1, Math.hypot(this.stick.x, this.stick.y))
+    if (mag > 0.12) {
+      if (!this.manual) { this.manual = true; this.cancel() }
+      this.idle = -6
+      if (this.posture !== 'stand' && !this.cur && !this.queue.length) this.queue.push({ k: 'post', p: 'stand' })
+    } else if (this.manual) { this.manual = false; this.idle = -5 }
+
     let moving = false
     const c = this.cur
     if (c) {
@@ -251,6 +259,19 @@ export class Brain {
       }
     }
     if (!(this.cur?.k === 'breath')) this.breathAmt = 0
+
+    if (this.manual && !this.cur && this.posture === 'stand') {
+      const ss = L.scaleAt(this.y)
+      const sp = 125 * ss * mag * ease(Math.min(1, this.walkW * 1.4)) * dt * (this.walkW > 0.15 ? 1 : 0.15)
+      const ux = this.stick.x / Math.max(mag, 0.001) , uy = this.stick.y / Math.max(mag, 0.001)
+      const free = (px: number, py: number) => ((px - L.pond.x) / (L.pond.rx * 1.04 + 10)) ** 2 + ((py - L.pond.y) / (L.pond.ry * 1.2 + 8)) ** 2 >= 1
+      const nx = Math.min(L.vw - 40, Math.max(40, this.x + ux * sp)), ny = Math.min(L.bottom, Math.max(L.top, this.y + uy * sp * 0.65))
+      if (free(nx, ny)) { this.x = nx; this.y = ny }
+      else if (free(nx, this.y)) this.x = nx
+      else if (free(this.x, ny)) this.y = ny
+      if (Math.abs(ux) > 0.2) this.facingT = ux > 0 ? 1 : -1
+      moving = true
+    }
 
     // walking blend + phase (phase speed matched to stride so feet don't skate)
     this.walkW += ((moving ? 1 : 0) - this.walkW) * Math.min(1, dt * (moving ? 5 : 7))
@@ -302,6 +323,8 @@ export class Brain {
   }
 
   breathAmt = 0
+  stick = { x: 0, y: 0 }
+  private manual = false
 
   private gaze(tgt: Pose, now: number) {
     if (this.emote && (this.emote.n === 'look' || this.emote.n === 'reach' || this.emote.n === 'stretch')) return

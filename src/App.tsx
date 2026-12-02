@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Brain } from './character/brain'
 import { makeLayout } from './world/layout'
 import { World } from './world/World'
+import { Joystick, useKeys } from './ui/Joystick'
 
 function useLayout() {
   const get = () => makeLayout(window.innerWidth, window.innerHeight)
@@ -45,6 +46,7 @@ export default function App() {
   const begin = () => { setStarted(true); brain.greet() }
   const act = (fn: () => void) => () => { setQuiet(false); fn() }
   const breathing = !!breath
+  useKeys(brain, started)
 
   return (
     <div className="fixed inset-0 overflow-hidden bg-[#cfe8d2]">
@@ -75,7 +77,7 @@ export default function App() {
       )}
 
       {/* controls */}
-      <nav aria-label="Things to do" className={`absolute inset-x-0 bottom-0 flex flex-wrap justify-center gap-2.5 px-4 transition-all duration-700 ${started && !quiet ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-6 opacity-0'}`} style={{ paddingBottom: 'max(1.1rem, env(safe-area-inset-bottom))' }}>
+      <nav aria-label="Things to do" className={`absolute inset-x-0 bottom-0 flex flex-wrap justify-end gap-2 pl-[148px] pr-3 sm:justify-center sm:gap-2.5 sm:px-4 transition-all duration-700 ${started && !quiet ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-6 opacity-0'}`} style={{ paddingBottom: 'max(1.1rem, env(safe-area-inset-bottom))' }}>
         <button className="chip" onClick={act(() => brain.pond())}>Sit by the pond</button>
         <button className="chip" onClick={act(() => brain.rest())}>Lie in the grass</button>
         <button className="chip" aria-pressed={breathing} onClick={act(() => brain.breathe())}>{breathing ? 'Stop breathing' : 'Breathe together'}</button>
@@ -83,6 +85,10 @@ export default function App() {
         <button className="chip" onClick={() => { brain.cancel(); setQuiet(true); setMsg(null) }}>Just watch</button>
       </nav>
       {quiet && <p className="pointer-events-none absolute inset-x-0 bottom-5 text-center font-serif text-sm italic text-moss/70">Tap anywhere to come back</p>}
+
+      <div className={`transition-opacity duration-700 ${started && !quiet ? 'opacity-100' : 'pointer-events-none opacity-0'}`}>
+        <Joystick onMove={(x, y) => { brain.stick.x = x; brain.stick.y = y }} />
+      </div>
 
       {/* welcome */}
       <div className={`absolute inset-0 grid place-items-center bg-cream/70 px-6 transition-opacity duration-[1400ms] ${started ? 'pointer-events-none opacity-0' : 'opacity-100'}`}>
