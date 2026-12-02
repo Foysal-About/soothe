@@ -1,5 +1,5 @@
 import { memo, type ReactNode } from 'react'
-import type { Layout } from './layout'
+import type { Layout, Pond as PondT } from './layout'
 
 export function rng(seed: number) {
   let a = seed >>> 0
@@ -12,8 +12,8 @@ export function rng(seed: number) {
   }
 }
 
-const inPond = (L: Layout, x: number, y: number, pad = 1.18) =>
-  ((x - L.pond.x) / (L.pond.rx * pad + 20)) ** 2 + ((y - L.pond.y) / (L.pond.ry * pad + 16)) ** 2 < 1
+const inPond = (p: PondT | null, x: number, y: number, pad = 1.18) =>
+  !!p && ((x - p.x) / (p.rx * pad + 20)) ** 2 + ((y - p.y) / (p.ry * pad + 16)) ** 2 < 1
 
 /* ---------------- props ---------------- */
 export const Tree = memo(function Tree({ x, y, s, d = 6 }: { x: number; y: number; s: number; d?: number }) {
@@ -107,16 +107,16 @@ export const Reed = memo(function Reed({ x, y, s, d }: { x: number; y: number; s
 })
 
 /* ---------------- pond ---------------- */
-export const Pond = memo(function Pond({ L, ripples }: { L: Layout; ripples: { id: number; x: number; y: number }[] }) {
-  const { x, y, rx, ry } = L.pond
+export const Pond = memo(function Pond({ p, ripples }: { p: PondT; ripples: { id: number; x: number; y: number }[] }) {
+  const { x, y, rx, ry, k: ck } = p
   return (
     <g>
       <ellipse cx={x} cy={y + 8} rx={rx + 22} ry={ry + 12} fill="#1c2a5a" opacity=".16" />
       <ellipse cx={x} cy={y + 3} rx={rx + 14} ry={ry + 8} fill="#d3e79e" />
       <ellipse cx={x} cy={y + 1} rx={rx + 6} ry={ry + 4} fill="#9fc872" />
       <ellipse cx={x} cy={y} rx={rx} ry={ry} fill="url(#water)" />
-      <clipPath id="pondClip"><ellipse cx={x} cy={y} rx={rx} ry={ry} /></clipPath>
-      <g clipPath="url(#pondClip)">
+      <clipPath id={`pondClip${ck}`}><ellipse cx={x} cy={y} rx={rx} ry={ry} /></clipPath>
+      <g clipPath={`url(#pondClip${ck})`}>
         <ellipse cx={x - rx * 0.1} cy={y - ry * 0.35} rx={rx * 0.6} ry={ry * 0.35} fill="#fff6c8" opacity=".34" />
         <ellipse cx={x + rx * 0.35} cy={y - ry * 0.55} rx={rx * 0.3} ry={ry * 0.18} fill="#fff" opacity=".2" />
         <ellipse cx={x} cy={y + ry * 0.65} rx={rx * 0.9} ry={ry * 0.35} fill="#3a4ab0" opacity=".35" />
@@ -124,7 +124,7 @@ export const Pond = memo(function Pond({ L, ripples }: { L: Layout; ripples: { i
           <rect key={i} className="shimmer" x={x - rx * 0.6 + i * rx * 0.28} y={y - ry * 0.55 + k * ry * 0.9} width={rx * 0.3} height="2.5" rx="1.2" fill="#fff"
             style={{ ['--d' as string]: `${4 + i * 1.3}s`, ['--delay' as string]: `-${i * 1.7}s` }} />
         ))}
-        {ripples.map((r) => (
+        {ripples.filter((r) => Math.abs(r.x - x) < rx).map((r) => (
           <g key={r.id}>
             {[0, 0.35, 0.7].map((dl) => (
               <ellipse key={dl} className="ripple" cx={r.x} cy={r.y} rx="86" ry="23" fill="none" stroke="#fff" strokeWidth="2.6" style={{ animationDelay: `${dl}s`, opacity: 0 }} />
@@ -145,22 +145,32 @@ export const Pond = memo(function Pond({ L, ripples }: { L: Layout; ripples: { i
 /* ---------------- backdrop ---------------- */
 const hills = (vw: number, base: number, amp: number, seed: number, fill: string) => {
   const r = rng(seed), n = 7
-  let d = `M0 ${base + 400} L0 ${base}`
   const pts = Array.from({ length: n + 1 }, (_, i) => [(vw / n) * i, base - r() * amp])
+  pts[n][1] = pts[0][1] // periodic so the tile repeats seamlessly
+  let d = `M0 ${base + 400} L0 ${pts[0][1]}`
   pts.forEach(([px, py], i) => { if (i) { const [qx, qy] = pts[i - 1]; d += ` C${qx + vw / n / 2} ${qy} ${px - vw / n / 2} ${py} ${px} ${py}` } })
   d += ` L${vw} ${base + 400} Z`
   return <path d={d} fill={fill} />
 }
 
+const Tiles = ({ vw, k, children }: { vw: number; k: number; children: ReactNode }) => (
+  <g data-par={k}><g>{children}</g><g transform={`translate(${vw} 0)`}>{children}</g></g>
+)
+
 export const Backdrop = memo(function Backdrop({ L }: { L: Layout }) {
   const { vw, vh, horizon } = L
   const r = rng(7)
   const clouds = [0.09, 0.17, 0.05, 0.22].map((yy, i) => ({ y: yy * vh, s: 0.7 + r() * 0.8, d: 150 + i * 40, delay: -i * 55 }))
-  const patches = Array.from({ length: 16 }, () => ({ x: r() * vw, y: L.top + r() * (vh - L.top), rx: 90 + r() * 200, l: r() > 0.5 }))
+  const stars = Array.from({ length: 70 }, () => ({ x: r() * vw, y: r() * horizon * 0.95, r: 0.8 + r() * 1.6, d: 2 + r() * 4, dl: r() * 5 }))
+  const trees = Array.from({ length: Math.round(vw / 90) }, (_, i) => ({ x: (i + 0.3 + r() * 0.5) * 90, s: 0.7 + r() * 0.6, y: horizon + 40 + r() * 14 }))
   return (
     <g>
-      <rect width={vw} height={horizon + 80} fill="url(#sky)" />
+      <rect x={-vw * 2} y={-vh * 2} width={vw * 5} height={horizon + 80 + vh * 2} fill="url(#sky)" />
+      <Tiles vw={vw} k={0.02}>
+        {stars.map((t, i) => <circle key={i} className="star" cx={t.x} cy={t.y} r={t.r} fill="#fff" style={{ ['--d' as string]: `${t.d}s`, ['--delay' as string]: `-${t.dl}s` }} />)}
+      </Tiles>
       <circle cx={vw * 0.82} cy={vh * 0.13} r={vh * 0.32} fill="url(#sun)" />
+      <circle cx={vw * 0.82} cy={vh * 0.13} r="34" fill="#fff6dc" /><circle cx={vw * 0.82 + 10} cy={vh * 0.13 - 6} r="30" fill="#f3e9c8" opacity=".5" />
       {clouds.map((c, i) => (
         <g key={i} className="cloud" style={{ ['--vw' as string]: `${vw + 200}px`, ['--d' as string]: `${c.d}s`, ['--delay' as string]: `${c.delay}s` }}>
           <g transform={`translate(0 ${c.y}) scale(${c.s})`} opacity=".3">
@@ -169,19 +179,12 @@ export const Backdrop = memo(function Backdrop({ L }: { L: Layout }) {
           </g>
         </g>
       ))}
-      {Array.from({ length: 70 }, (_, i) => <circle key={i} className="star" cx={r() * vw} cy={r() * horizon * 0.95} r={0.8 + r() * 1.6} fill="#fff" style={{ ['--d' as string]: `${2 + r() * 4}s`, ['--delay' as string]: `-${r() * 5}s` }} />)}
-      <circle cx={vw * 0.82} cy={vh * 0.13} r="34" fill="#fff6dc" /><circle cx={vw * 0.82 + 10} cy={vh * 0.13 - 6} r="30" fill="#f3e9c8" opacity=".5" />
-      {hills(vw, horizon - 10, 70, 3, '#4b3f8f')}
-      {hills(vw, horizon + 24, 50, 11, '#3b6f8c')}
-      <rect y={horizon + 20} width={vw} height={vh} fill="url(#meadow)" />
-      {/* distant tree line */}
-      {Array.from({ length: Math.round(vw / 90) }, (_, i) => {
-        const tx = (i + 0.3 + r() * 0.5) * 90, ts = 0.7 + r() * 0.6
-        return <g key={i} transform={`translate(${tx} ${horizon + 40 + r() * 14}) scale(${ts})`}><rect x="-3" y="-20" width="6" height="22" fill="#3a2e5c" opacity=".7" /><circle cx="0" cy="-34" r="20" fill="#4f9c80" /><circle cx="-8" cy="-28" r="14" fill="#62b090" /></g>
-      })}
-      {patches.map((p, i) => <ellipse key={i} cx={p.x} cy={p.y} rx={p.rx * 1.2} ry={p.rx * 0.28} fill={p.l ? '#e8f78a' : '#1d6a5c'} opacity={p.l ? 0.3 : 0.18} />)}
-      {/* dappled shade from the big tree */}
-      <ellipse cx={L.tree.x + 40} cy={L.tree.y + 8} rx="190" ry="34" fill="#1c3a6a" opacity=".16" />
+      <Tiles vw={vw} k={0.08}>{hills(vw, horizon - 10, 70, 3, '#4b3f8f')}</Tiles>
+      <Tiles vw={vw} k={0.2}>{hills(vw, horizon + 24, 50, 11, '#3b6f8c')}</Tiles>
+      <rect x={-vw * 2} y={horizon + 20} width={vw * 5} height={vh * 2} fill="url(#meadow)" />
+      <Tiles vw={vw} k={0.45}>
+        {trees.map((t, i) => <g key={i} transform={`translate(${t.x} ${t.y}) scale(${t.s})`}><rect x="-3" y="-20" width="6" height="22" fill="#3a2e5c" opacity=".7" /><circle cx="0" cy="-34" r="20" fill="#4f9c80" /><circle cx="-8" cy="-28" r="14" fill="#62b090" /></g>)}
+      </Tiles>
     </g>
   )
 })
@@ -222,46 +225,65 @@ export const Light = memo(function Light({ L }: { L: Layout }) {
   )
 })
 
-export function buildProps(L: Layout): { y: number; node: ReactNode }[] {
-  const r = rng(Math.round(L.vw) * 7 + (L.portrait ? 1 : 2))
+export function buildChunk(L: Layout, c: number): { floor: ReactNode; props: { y: number; node: ReactNode }[] } {
+  const ox = c * L.vw
+  const r = rng((Math.round(L.vw) * 7 + (L.portrait ? 1 : 2)) ^ Math.imul(c + 1000, 2654435761))
+  const pond = L.pondAt(c)
   const out: { y: number; node: ReactNode }[] = []
   const span = L.bottom - L.top
   const k = L.portrait ? 0.8 : 1
   let id = 0
-  const add = (y: number, node: ReactNode) => out.push({ y, node: <g key={id++}>{node}</g> })
+  const add = (y: number, node: ReactNode) => out.push({ y, node: <g key={`${c}-${id++}`}>{node}</g> })
+  const X = (f: number) => ox + L.vw * f
+  const ty = L.vh * (L.portrait ? 0.56 : 0.6)
 
-  add(L.tree.y + 10, <Tree x={L.tree.x - 95 * k} y={L.tree.y + 10} s={(L.portrait ? 0.95 : 1.35)} />)
-  add(L.top + span * 0.12, <Tree x={L.vw * 0.93} y={L.top + span * 0.12} s={L.portrait ? 0.7 : 0.9} d={7} />)
-  add(L.top + span * 0.02, <Tree x={L.vw * (L.portrait ? 0.72 : 0.5)} y={L.top + span * 0.03} s={L.portrait ? 0.5 : 0.6} d={5} />)
-  add(L.top + span * 0.16, <Rock x={L.vw * (L.portrait ? 0.14 : 0.36)} y={L.top + span * 0.12} s={(L.portrait ? 0.9 : 1.5)} />)
-
-  // rocks + reeds on the rim of the pond
-  const { x, y, rx, ry } = L.pond
-  const rims = [[250, 0.9], [150, 0.6], [30, 0.7], [335, 0.8], [110, 0.55]]
-  rims.forEach(([a, sc]) => {
-    const ang = (a * Math.PI) / 180
-    const px = x + Math.cos(ang) * (rx + 18), py = y - Math.sin(ang) * (ry + 8) + 4
-    add(py, <Rock x={px} y={py} s={sc * (L.portrait ? 0.5 : 0.7)} moss={a > 100 && a < 250} />)
+  add(ty + 10, <Tree x={X(L.fx.tree) - 95 * k} y={ty + 10} s={L.portrait ? 0.95 : 1.35} />)
+  add(L.top + span * 0.12, <Tree x={X(0.93)} y={L.top + span * 0.12} s={L.portrait ? 0.7 : 0.9} d={7} />)
+  add(L.top + span * 0.02, <Tree x={X(L.portrait ? 0.72 : 0.5)} y={L.top + span * 0.03} s={L.portrait ? 0.5 : 0.6} d={5} />)
+  add(L.top + span * 0.16, <Rock x={X(L.portrait ? 0.14 : 0.36)} y={L.top + span * 0.12} s={L.portrait ? 0.9 : 1.5} />)
+  if (!pond) { // no pond here: a grove and a boulder fill the space
+    add(L.top + span * 0.5, <Tree x={X(0.68)} y={L.top + span * 0.5} s={L.portrait ? 0.8 : 1.1} d={6.5} />)
+    add(L.top + span * 0.78, <Rock x={X(0.82)} y={L.top + span * 0.78} s={L.portrait ? 0.7 : 1} />)
+    add(L.top + span * 0.35, <Bush x={X(0.56)} y={L.top + span * 0.35} s={1.1 * k} />)
+  }
+  if (pond) {
+    const { x, y, rx, ry } = pond
+    ;[[250, 0.9], [150, 0.6], [30, 0.7], [335, 0.8], [110, 0.55]].forEach(([a, sc]) => {
+      const ang = (a * Math.PI) / 180
+      const px = x + Math.cos(ang) * (rx + 18), py = y - Math.sin(ang) * (ry + 8) + 4
+      add(py, <Rock x={px} y={py} s={sc * (L.portrait ? 0.5 : 0.7)} moss={a > 100 && a < 250} />)
+    })
+    ;[255, 235, 285, 300, 70, 100].forEach((a, i) => {
+      const ang = (a * Math.PI) / 180
+      const px = x + Math.cos(ang) * (rx * 0.97), py = y - Math.sin(ang) * (ry * 0.95)
+      add(py + 2, <Reed x={px} y={py} s={0.7 + (i % 3) * 0.15} d={3.5 + i * 0.4} />)
+    })
+  }
+  ;[[0.18, 0.84], [0.44, 0.93], [0.83, 0.82], [0.9, 0.62], [0.08, 0.7]].forEach(([fx, fy]) => {
+    const mx = X(L.portrait ? Math.min(0.92, fx + 0.05) : fx), my = L.vh * fy
+    if (!inPond(pond, mx, my, 1.3)) add(my, <Mushroom x={mx} y={my} s={L.portrait ? 1.1 : 1.3} />)
   })
-  ;[255, 235, 285, 300, 70, 100].forEach((a, i) => {
-    const ang = (a * Math.PI) / 180
-    const px = x + Math.cos(ang) * (rx * 0.97), py = y - Math.sin(ang) * (ry * 0.95)
-    add(py + 2, <Reed x={px} y={py} s={0.7 + (i % 3) * 0.15} d={3.5 + i * 0.4} />)
-  })
-
-  ;[[0.18, 0.84], [0.44, 0.93], [0.83, 0.82], [0.9, 0.62], [0.08, 0.7]].forEach(([fx, fy]) => { const mx = L.vw * (L.portrait ? Math.min(0.92, fx + 0.05) : fx), my = L.vh * fy; if (!inPond(L, mx, my, 1.3)) add(my, <Mushroom x={mx} y={my} s={L.portrait ? 1.1 : 1.3} />) })
-  const free = (px: number, py: number) => !inPond(L, px, py, 1.3)
+  const free = (px: number, py: number) => !inPond(pond, px, py, 1.3)
   for (let i = 0; i < 6; i++) {
-    const px = r() * L.vw, py = L.top + r() * span * 0.7
+    const px = ox + r() * L.vw, py = L.top + r() * span * 0.7
     if (free(px, py)) add(py, <Bush x={px} y={py} s={(0.6 + r() * 0.6) * k} c={i % 2 ? '#86b747' : '#6fa843'} />)
   }
   for (let i = 0; i < 34; i++) {
-    const px = r() * L.vw, py = L.top + 12 + r() * (span - 10)
+    const px = ox + r() * L.vw, py = L.top + 12 + r() * (span - 10)
     if (free(px, py)) add(py, <Flower x={px} y={py} s={(0.8 + r() * 0.7) * (0.7 + (py - L.top) / span * 0.6)} c={Math.floor(r() * 5)} d={3 + r() * 3} delay={r() * 5} />)
   }
   for (let i = 0; i < 80; i++) {
-    const px = r() * L.vw, py = L.top + r() * (span + 20)
+    const px = ox + r() * L.vw, py = L.top + r() * (span + 20)
     if (free(px, py)) add(py, <Tuft x={px} y={py} s={(0.8 + r() * 0.9) * (0.7 + (py - L.top) / span * 0.8)} d={2.5 + r() * 3} delay={r() * 4} c={r() > 0.5 ? '#6aa83e' : '#a8d85a'} />)
   }
-  return out.sort((a, b) => a.y - b.y)
+  const floor = (
+    <g key={`f${c}`}>
+      {Array.from({ length: 16 }, (_, i) => {
+        const rr = 90 + r() * 200, light = r() > 0.5
+        return <ellipse key={i} cx={ox + r() * L.vw} cy={L.top + r() * (L.vh - L.top)} rx={rr * 1.2} ry={rr * 0.28} fill={light ? '#e8f78a' : '#1d6a5c'} opacity={light ? 0.3 : 0.18} />
+      })}
+      <ellipse cx={X(L.fx.tree) + 40} cy={ty + 8} rx="190" ry="34" fill="#1c3a6a" opacity=".16" />
+    </g>
+  )
+  return { floor, props: out.sort((a, b) => a.y - b.y) }
 }

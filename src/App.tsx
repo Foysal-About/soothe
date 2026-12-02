@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Brain } from './character/brain'
 import { makeLayout } from './world/layout'
-import { World } from './world/World'
+import { World, type CamMode } from './world/World'
 import { Joystick, useKeys } from './ui/Joystick'
 
 function useLayout() {
@@ -27,6 +27,7 @@ export default function App() {
   const [started, setStarted] = useState(false)
   const [msg, setMsg] = useState<{ id: number; t: string } | null>(null)
   const [quiet, setQuiet] = useState(false)
+  const [mode, setMode] = useState<CamMode>('third')
   const [breath, setBreath] = useState<{ phase: 'in' | 'hold' | 'out'; n: number } | null>(null)
   const first = useRef(true)
   const timer = useRef<number>(0)
@@ -50,12 +51,17 @@ export default function App() {
 
   return (
     <div className="fixed inset-0 overflow-hidden bg-[#1b1850]">
-      <World brain={brain} L={L} running onBackgroundTap={() => quiet && setQuiet(false)} />
+      <World brain={brain} L={L} mode={mode} onBackgroundTap={() => quiet && setQuiet(false)} />
 
       {/* wordmark */}
       <div className={`pointer-events-none absolute left-5 top-4 text-2xl font-bold tracking-tight text-cream [text-shadow:0_2px_10px_rgba(27,24,80,.6)] transition-opacity duration-700 sm:left-8 sm:top-6 ${started && !quiet ? 'opacity-90' : 'opacity-0'}`} style={{ paddingTop: 'env(safe-area-inset-top)' }}>
         soothe
       </div>
+
+      <button className={`chip absolute right-4 top-4 transition-opacity duration-700 sm:right-8 sm:top-6 ${started && !quiet ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
+        aria-label="Switch camera view" onClick={() => setMode((m) => (m === 'third' ? 'first' : 'third'))} style={{ marginTop: 'env(safe-area-inset-top)' }}>
+        {mode === 'third' ? 'Third person' : 'First person'}
+      </button>
 
       {/* gentle line */}
       <div aria-live="polite" className="pointer-events-none absolute inset-x-0 top-[12%] flex justify-center px-6 sm:top-[10%]">

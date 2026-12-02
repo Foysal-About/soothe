@@ -1,5 +1,5 @@
 import { KEYS, ORDER, POSTURES, TRANSITION, applyEmote, clone, type Pose, type Posture } from './pose'
-import { clampGround, route, type Layout, type Spot } from '../world/layout'
+import { clampGround, inAnyPond, route, type Layout, type Spot } from '../world/layout'
 import type { Frame } from './Character'
 
 type Task =
@@ -57,7 +57,7 @@ export class Brain {
 
   constructor(L: Layout) {
     this.L = L
-    this.x = -90; this.y = L.start.y
+    this.x = L.start.x - 320; this.y = L.start.y
     this.queue.push({ k: 'walk', x: L.start.x, y: L.start.y })
   }
 
@@ -66,7 +66,7 @@ export class Brain {
     const o = this.L
     const ty = (this.y - o.top) / (o.bottom - o.top)
     this.L = L
-    this.x = Math.min(L.vw - 50, Math.max(50, (this.x / o.vw) * L.vw))
+    this.x = (this.x / o.vw) * L.vw
     this.y = L.top + ty * (L.bottom - L.top)
     const c = clampGround(L, this.x, this.y); this.x = c.x; this.y = c.y
     this.cancel()
@@ -93,9 +93,9 @@ export class Brain {
 
   pond(user = true) {
     if (user) this.cancel()
-    const { pondL, pondR } = this.L
+    const water = this.L.pondsNear(this.x).reduce((a, b) => (Math.abs(a.x - this.x) < Math.abs(b.x - this.x) ? a : b))
+    const { L: pondL, R: pondR } = this.L.banks(water)
     const spot = Math.abs(this.x - pondL.x) < Math.abs(this.x - pondR.x) ? pondL : pondR
-    const water = this.L.pond
     const dir = spot.face
     const ripple = () => this.ev.ripple?.(water.x - dir * (water.rx * 0.78), spot.y + rnd(-4, 6))
     const seq: Task[] = [
@@ -113,7 +113,7 @@ export class Brain {
 
   rest() {
     this.cancel()
-    const g = this.L.grass
+    const g = this.L.grassAt(this.x)
     this.goTo(g.x, g.y, [
       { k: 'face', dir: g.face }, { k: 'post', p: 'sit' }, { k: 'wait', d: 1 }, { k: 'post', p: 'lie' },
       { k: 'call', fn: () => this.ev.message?.("It's okay to slow down.") },
@@ -135,7 +135,7 @@ export class Brain {
 
   greet() {
     this.cancel()
-    const g = { x: this.L.vw * (this.L.portrait ? 0.5 : 0.5), y: this.L.vh * 0.78 }
+    const g = { x: this.x + 160, y: this.L.vh * 0.78 }
     this.goTo(g.x, g.y, [{ k: 'emote', n: 'wave', d: 2.8 }])
   }
 
@@ -182,7 +182,7 @@ export class Brain {
       this.goTo(nx, ny, Math.random() < 0.5 ? [{ k: 'emote', n: 'look', d: rnd(2.5, 4.5) }] : [])
     } else if (r < 0.58) this.pond(false)
     else if (r < 0.7) {
-      const g = L.grass
+      const g = L.grassAt(x)
       this.goTo(g.x + rnd(-40, 40), g.y + rnd(-20, 20), [{ k: 'post', p: 'sit' }, { k: 'emote', n: 'look', d: 4 }, { k: 'wait', d: rnd(3, 6) }])
     } else if (r < 0.8) this.queue.push({ k: 'emote', n: 'stretch', d: 4 })
     else if (r < 0.9) this.queue.push({ k: 'emote', n: 'look', d: rnd(3, 5) })
@@ -264,8 +264,8 @@ export class Brain {
       const ss = L.scaleAt(this.y)
       const sp = 125 * ss * mag * ease(Math.min(1, this.walkW * 1.4)) * dt * (this.walkW > 0.15 ? 1 : 0.15)
       const ux = this.stick.x / Math.max(mag, 0.001) , uy = this.stick.y / Math.max(mag, 0.001)
-      const free = (px: number, py: number) => ((px - L.pond.x) / (L.pond.rx * 1.04 + 10)) ** 2 + ((py - L.pond.y) / (L.pond.ry * 1.2 + 8)) ** 2 >= 1
-      const nx = Math.min(L.vw - 40, Math.max(40, this.x + ux * sp)), ny = Math.min(L.bottom, Math.max(L.top, this.y + uy * sp * 0.65))
+      const free = (px: number, py: number) => !inAnyPond(L, px, py)
+      const nx = this.x + ux * sp, ny = Math.min(L.bottom, Math.max(L.top, this.y + uy * sp * 0.65))
       if (free(nx, ny)) { this.x = nx; this.y = ny }
       else if (free(nx, this.y)) this.x = nx
       else if (free(this.x, ny)) this.y = ny
