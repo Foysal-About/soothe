@@ -40,6 +40,8 @@ export function Home({ me, onMe, ready, error, onPlay, onAccount }: Props) {
     setCode('')
   })
   const copy = () => { if (w) navigator.clipboard?.writeText(w.code).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1800) }).catch(() => {}) }
+  // phones open the share sheet (WhatsApp, Messages…); desktops without it just copy
+  const share = () => { if (!w) return; const text = `Come to my soothe world. Sign in at ${location.origin} and join with code ${w.code}`; if (navigator.share) navigator.share({ title: 'soothe', text }).catch(() => {}); else copy() }
 
   return (
     <div className={`absolute inset-0 grid place-items-center overflow-y-auto px-4 py-6 ${SCRIM}`}>
@@ -62,15 +64,17 @@ export function Home({ me, onMe, ready, error, onPlay, onAccount }: Props) {
             {partner
               ? <p className="rounded-2xl bg-[#eef5e4] px-4 py-2.5 text-center text-sm font-semibold text-moss">Playing with {partner.display}</p>
               : <div className="grid gap-2 rounded-2xl border-2 border-dashed border-moss/25 bg-[#eef5e4] p-3">
-                {w && <button onClick={copy} aria-label="Copy world code" className="flex items-center justify-between text-left">
+                {w ? <div className="flex items-center justify-between gap-2">
                   <span><span className="block text-[11px] font-semibold uppercase tracking-wider text-moss/60">Your code · send it to your partner</span><span className="text-lg font-bold tracking-[.14em] text-moss">{w.code}</span></span>
-                  <span className="text-sm font-semibold text-[#4f8a56]">{copied ? 'Copied' : 'Copy'}</span>
-                </button>}
+                  <span className="flex shrink-0 gap-1.5">
+                    <button className="chip !min-h-9 !px-3 !text-sm" onClick={copy}>{copied ? 'Copied' : 'Copy'}</button>
+                    <button className="chip !min-h-9 !px-3 !text-sm" onClick={share}>Share</button>
+                  </span>
+                </div> : <button className="chip w-full" disabled={busy} onClick={() => run(async () => onMe(await api('world/create', {})))}>Get a code to share</button>}
                 <form onSubmit={(e) => { e.preventDefault(); join() }} className="flex gap-2">
                   <input aria-label="Partner's code" className={`${field} !py-2 text-center font-bold uppercase tracking-[.12em]`} value={code} onChange={(e) => setCode(e.target.value)} placeholder="Partner's code" autoCapitalize="characters" autoComplete="off" />
                   <button className="chip shrink-0" disabled={busy || code.trim().length < 4}>Join</button>
                 </form>
-                {!w && <p className="text-center text-xs text-moss/60">No code? Just press Play. You get one to share.</p>}
               </div>}
           </> : <p className="text-center font-serif text-xl italic leading-snug text-moss">Momo is already here.</p>}
           <Err e={err} />

@@ -67,7 +67,7 @@ export async function localApi(path: string, b: Record<string, unknown> = {}): P
     }
     case 'world/join': {
       const w = d.worlds[String(b.code ?? '').trim().toUpperCase()]
-      if (!w) throw new Error('No world with that code.')
+      if (!w) throw new Error('No world with that code in this browser. Offline mode keeps worlds per browser, so both players must use tabs of the same browser.')
       if (mine()) throw new Error('You already have a world.')
       if (w.members.length >= 2) throw new Error('That world is full.')
       w.members.push({ userId: me().id, role: null, appearance: null }); break
