@@ -1,0 +1,108 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Gabarito", ui-rounded, system-ui, sans-serif;
+  --font-serif: "Lora", Georgia, serif;
+  --color-cream: #fbf4e4;
+  --color-moss: #2f4a36;
+  --color-sage: #8fbf8a;
+  --color-sky: #bfe2f2;
+  --color-sand: #ecdcbc;
+}
+
+html, body, #root { height: 100%; margin: 0; }
+body {
+  background: #cfe8d2;
+  font-family: var(--font-sans);
+  color: var(--color-moss);
+  overflow: hidden;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  touch-action: manipulation;
+}
+
+/* ---------- world animation ---------- */
+.sway   { transform-box: fill-box; transform-origin: 50% 100%; animation: sway var(--d, 5s) ease-in-out infinite alternate; animation-delay: var(--delay, 0s); }
+.sway-s { transform-box: fill-box; transform-origin: 50% 100%; animation: sway-s var(--d, 4s) ease-in-out infinite alternate; animation-delay: var(--delay, 0s); }
+@keyframes sway   { from { transform: rotate(-1.4deg) } to { transform: rotate(1.6deg) } }
+@keyframes sway-s { from { transform: rotate(-5deg) }   to { transform: rotate(6deg) } }
+
+.cloud { animation: drift var(--d, 160s) linear infinite; animation-delay: var(--delay, 0s); }
+@keyframes drift { from { transform: translateX(-420px) } to { transform: translateX(var(--vw, 1600px)) } }
+
+.beam { animation: beam 9s ease-in-out infinite alternate; }
+@keyframes beam { from { opacity: .25 } to { opacity: .6 } }
+
+.mote { animation: mote var(--d, 14s) ease-in-out infinite; animation-delay: var(--delay, 0s); opacity: 0; }
+@keyframes mote {
+  0% { transform: translate(0,0); opacity: 0 }
+  20% { opacity: .8 }
+  80% { opacity: .6 }
+  100% { transform: translate(var(--dx, 40px), -120px); opacity: 0 }
+}
+
+.shimmer { animation: shimmer var(--d, 6s) ease-in-out infinite alternate; animation-delay: var(--delay, 0s); }
+@keyframes shimmer { from { transform: translateX(-14px); opacity: .25 } to { transform: translateX(14px); opacity: .7 } }
+
+.ripple { transform-box: fill-box; transform-origin: center; animation: ripple 2.6s ease-out forwards; }
+@keyframes ripple { from { transform: scale(.1); opacity: .9 } to { transform: scale(1); opacity: 0 } }
+
+.heart { animation: heart 1.8s ease-out forwards; }
+@keyframes heart {
+  from { transform: translate(0,0) scale(.4); opacity: 0 }
+  15%  { opacity: 1 }
+  to   { transform: translate(var(--hx, 0px), -90px) scale(1); opacity: 0 }
+}
+
+.wing { transform-box: fill-box; transform-origin: 50% 50%; animation: flap .28s ease-in-out infinite alternate; }
+@keyframes flap { from { transform: scaleX(1) } to { transform: scaleX(.25) } }
+
+.bird { animation: fly var(--d, 40s) linear infinite; animation-delay: var(--delay, 0s); }
+@keyframes fly { from { transform: translate(-100px, 0) } to { transform: translate(var(--vw, 1600px), var(--dy, -60px)) } }
+.bird-wing { transform-box: fill-box; transform-origin: 50% 100%; animation: bflap .5s ease-in-out infinite alternate; }
+@keyframes bflap { from { transform: scaleY(1) } to { transform: scaleY(-.5) } }
+
+/* ---------- UI ---------- */
+.chip {
+  background: var(--color-cream);
+  color: var(--color-moss);
+  border-radius: 999px;
+  padding: 0 1.1rem;
+  min-height: 48px;
+  font-weight: 600;
+  font-size: .95rem;
+  box-shadow: 0 2px 0 rgba(47,74,54,.18), 0 8px 18px -8px rgba(47,74,54,.35);
+  transition: transform .18s ease, background .2s;
+  cursor: pointer;
+}
+.chip:hover { background: #fff8ea; }
+.chip:active { transform: translateY(2px) scale(.98); }
+.chip[aria-pressed="true"] { background: var(--color-moss); color: var(--color-cream); }
+.chip:focus-visible, .cta:focus-visible { outline: 3px solid #2f4a36; outline-offset: 3px; }
+
+.cta {
+  background: var(--color-moss); color: var(--color-cream);
+  border-radius: 999px; min-height: 56px; padding: 0 2rem;
+  font-weight: 600; font-size: 1.1rem; cursor: pointer;
+  box-shadow: 0 4px 0 #1d3023;
+  transition: transform .15s;
+}
+.cta:active { transform: translateY(3px); box-shadow: 0 1px 0 #1d3023; }
+
+@media (prefers-reduced-motion: reduce) {
+  .cloud, .bird, .mote, .sway, .sway-s, .beam, .shimmer { animation: none !important; }
+}
+
+.msg { animation: msgIn .9s cubic-bezier(.2,.8,.2,1) both, msgOut 1s ease-in 5.5s forwards; }
+@keyframes msgIn { from { opacity: 0; transform: translateY(8px) } to { opacity: 1; transform: none } }
+@keyframes msgOut { to { opacity: 0 } }
+.breath-in   { animation: bin 4s ease-in-out forwards; }
+.breath-hold { transform: scale(1); }
+.breath-out  { animation: bout 6s ease-in-out forwards; }
+@keyframes bin  { from { transform: scale(.45) } to { transform: scale(1) } }
+@keyframes bout { from { transform: scale(1) }   to { transform: scale(.45) } }
+
+@media (max-width: 520px) {
+  .chip { min-height: 44px; padding: 0 .9rem; font-size: .85rem; }
+}
