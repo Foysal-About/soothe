@@ -11,11 +11,12 @@ export function Modal({ title, onClose, children, z = 50 }: { title: string; onC
     return () => removeEventListener('keydown', k, true)
   }, [onClose])
   return (
-    <div className="fixed inset-0 grid place-items-center bg-[#1d3023]/55 backdrop-blur-[3px]" style={{ zIndex: z, padding: 'max(.75rem, env(safe-area-inset-top)) max(.75rem, env(safe-area-inset-right)) max(.75rem, env(safe-area-inset-bottom)) max(.75rem, env(safe-area-inset-left))' }} onClick={onClose}>
+    <div className="gm dim fixed inset-0 flex items-stretch" style={{ zIndex: z, padding: 'max(.75rem, env(safe-area-inset-top)) max(.75rem, env(safe-area-inset-right)) max(.75rem, env(safe-area-inset-bottom)) max(clamp(1.25rem, 5vw, 4rem), env(safe-area-inset-left))' }} onClick={onClose}>
       <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}
-        className="grid max-h-full w-full max-w-md gap-4 overflow-y-auto overscroll-contain rounded-[28px] border-4 border-[#2f4a36] bg-cream p-5 text-left shadow-[0_8px_0_#1d3023,0_40px_60px_-20px_rgba(10,30,18,.7)] outline-none sm:p-7">
-        <h2 className="font-serif text-2xl italic leading-tight text-moss">{title}</h2>
+        className="my-auto grid max-h-full w-full max-w-md gap-4 overflow-y-auto overscroll-contain py-2 pr-1 text-left outline-none">
+        <h2 className="pause-title">{title}</h2>
         {children}
+        <div className="flex items-center gap-6 pt-1 text-sm text-white/85 max-[560px]:hidden"><span className="flex items-center gap-2"><kbd className="keycap">Esc</kbd>Back</span></div>
       </div>
     </div>
   )
@@ -72,7 +73,7 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
           <div className="contents"><dt className="font-semibold">On a phone</dt><dd className="text-moss/80">Joystick to walk (push fully to run), drag anywhere else to look.</dd></div>
         </dl>
       </details>
-      <div className="sticky -bottom-5 -mb-5 grid grid-cols-2 gap-2 bg-cream pb-5 pt-2 sm:-bottom-7 sm:-mb-7 sm:pb-7">
+      <div className="sticky bottom-0 grid grid-cols-2 gap-2 pb-2 pt-3">
         <button className="chip" onClick={() => setSettings(DEFAULTS)}>Reset</button>
         <button className="cta !min-h-12 !text-base" onClick={onClose}>Done</button>
       </div>
