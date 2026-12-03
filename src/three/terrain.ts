@@ -31,7 +31,10 @@ export const PATHS: P2[][] = [
   spline([[0, 0], [-13, 9], [-31, 5], [-47, -9], [-58, -26]]),
   spline([[9, 13], [18, 38], [30, 62], [34, 74]]),
 ]
-export const STREAM: P2[] = spline([[62, -36], [78, -24], [96, -34], [114, -58], [128, -88], [138, -118]], 14)
+/** the river: leaves the pond to the south, bends west across the low meadow and slips out between the far hills */
+export const RIVER: P2[] = spline([[49, -42], [55, -57], [48, -73], [31, -86], [12, -96], [-5, -107], [-25, -104], [-44, -95], [-63, -97], [-82, -94], [-104, -100], [-126, -113], [-148, -128]], 12)
+export const RIVER_W = 5.2 // half-width of open water, metres
+const RIVER_D = 1.45 // depth along the middle: deep enough to swim and to float a boat
 
 function distToPoly(poly: P2[], x: number, z: number) {
   let best = 1e9
@@ -74,21 +77,63 @@ function hNoStream(x: number, z: number) {
   return h
 }
 
-const streamFade = (z: number, x: number) => 1 - smoothstep(130, 150, Math.hypot(x, z))
-export function height(x: number, z: number) {
-  const h = hNoStream(x, z)
-  const ds = distToPoly(STREAM, x, z)
-  if (ds > 7) return h
-  return h - 0.36 * (1 - smoothstep(0.9, 3.4, ds)) * streamFade(z, x)
+/* river: arclength + a smoothed water level per vertex that never rises downstream, pinned to the pond at the source */
+const RS: number[] = [0]
+for (let i = 1; i < RIVER.length; i++) RS.push(RS[i - 1] + Math.hypot(RIVER[i][0] - RIVER[i - 1][0], RIVER[i][1] - RIVER[i - 1][1]))
+const RL: number[] = (() => {
+  const raw = RIVER.map(([x, z]) => hBase(x, z) - 0.55)
+  // stay at pond level until the river is clear of the pond's water (pondT 1.8 is where waterLevel switches over), or the surface steps down there
+  const out = RIVER.findIndex(([x, z]) => pondT(x, z) >= 1.9), s0 = RS[Math.max(0, out)]
+  let lv = POND_LEVEL
+  return raw.map((_, i) => {
+    let a = 0, w = 0
+    for (let j = 0; j < raw.length; j++) { const d = RS[j] - RS[i]; if (Math.abs(d) < 45) { const k = Math.exp(-d * d / 450); a += raw[j] * k; w += k } }
+    lv = Math.min(lv, mix(a / w, POND_LEVEL, 1 - smoothstep(s0, s0 + 45, RS[i])))
+    return lv
+  })
+})()
+// a coarse grid of the river segments that can matter for each 12 m cell, so height() stays cheap away from the water
+const CELL = 12, REACH = RIVER_W * 3.4, rGrid = new Map<number, number[]>()
+for (let i = 0; i < RIVER.length - 1; i++) {
+  const [ax, az] = RIVER[i], [bx, bz] = RIVER[i + 1]
+  for (let cx = Math.floor((Math.min(ax, bx) - REACH) / CELL); cx <= Math.floor((Math.max(ax, bx) + REACH) / CELL); cx++)
+    for (let cz = Math.floor((Math.min(az, bz) - REACH) / CELL); cz <= Math.floor((Math.max(az, bz) + REACH) / CELL); cz++) {
+      const k = cx * 4096 + cz; let l = rGrid.get(k); if (!l) rGrid.set(k, (l = [])); l.push(i)
+    }
 }
-/** water surface height at x,z if there is a pond or stream there, else -Infinity */
+export const RIVER_S = RS, RIVER_LEVEL = RL
+/** distance to the river's middle line, the water level there and the distance along the river; null when far away */
+export function riverAt(x: number, z: number) {
+  const segs = rGrid.get(Math.floor(x / CELL) * 4096 + Math.floor(z / CELL)); if (!segs) return null
+  let best = 1e9, lv = 0, s = 0
+  for (const i of segs) {
+    const [ax, az] = RIVER[i], [bx, bz] = RIVER[i + 1], dx = bx - ax, dz = bz - az
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)))
+    const d = Math.hypot(x - (ax + dx * t), z - (az + dz * t))
+    if (d < best) { best = d; lv = RL[i] + (RL[i + 1] - RL[i]) * t; s = RS[i] + (RS[i + 1] - RS[i]) * t }
+  }
+  return best < REACH ? { d: best, lv, s } : null
+}
+
+export function height(x: number, z: number) {
+  const h = hNoStream(x, z), r = riverAt(x, z)
+  if (!r) return h
+  const W = RIVER_W, ds = r.d
+  // a soft-sided channel with a low grassy lip, blended back into the land over a few metres
+  const chan = r.lv - RIVER_D * (1 - smoothstep(0.2 * W, 1.05 * W, ds)) + 0.4 * smoothstep(0.95 * W, 1.9 * W, ds)
+  const out = mix(chan, h, smoothstep(1.6 * W, 3.2 * W, ds))
+  return pondT(x, z) < 2.2 ? Math.min(out, h) : out
+}
+/** water surface height at x,z if there is a pond or river there, else -Infinity */
 export function waterLevel(x: number, z: number) {
   if (pondT(x, z) < 1.8) return POND_LEVEL
-  if (distToPoly(STREAM, x, z) < 6) return hNoStream(x, z) - 0.1
+  const r = riverAt(x, z)
+  if (r && r.d < RIVER_W * 1.3) return r.lv
   return -Infinity
 }
 export const waterDepth = (x: number, z: number) => Math.max(0, waterLevel(x, z) - height(x, z))
 export const pondLevel = POND_LEVEL
+export { pondT }
 
 export function slope(x: number, z: number) {
   const e = 0.6

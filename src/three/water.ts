@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { POND, STREAM, height, pondLevel, waterLevel } from './terrain'
+import { POND, RIVER, RIVER_W, height, pondLevel, waterLevel } from './terrain'
 
 const N_RIPPLES = 8
 export interface Water { group: THREE.Group; ripple(x: number, z: number, strength?: number): void; update(t: number): void }
@@ -7,13 +7,16 @@ export interface Water { group: THREE.Group; ripple(x: number, z: number, streng
 export function buildWater(sun: THREE.Vector3, horizon: THREE.Color, zenith: THREE.Color, fogDensity: number): Water {
   const ripples = Array.from({ length: N_RIPPLES }, () => new THREE.Vector4(0, 0, -100, 0))
   let next = 0
-  const mat = new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, fog: true,
-    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
-      uTime: { value: 0 }, uRipples: { value: ripples }, uSun: { value: sun },
-      uHorizon: { value: horizon }, uZenith: { value: zenith },
-      uShallow: { value: new THREE.Color('#7fd8cf') }, uDeep: { value: new THREE.Color('#1f6a98') },
-    }]),
+  const uniforms = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
+    uTime: { value: 0 }, uRipples: { value: ripples }, uSun: { value: sun },
+    uHorizon: { value: horizon }, uZenith: { value: zenith },
+    uShallow: { value: new THREE.Color('#7fd8cf') }, uDeep: { value: new THREE.Color('#1f6a98') },
+    uPond: { value: new THREE.Vector3(POND.x, POND.z, POND.r) },
+  }])
+  uniforms.uRipples.value = ripples // merge() copies; keep the live array
+  // PART 1 draws only the pond, PART 2 only the river: the two meshes overlap near the outlet, and drawing that water twice would darken it
+  const make = (part: number) => new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, fog: true, uniforms, defines: { PART: part },
     vertexShader: /* glsl */ `
       attribute float aDepth; varying vec3 vW; varying float vDepth; uniform float uTime;
       #include <fog_pars_vertex>
@@ -26,11 +29,14 @@ export function buildWater(sun: THREE.Vector3, horizon: THREE.Color, zenith: THR
         #include <fog_vertex>
       }`,
     fragmentShader: /* glsl */ `
-      uniform float uTime; uniform vec4 uRipples[${N_RIPPLES}]; uniform vec3 uSun, uHorizon, uZenith, uShallow, uDeep;
+      uniform float uTime; uniform vec4 uRipples[${N_RIPPLES}]; uniform vec3 uSun, uHorizon, uZenith, uShallow, uDeep, uPond;
       varying vec3 vW; varying float vDepth;
       #include <fog_pars_fragment>
       void main() {
         if (vDepth < 0.0) discard;
+        vec2 dp = vW.xz - uPond.xy; float pa = atan(dp.y, dp.x);
+        float pt = length(dp) / (uPond.z * (1.0 + 0.18 * sin(3.0 * pa + 1.0) + 0.1 * sin(5.0 * pa + 2.0))); // same shape as pondT() in terrain.ts
+        if ((PART == 1 && pt >= 1.8) || (PART == 2 && pt < 1.8)) discard;
         vec2 q = vW.xz;
         vec3 V = normalize(cameraPosition - vW);
         float a = q.x * 1.7 + uTime * 0.9, b = q.x * 0.6 + q.y * 1.3 - uTime * 0.7, c = q.y * 1.9 - uTime * 1.1;
@@ -61,6 +67,7 @@ export function buildWater(sun: THREE.Vector3, horizon: THREE.Color, zenith: THR
         #include <fog_fragment>
       }`,
   })
+  const pondMat = make(1), riverMat = make(2)
   void fogDensity
 
   const group = new THREE.Group()
@@ -73,11 +80,25 @@ export function buildWater(sun: THREE.Vector3, horizon: THREE.Color, zenith: THR
     for (let j = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++) { const a = j * n + i; idx.push(a, a + n, a + 1, a + 1, a + n, a + n + 1) }
     const g = new THREE.BufferGeometry()
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('aDepth', new THREE.Float32BufferAttribute(dep, 1)); g.setIndex(idx)
-    const m = new THREE.Mesh(g, mat); m.frustumCulled = false; m.renderOrder = 2; group.add(m)
+    const m = new THREE.Mesh(g, pondMat); m.frustumCulled = false; m.renderOrder = 2; group.add(m)
   }
   addGrid(POND.x, POND.z, POND.r * 1.55, 0.7)
-  // stream: overlapping grids along the channel
-  for (let i = 0; i < STREAM.length; i += 7) addGrid(STREAM[i][0], STREAM[i][1], 7.5, 0.5)
+  // river: one ribbon across the channel, so no water is drawn twice
+  {
+    const across = 2 * RIVER_W * 1.3, n = Math.ceil(across / 0.5) + 1, pos: number[] = [], dep: number[] = [], idx: number[] = []
+    RIVER.forEach(([x, z], i) => {
+      const [ax, az] = RIVER[Math.max(0, i - 1)], [bx, bz] = RIVER[Math.min(RIVER.length - 1, i + 1)]
+      const l = Math.hypot(bx - ax, bz - az) || 1, nx = -(bz - az) / l, nz = (bx - ax) / l
+      for (let k = 0; k < n; k++) {
+        const u = -across / 2 + (k * across) / (n - 1), px = x + nx * u, pz = z + nz * u, w = waterLevel(px, pz)
+        pos.push(px, w > -1e5 ? w : height(px, pz), pz); dep.push(w > -1e5 ? w - height(px, pz) : -1)
+      }
+    })
+    for (let j = 0; j < RIVER.length - 1; j++) for (let k = 0; k < n - 1; k++) { const a = j * n + k; idx.push(a, a + 1, a + n, a + 1, a + n + 1, a + n) } // wound to face up
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('aDepth', new THREE.Float32BufferAttribute(dep, 1)); g.setIndex(idx)
+    const m = new THREE.Mesh(g, riverMat); m.frustumCulled = false; m.renderOrder = 2; group.add(m)
+  }
 
   // lily pads
   const pads = new THREE.InstancedMesh(new THREE.CircleGeometry(0.34, 10).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: '#5ea34a', side: THREE.DoubleSide }), 16)
@@ -91,7 +112,7 @@ export function buildWater(sun: THREE.Vector3, horizon: THREE.Color, zenith: THR
 
   return {
     group,
-    ripple(x, z, strength = 1) { ripples[next].set(x, z, mat.uniforms.uTime.value, strength); next = (next + 1) % N_RIPPLES },
-    update(t) { mat.uniforms.uTime.value = t },
+    ripple(x, z, strength = 1) { ripples[next].set(x, z, uniforms.uTime.value, strength); next = (next + 1) % N_RIPPLES },
+    update(t) { uniforms.uTime.value = t },
   }
 }

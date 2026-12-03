@@ -43,14 +43,6 @@ export function applyEmote(p: Pose, name: string, t: number, d: number) {
       p.head += 6 * e; p.smile = lerp(p.smile, 1, e); p.arc = lerp(p.arc, 0.7, e); p.mouth = lerp(p.mouth, 0.35, e); p.front = lerp(p.front, 1, e)
       p.lift += 1.5 * e * Math.abs(Math.sin(t * 6.5))
       break
-    case 'stretch': {
-      const hold = ramp(t, d, 0.9)
-      p.shL = lerp(p.shL, 176, hold); p.shR = lerp(p.shR, 168, hold); p.elL = lerp(p.elL, -6, hold); p.elR = lerp(p.elR, -10, hold)
-      p.torso += -8 * hold; p.head += -14 * hold; p.lookY = -0.6 * hold; p.lift += 5 * hold
-      p.arc = lerp(p.arc, -1, hold); p.mouth = lerp(p.mouth, 0.9, hold) * (t > d * 0.55 ? 0.3 : 1)
-      p.breathAmt = hold * 0.6
-      break
-    }
     case 'look':
       p.lookX = Math.sin(t * 1.5) * 1.1; p.lookY = Math.sin(t * 0.9 + 1) * 0.35; p.head += 9 * Math.sin(t * 1.5 + 0.4) * e
       break

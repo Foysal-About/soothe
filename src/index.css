@@ -124,3 +124,15 @@ body {
 .fly { position: absolute; width: 8px; height: 8px; border-radius: 50%; background: #e8ff7a; box-shadow: 0 0 12px 4px rgba(232,255,122,.7); animation: fly-up var(--d, 9s) ease-in-out infinite; animation-delay: var(--delay, 0s); opacity: 0; pointer-events: none; }
 @keyframes fly-up { 0% { transform: translate(0, 0); opacity: 0 } 25% { opacity: 1 } 100% { transform: translate(var(--dx, 30px), -45vh); opacity: 0 } }
 @media (prefers-reduced-motion: reduce) { .game-logo, .game-bob, .fly { animation: none !important } }
+
+/* phone held upright: a phone outline slowly tipping onto its side */
+@keyframes rotate-hint { 0%, 25% { transform: rotate(0deg) } 55%, 100% { transform: rotate(-90deg) } }
+.rotate-hint { animation: rotate-hint 2.6s ease-in-out infinite alternate }
+@media (prefers-reduced-motion: reduce) { .rotate-hint { animation: none; transform: rotate(-90deg) } }
+
+/* phones on their side: little height, so everything in the corners gets smaller and flatter */
+@media (max-height: 500px) {
+  .chip { min-height: 34px; padding: 0 .75rem; font-size: .78rem; }
+  .nav-chips { padding-left: 11rem; padding-right: 6.5rem; gap: .4rem; justify-content: flex-start; }
+  .together { flex-direction: row; flex-wrap: wrap; justify-content: flex-end; max-width: 62vw; bottom: 6.2rem; }
+}

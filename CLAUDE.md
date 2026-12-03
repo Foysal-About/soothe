@@ -11,12 +11,12 @@ Soothe is a calm 3D open-world website for emotional wellness. The player walks 
 
 - `src/App.tsx`: React shell only. It holds the welcome screen, action chips, gentle messages, the breathing guide, and the joystick. It creates one `Game` bound to the `<canvas>`. React never re-renders per frame.
 - `src/three/game.ts`: Owns the renderer, scene, lights, input, orbit camera and main loop. It also owns butterflies, pollen, heart sprites and the adaptive quality drop.
-- `src/three/controller.ts`: Momo's brain. It handles locomotion (acceleration, turning, collision), a posture state machine (stand, crouch, sit, lie), a task queue for the actions (pond, tree rest, hilltop, breathe, stretch, wave), idle fidgets, gaze and messages. Its `update()` returns an `AvatarFrame`.
+- `src/three/controller.ts`: Momo's brain. It handles locomotion (acceleration, turning, collision), a posture state machine (stand, crouch, sit, lie), a task queue for the actions (pond, tree rest, hilltop, breathe, wave, swing, boat), idle fidgets, gaze and messages. Its `update()` returns an `AvatarFrame`.
 - `src/three/avatar.ts`: The 3D rig, built from primitives, plus `apply(frame)`, which writes joint rotations.
 - `src/character/pose.ts`: Pose keys, postures and the emote layer. The controller and avatar share it.
-- `src/three/terrain.ts`: The single source of truth for land shape. `height(x,z)`, `waterLevel`, `waterDepth`, `slope`, the paths and the stream are all analytic functions. `buildTerrain` bakes vertex colours from them.
+- `src/three/terrain.ts`: The single source of truth for land shape. `height(x,z)`, `waterLevel`, `waterDepth`, `slope`, the paths and the river are all analytic functions. `buildTerrain` bakes vertex colours from them. The river (`RIVER`, `RIVER_W`) replaced the old stream: it leaves the pond to the south and bends west. Its water level is a table along the river (`RIVER_LEVEL`), smoothed, pinned to the pond at the source and never rising downstream. It drops about 5.5 m in its first 70 m (the pond sits on a plateau), then stays level. `riverAt(x,z)` uses a 12 m cell grid so `height()` stays cheap.
 - `src/three/vegetation.ts`: Instanced trees, bushes, rocks, reeds and flowers, with wind injected through `onBeforeCompile`. The grass is a custom `ShaderMaterial` over instanced cells. It also returns the collision `solids`.
-- `src/three/water.ts`: Water shader, grid meshes with a baked depth attribute, ripple uniforms and lily pads.
+- `src/three/water.ts`: Water shader, the pond grid and one river ribbon (never overlapping grids: transparent water drawn twice looks darker), a baked depth attribute, ripple uniforms and lily pads. Where pond and ribbon overlap, a `PART` define splits them by `pondT` per fragment.
 - `src/three/sky.ts`: Sky dome shader, layered far mountain rings, sprite clouds and birds.
 - `src/ui/Joystick.tsx`: Touch joystick. It sets `game.stick` (x right, y down).
 
@@ -50,19 +50,40 @@ Soothe is a calm 3D open-world website for emotional wellness. The player walks 
 - **Visual direction:** Golden-hour daylight, rich greens, soft shadows, a warm cream UI (cream, moss, sage, sand), the Gabarito and Lora fonts. A dusk or night look was tried earlier and was replaced with daylight.
 - **Tone of copy:** Gentle, plain and without pressure. Keep the existing messages' voice when adding any.
 
+## River, boat, sheep, sound, map, landscape
+
+- `src/three/landmarks.ts`: `BOAT_ROUTE` (the level stretch of the river, ending inside r 118), `DOCK` (jetty on the bank facing the middle of the world) and `PASTURE` (open, gentle clearing for the sheep). The dock and pasture are in `KEEP_CLEAR`.
+- `src/three/boat.ts`: `Ride` interface (shared with `Swing`) and `Boat`. The boat's whole state is `p` (metres along the route), `v` and `dir`. W/S row, A/D asks to turn around (it slows, then turns). An empty boat drifts back to the jetty after 25 s, the same on both screens. An invisible depth-only lid across the gunwales (renderOrder 1, water is 2) stops water drawing inside the hull.
+- Controller: `seat` is `{ slot, ride }` for the swing or the boat (`onSwing`, `inBoat`, `boardBoat`, `leaveSeat`). Seated or mounting turns off swim detection. In the boat, keys go to `boat.row`, not to walking.
+- Boat sync copies the swing: `bt` (bench 1/2), `bp`, `bv`, `bd` in `NetState`. The lower bench rows and is the authority; the other screen calls `boat.follow`. The partner is drawn on the local bench. `LoopNet` now runs `cleanState` too, so a field it drops shows up in dev.
+- `src/three/sheep.ts`: `Flock` of 9 procedural sheep, driven by `Date.now()` and fixed hashes, so both partners see the same flock with no network. Only the step aside from people is local. Bleats on a shared 9 s beat.
+- `src/audio/sound.ts`: Web Audio graph unlocked on the first tap or key. Music streams from `<audio>` through gain nodes (iOS ignores `.volume`). Home plays Restful Meadow; the world plays the three cynicmusic tracks with 30 to 70 s gaps of birds and water between them. Water is synthesised brown noise, louder near the river or pond. Mute is saved in localStorage. Sources: `public/audio/CREDITS.md`. Tracks were chosen from licence, tags and measured loudness, not by ear.
+- `src/three/minimap.ts` + `src/ui/Minimap.tsx`: the map image is baked once from the terrain mesh's vertex colours (about 70 ms). North-up corner map that follows the player; tap or M opens the whole map. +x is right, +z is down.
+- `src/ui/Landscape.tsx`: phones go fullscreen and lock to landscape on Play where the browser allows (Android). iPhone Safari cannot be rotated by a page, so a "turn your phone sideways" card covers portrait. `public/manifest.webmanifest` asks for landscape when installed.
+- The stretch emote was removed on request (no chip, no idle stretch, not accepted from the network).
+
+## Flower garden and benches
+
+- `GARDEN` in `landmarks.ts` is found by a search (flat, dry, 11 to 15 m off a path, clear of the swing, pasture, dock and pond); its entrance (local +Z, `GARDEN.yaw`) faces the nearest path. `gardenKind(lx, lz)` is the analytic layout (gravel, bed, heart bed, hedge) in garden-local coordinates (`gardenLocal`/`gardenWorld`). The ground mesh, flower placement, grass exclusion (`noGrass`) and the minimap all read it.
+- `src/three/garden.ts`: `buildGarden(q)` (fixed seed, so both partners see the same beds): a heart-shaped bed of red tulips edged with white pebbles in the middle, lavender, tulip drifts, rose bushes and foxglove spires in four beds, a clipped hedge, a rose arch over the entrance and a rose arbour over the far bench. It returns hedge and arch `solids` and butterfly `spots` (pushed into `veg.flowerSpots`).
+- `Bench` (same file) is a `Ride`: Stockholm-style green slats on black cast-iron ends, two seats (slot = `mySlot`, bf left, gf right), `hello` line on sitting down. `BENCHES`: three garden alcoves, the pond shore, the river bank downstream of the jetty, the hilltop at the end of the long path. All are in `KEEP_CLEAR`.
+- No new network field: a bench has no state, so the sender's seated position is exact. `RemotePlayer.perched` (posture `perch` while not on the swing or boat) makes the partner render seated. The stick or W stands you up (only the boat keeps the stick for rowing).
+- `benchNear` only offers a bench you stand in front of, so the chip never shows through the hedge behind an alcove bench. Garden meshes are frustum-culled (bounding spheres computed after placement); the garden is about 190k triangles at desktop density.
+- Seat height 0.45 suits the GLB characters (gf `legLen` 1.08 puts feet on the ground); Momo's feet dangle.
+
 ## Known gaps and remaining work
 
 - Not tested on a real phone. Frame rate and touch feel are unmeasured. The look-drag has only been tested with synthetic pointer events.
 - On phones the six action chips wrap onto three rows and cover part of the view.
 - Momo is still primitives; the BF/GF characters are GLB (see the last section).
-- No sound, no day/night cycle, and no weather.
+- No day/night cycle and no weather. The boat, sheep, minimap and landscape lock have not been tried on a real phone.
 - Grass is pre-baked for the walkable circle (radius 138 m). Cell building at load takes a moment on slow devices.
 - Dev-time code only: `window.game` is gated on `import.meta.env.DEV`.
 - The GitHub repo has not been created or pushed. `gh` is not installed, and the classifier blocked reading the stored token. The git author is already set to Foysal-About. Create an empty `soothe` repo on github.com and run `git remote add origin https://github.com/Foysal-About/soothe.git && git push -u origin main`.
 
 ## GLB characters, movement, camera, nature (overhaul)
 
-- Assets in `public/models/` (CC0: Quaternius Universal Base Characters + Universal Animation Library; nature pack in `models/nature/`). `src/three/models.ts` loads them; `src/three/skinned.ts` (`SkinnedHuman`, `makeRig`) clones the skeleton, drives an `AnimationMixer` by hand (walk/jog/sprint share one stride-matched phase, STRIDE in that file), builds clothes as skinned shells cut from the body mesh, rebinds hair GLBs by bone name, and adds procedural aim/IK overlays (wave, hug, reach, stretch, finger relax, sit/lie).
+- Assets in `public/models/` (CC0: Quaternius Universal Base Characters + Universal Animation Library; nature pack in `models/nature/`). `src/three/models.ts` loads them; `src/three/skinned.ts` (`SkinnedHuman`, `makeRig`) clones the skeleton, drives an `AnimationMixer` by hand (walk/jog/sprint share one stride-matched phase, STRIDE in that file), builds clothes as skinned shells cut from the body mesh, rebinds hair GLBs by bone name, and adds procedural aim/IK overlays (wave, hug, reach, finger relax, sit/lie).
 - Free clips have NO strafe, backward walk, lie or wave. A/D "face camera and strafe" is not possible: the character turns toward travel; S is a backpedal. Paid Pro pack would add them.
 - `controller.ts`: velocity-vector motion (WALK 1.6, RUN 4.2 m/s, ACCEL 3.6, DECEL 6), yaw turn-rate cap, pivot slowdown. Multiplayer sends real speed `sp`, animation derives from it.
 - Camera boom shortens against canopy spheres, trunks, the swing solid and terrain (snap in, ease out).

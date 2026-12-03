@@ -1,0 +1,55 @@
+import * as THREE from 'three'
+import { BENCHES, DOCK, GARDEN, PASTURE, SWING, gardenKind, gardenLocal } from './landmarks'
+import { WORLD, waterLevel } from './terrain'
+
+const GARDEN_TINT: Record<number, string> = { 1: '#e6d8b4', 2: '#e889a8', 3: '#d8344c', 4: '#3b6f36' }
+
+/** world metres covered by the map image, centred on 0,0; +x is right, +z is down (north is -z) */
+export const MAP_SPAN = 320
+
+/**
+ * Paints the world once into a canvas, straight from the baked terrain mesh: its vertex colours (grass, paths,
+ * rock, sand) with hill shading, open water in blue and every tree as a dark dot. No extra terrain sampling.
+ */
+export function bakeMap(geo: THREE.BufferGeometry, trees: { x: number; z: number; r: number }[], size = 512) {
+  const pos = geo.attributes.position as THREE.BufferAttribute, col = geo.attributes.color as THREE.BufferAttribute
+  const n = Math.round(Math.sqrt(pos.count)), step = WORLD.size / (n - 1)
+  const c = document.createElement('canvas'); c.width = c.height = size
+  const x = c.getContext('2d')!, img = x.createImageData(size, size), d = img.data
+  const deep = new THREE.Color('#3f8fb8'), shallow = new THREE.Color('#8fd0d8'), tmp = new THREE.Color(), rgb = { r: 0, g: 0, b: 0 }
+  for (let py = 0; py < size; py++) for (let px = 0; px < size; px++) {
+    const wx = (px / size - 0.5) * MAP_SPAN, wz = (py / size - 0.5) * MAP_SPAN
+    const gi = Math.min(n - 2, Math.max(1, Math.round((wx + WORLD.size / 2) / step))), gj = Math.min(n - 2, Math.max(1, Math.round((wz + WORLD.size / 2) / step)))
+    const k = gj * n + gi, h = pos.getY(k)
+    tmp.setRGB(col.getX(k), col.getY(k), col.getZ(k), THREE.LinearSRGBColorSpace)
+    const wl = waterLevel(wx, wz)
+    if (wl > -1e5 && wl > h) tmp.copy(shallow).lerp(deep, Math.min(1, (wl - h) / 1.4))
+    else if ((wx - GARDEN.x) ** 2 + (wz - GARDEN.z) ** 2 < 13 * 13 && gardenKind(gardenLocal(wx, wz).lx, gardenLocal(wx, wz).lz)) {
+      const { lx, lz } = gardenLocal(wx, wz); tmp.set(GARDEN_TINT[gardenKind(lx, lz)]) // gravel, flowers, the heart, hedge
+    }
+    else { // light from the north-west
+      const sx = pos.getY(k + 1) - pos.getY(k - 1), sz = pos.getY(k + n) - pos.getY(k - n)
+      tmp.multiplyScalar(Math.max(0.55, Math.min(1.3, 1 + (-sx - sz) * 0.35)))
+    }
+    const o = (py * size + px) * 4; tmp.getRGB(rgb, THREE.SRGBColorSpace)
+    d[o] = Math.min(255, rgb.r * 255); d[o + 1] = Math.min(255, rgb.g * 255); d[o + 2] = Math.min(255, rgb.b * 255); d[o + 3] = 255
+  }
+  x.putImageData(img, 0, 0)
+  const px = (v: number) => (v / MAP_SPAN + 0.5) * size, scale = size / MAP_SPAN
+  x.fillStyle = 'rgba(38,84,48,.55)'
+  for (const t of trees) { x.beginPath(); x.arc(px(t.x), px(t.z), Math.max(1.1, (t.r + 1.2) * scale), 0, 6.283); x.fill() }
+  x.fillStyle = '#3f6e4b' // benches
+  for (const b of BENCHES) { x.save(); x.translate(px(b.x), px(b.z)); x.rotate(-b.yaw); x.fillRect(-0.95 * scale, -0.3 * scale, 1.9 * scale, 0.6 * scale); x.restore() }
+  // the edge of the walkable meadow
+  x.strokeStyle = 'rgba(251,244,228,.35)'; x.lineWidth = 1.5; x.setLineDash([5, 5])
+  x.beginPath(); x.arc(px(0), px(0), WORLD.walk * scale, 0, 6.283); x.stroke(); x.setLineDash([])
+  return c
+}
+
+/** fixed places worth a pin on the map */
+export const PLACES = [
+  { x: SWING.x, z: SWING.z, label: 'Swing', icon: '❦' },
+  { x: DOCK.x, z: DOCK.z, label: 'Jetty', icon: '⚓' },
+  { x: PASTURE.x, z: PASTURE.z, label: 'Sheep', icon: '☁' },
+  { x: GARDEN.x, z: GARDEN.z, label: 'Garden', icon: '✿' },
+]

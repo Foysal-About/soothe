@@ -6,13 +6,21 @@ import { Controller, type Events } from './controller'
 import { POSTURES } from '../character/pose'
 import { rng } from './noise'
 import { HORIZON, SUN_DIR, ZENITH, buildSky } from './sky'
-import { WORLD, buildTerrain, height, waterDepth, waterLevel } from './terrain'
+import { POND, RIVER_W, WORLD, buildTerrain, height, riverAt, waterDepth, waterLevel } from './terrain'
 import { buildVegetation, windU, type Quality } from './vegetation'
 import { buildWater } from './water'
 import { Swing } from './swing'
+import { Boat } from './boat'
+import { Flock } from './sheep'
+import { Bench, buildGarden } from './garden'
+import { BENCHES } from './landmarks'
+import { sound } from '../audio/sound'
+import { bakeMap } from './minimap'
 import { buildNature, loadNature } from './nature'
 
 const FOG = 0.0034
+/** metres from x,z to the nearest open water (pond or river), roughly; far away reads as 40 */
+const waterDist = (x: number, z: number) => { const r = riverAt(x, z); return Math.min(r ? Math.max(0, r.d - RIVER_W) : 40, Math.max(0, Math.hypot(x - POND.x, z - POND.z) - POND.r)) }
 
 export class Game {
   readonly renderer: THREE.WebGLRenderer
@@ -22,6 +30,27 @@ export class Game {
   private avatar: Rig = new Avatar()
   mp: Multiplayer | null = null
   readonly swing = new Swing()
+  readonly boat = new Boat()
+  readonly flock = new Flock()
+  /** one line each, said as you sit down: the three garden alcoves, the pond, the river, the hilltop */
+  readonly benches = BENCHES.map((b, i) => new Bench(b, [
+    'The roses are out. Stay as long as you like.', 'A quiet corner, all in bloom.', 'Breathe in. Everything here is flowering.',
+    'Watch the water for a while.', 'Let the river do the moving.', 'The whole meadow, all at once. Take your time.'][i] ?? 'Sit a while. Nothing needs doing.'))
+  private soundT = 0
+  private terrainGeo: THREE.BufferGeometry
+  private mapImg: HTMLCanvasElement | null = null
+  /** the painted world for the minimap, made on first use */
+  get mapImage() { return (this.mapImg ??= bakeMap(this.terrainGeo, this.veg.solids, this.lowQuality ? 384 : 512)) }
+  /** everything the minimap draws, read once per frame */
+  mapView() {
+    const r = this.mp?.remote
+    return {
+      x: this.ctl.pos.x, z: this.ctl.pos.z, yaw: this.ctl.yaw, look: this.camYaw,
+      partner: r && r.rig.root.visible ? { x: r.pos.x, z: r.pos.z, name: r.member.display, here: r.status === 'online' } : null,
+      boat: { x: this.boat.group.position.x, z: this.boat.group.position.z, yaw: this.boat.yaw },
+      sheep: this.flock.group.children.map((c) => c.position),
+    }
+  }
   mySlot = 0 // bf 0, gf 1: which end of the plank is theirs
   private sun = new THREE.DirectionalLight('#ffe1b0', 2.3)
   private water; private sky; private veg
@@ -66,12 +95,13 @@ export class Game {
 
     this.sky = buildSky(); this.scene.add(this.sky.group)
     const terrain = new THREE.Mesh(buildTerrain(mobile ? 200 : 280), new THREE.MeshLambertMaterial({ vertexColors: true }))
+    this.terrainGeo = terrain.geometry
     terrain.receiveShadow = true; this.scene.add(terrain)
     this.veg = buildVegetation(q); this.scene.add(this.veg.group)
     // the real plant models arrive a moment later and replace the low-poly stand-ins near the player
     loadNature().then((A) => { if (!this.disposed) this.veg.nature = buildNature(this.veg, A, q, mobile) }).catch((e) => console.warn('nature models failed to load', e))
     this.water = buildWater(SUN_DIR, HORIZON, ZENITH, FOG); this.scene.add(this.water.group)
-    this.scene.add(this.avatar.root, this.swing.group)
+    this.scene.add(this.avatar.root, this.swing.group, this.boat.group, this.boat.dock, this.flock.group)
 
     this.scene.add(new THREE.HemisphereLight('#cfe6ff', '#86a85a', 1.7))
     this.sun.position.copy(SUN_DIR).multiplyScalar(70)
@@ -107,8 +137,16 @@ export class Game {
     this.heartTex = new THREE.CanvasTexture(hc); this.heartTex.colorSpace = THREE.SRGBColorSpace
 
     this.ctl.yaw = this.ctl.faceYaw = 2.1
-    this.ctl.solids = [...this.veg.solids, this.swing.solid]; this.ctl.swing = this.swing; this.ctl.bigTrees = this.veg.bigTrees
+    const garden = buildGarden(q); this.scene.add(garden.group, ...this.benches.map((b) => b.group))
+    this.veg.flowerSpots.push(...garden.spots) // the butterflies find the garden
+    this.ctl.solids = [...this.veg.solids, this.swing.solid, ...garden.solids, ...this.benches.flatMap((b) => b.solids)]; this.ctl.swing = this.swing; this.ctl.boat = this.boat; this.ctl.bigTrees = this.veg.bigTrees
     this.ctl.ev = { ...ev, splash: (x, z) => { this.water.ripple(x, z, 1.8); setTimeout(() => this.water.ripple(x, z, 1.2), 160) }, ripple: (x, z, s) => { this.water.ripple(x, z, s); ev.ripple?.(x, z, s) }, heart: (p) => { this.spawnHeart(p); ev.heart?.(p) } }
+
+    this.boat.onWake = (x, z, s) => this.water.ripple(x, z, s)
+    this.flock.onBaa = (x, z) => { // heard from the camera: quieter far away, panned left or right
+      const c = this.camera.position, dx = x - c.x, dz = z - c.z, d = Math.hypot(dx, dz) || 1
+      sound.baa(Math.hypot(x - this.ctl.pos.x, z - this.ctl.pos.z), (dx * -Math.cos(this.camYaw) + dz * Math.sin(this.camYaw)) / d)
+    }
 
     this.bind()
     this.resize()
@@ -184,7 +222,25 @@ export class Game {
   /** what the contextual menu can offer right now */
   swingNear() { return this.ctl.pos.distanceTo(this.tmp.set(this.swing.group.position.x, this.ctl.pos.y, this.swing.group.position.z)) < 6 }
   swingMount() { this.ctl.mountSwing(this.mySlot); this.mp?.sendNow() }
-  swingLeave() { this.ctl.leaveSwing() }
+  swingLeave() { this.ctl.leaveSeat() }
+  /** the bench you are on, or the nearest one within reach; -1 if none */
+  benchNear() {
+    const c = this.ctl; if (c.onBench) return this.benches.indexOf(c.seat!.ride as Bench)
+    let best = -1, bd = 2.8
+    this.benches.forEach((b, i) => {
+      const d = b.distTo(c.pos.x, c.pos.z), front = (c.pos.x - b.spot.x) * Math.sin(b.yaw) + (c.pos.z - b.spot.z) * Math.cos(b.yaw)
+      if (d < bd && front > -0.2) { bd = d; best = i } // not from behind (or through the garden hedge)
+    })
+    return best
+  }
+  benchSit(i: number) { this.ctl.sitBench(this.benches[i], this.mySlot); this.mp?.sendNow() }
+  /** is the partner sitting on this bench? */
+  partnerOnBench(i: number) { const r = this.mp?.remote; return !!r?.perched && this.benches[i].distTo(r.pos.x, r.pos.z) < 1.5 }
+  boatNear() { return this.boat.distTo(this.ctl.pos.x, this.ctl.pos.z) < 7 }
+  boatBoard() { this.ctl.boardBoat(this.mySlot); this.mp?.sendNow() }
+  boatLeave() { this.ctl.leaveSeat() }
+  /** the lower bench rows; the other rider is carried along */
+  get rowing() { const r = this.mp?.remote; return this.ctl.inBoat && !(r?.inBoat && r.boatSlot < this.ctl.seat!.slot) }
   swingPush() { this.swing.push(); this.mp?.emit('push') }
   spawnHeart(p: THREE.Vector3) {
     for (let i = 0; i < 3; i++) {
@@ -222,13 +278,21 @@ export class Game {
     this.camYaw += (this.yaw - this.camYaw) * (1 - Math.exp(-dt * 16)); this.camPitch += (this.pitch - this.camPitch) * (1 - Math.exp(-dt * 16))
     this.ctl.butterflies = this.butterflies.map((b) => b.g.position)
     this.ctl.legLen = this.avatar.legLen
-    const frame = this.ctl.update(dt, { x: ix, y: iy, run: this.keys.has('shift') || (!this.keys.size && l > 0.93) }, this.camYaw)
+    const inBoat = this.ctl.inBoat // in the boat the keys row (W/S) and turn it around (A/D) instead of walking
+    if (inBoat && this.rowing) this.boat.row(iy, ix)
+    const frame = this.ctl.update(dt, inBoat ? { x: 0, y: 0, run: false } : { x: ix, y: iy, run: this.keys.has('shift') || (!this.keys.size && l > 0.93) }, this.camYaw)
     this.avatar.root.rotation.order = 'YXZ'
     this.avatar.root.position.copy(this.ctl.pos); this.avatar.root.rotation.y = this.ctl.yaw; this.avatar.root.rotation.x = this.ctl.tilt
     this.avatar.apply(frame)
     this.mp?.update(dt)
-    this.swing.riders = (this.ctl.seat ? 1 : 0) + (this.mp?.remoteSeated ? 1 : 0)
+    this.swing.riders = (this.ctl.onSwing ? 1 : 0) + (this.mp?.remoteSeated ? 1 : 0)
     this.swing.update(dt, t)
+    this.boat.riders = (this.ctl.inBoat ? 1 : 0) + (this.mp?.remoteInBoat ? 1 : 0)
+    this.boat.update(dt, t)
+    const people = [this.ctl.pos]; if (this.mp?.remote) people.push(this.mp.remote.pos)
+    this.flock.update(Date.now() / 1000, dt, people)
+    this.soundT -= dt
+    if (this.soundT <= 0) { this.soundT = 0.25; sound.near(waterDist(this.ctl.pos.x, this.ctl.pos.z)) }
 
     // shallow-water wading leaves ripples
     if (this.ctl.swimming) { const f = this.ctl.moving || this.ctl.speed > 0.3 ? 4 : 1.2; if (Math.floor(t * f) !== Math.floor((t - dt) * f)) this.water.ripple(this.ctl.pos.x, this.ctl.pos.z, f > 2 ? 0.9 : 0.5) }

@@ -1,4 +1,4 @@
-import { POND, height, pathDist, slope, waterLevel } from './terrain'
+import { HILLS, POND, RIVER, RIVER_LEVEL, RIVER_W, height, pathDist, slope, waterDepth, waterLevel } from './terrain'
 
 /** Hand-placed spots that must be identical on every device. They depend only on the analytic terrain. */
 function findSwingSpot() {
@@ -19,5 +19,135 @@ const s = findSwingSpot()
 /** the swing tree. yaw: local +Z (the direction the swing travels forward) points at the pond. */
 export const SWING = { x: s.x, z: s.z, y: height(s.x, s.z), yaw: Math.atan2(POND.x - s.x, POND.z - s.z) }
 /** nothing else (trees, rocks, bushes) is placed inside this */
-export const KEEP_CLEAR = [{ x: SWING.x, z: SWING.z, r: 7 }]
+/** the calm, level stretch of the river that the rowing boat travels, start (the dock) to end */
+export const BOAT_ROUTE = (() => {
+  const flat = RIVER_LEVEL[RIVER_LEVEL.length - 1]
+  const i0 = RIVER_LEVEL.findIndex((l) => l < flat + 0.25)
+  const i1 = RIVER.findIndex((p, i) => i > i0 && Math.hypot(p[0], p[1]) > 118)
+  return RIVER.slice(i0, i1)
+})()
+/** the little jetty on the bank that faces the meadow: where the boat waits and where you step in */
+export const DOCK = (() => {
+  const [x, z] = BOAT_ROUTE[0], [nx2, nz2] = BOAT_ROUTE[1]
+  let nx = -(nz2 - z), nz = nx2 - x; const l = Math.hypot(nx, nz); nx /= l; nz /= l
+  if (nx * -x + nz * -z < 0) { nx = -nx; nz = -nz } // the bank nearer the middle of the world
+  let d = RIVER_W; while (d < RIVER_W * 2.5 && waterDepth(x + nx * d, z + nz * d) > 0.02) d += 0.25
+  const sx = x + nx * (d + 1.2), sz = z + nz * (d + 1.2)
+  return { x: sx, z: sz, y: height(sx, sz), nx, nz, lat: RIVER_W * 0.5, water: waterLevel(x, z) }
+})()
+
+/** an open, gentle, dry clearing close to the start where the sheep graze; trees are kept out of it */
+export const PASTURE = (() => {
+  let best = { x: -30, z: 30, score: 1e9 }
+  for (let r = 26; r <= 70; r += 4)
+    for (let a = 0; a < Math.PI * 2; a += 0.15) {
+      const x = Math.cos(a) * r, z = Math.sin(a) * r
+      let sc = r * 0.02, bad = false
+      for (let k = 0; k < 9 && !bad; k++) {
+        const px = x + (k ? Math.cos(k * 0.785) * 13 : 0), pz = z + (k ? Math.sin(k * 0.785) * 13 : 0)
+        if (waterLevel(px, pz) > -1e5 || pathDist(px, pz) < 3 || Math.hypot(px - SWING.x, pz - SWING.z) < 12) bad = true
+        sc += slope(px, pz)
+      }
+      if (!bad && sc < best.score) best = { x, z, score: sc }
+    }
+  return { x: best.x, z: best.z, r: 15 }
+})()
+
+/**
+ * The flower garden: a round, hedged garden just off a path. yaw points local +Z out of the entrance, toward the path.
+ * Layout, in the garden's own frame (lx right, lz toward the entrance): a gravel court with a heart-shaped bed in the
+ * middle, four gravel walks (the entrance one runs out to the path), flower beds between the walks, a low hedge.
+ */
+export const GARDEN = (() => {
+  let best = { x: 20, z: 30, score: 1e9 }
+  for (let r = 18; r <= 62; r += 2)
+    for (let a = 0; a < Math.PI * 2; a += 0.1) {
+      const x = Math.cos(a) * r, z = Math.sin(a) * r
+      if (Math.hypot(x - SWING.x, z - SWING.z) < 24 || Math.hypot(x - PASTURE.x, z - PASTURE.z) < PASTURE.r + 16) continue
+      if (Math.hypot(x - DOCK.x, z - DOCK.z) < 24 || Math.hypot(x - POND.x, z - POND.z) < POND.r + 16) continue
+      const pd = pathDist(x, z); if (pd < 11 || pd > 15) continue
+      let sc = r * 0.015 + Math.abs(pd - 12.5) * 0.1, bad = false
+      for (let k = 0; k < 13 && !bad; k++) {
+        const rr = k ? (k > 6 ? 5.5 : 11) : 0, aa = k * 0.9
+        const px = x + Math.cos(aa) * rr, pz = z + Math.sin(aa) * rr
+        if (waterLevel(px, pz) > -1e5 || (rr > 0 && pathDist(px, pz) < 2)) bad = true
+        sc += slope(px, pz)
+      }
+      if (!bad && sc < best.score) best = { x, z, score: sc }
+    }
+  let yaw = 0, nearest = 1e9 // the entrance faces the closest bit of path
+  for (let a = 0; a < Math.PI * 2; a += Math.PI / 32) {
+    const d = pathDist(best.x + Math.sin(a) * 12, best.z + Math.cos(a) * 12); if (d < nearest) { nearest = d; yaw = a }
+  }
+  return { x: best.x, z: best.z, y: height(best.x, best.z), yaw, r: 10.4 }
+})()
+const GC = Math.cos(GARDEN.yaw), GS = Math.sin(GARDEN.yaw)
+/** world to garden-local (lx right, lz toward the entrance) and back */
+export const gardenLocal = (x: number, z: number) => { const dx = x - GARDEN.x, dz = z - GARDEN.z; return { lx: dx * GC - dz * GS, lz: dx * GS + dz * GC } }
+export const gardenWorld = (lx: number, lz: number) => ({ x: GARDEN.x + lx * GC + lz * GS, z: GARDEN.z - lx * GS + lz * GC })
+export const G = { court: 5.8, bedOut: 9.2, hedge: 9.6, hedgeOut: 10.3, walk: 0.8, pad: 1.4, padFrom: 7.6, entrance: 12.2 }
+/** inside the heart-shaped bed: the point toward the entrance, so it reads the right way up as you walk in */
+export function inHeart(lx: number, lz: number) {
+  const x = lx / 2.55, y = -lz / 2.55 + 0.12
+  const q = x * x + y * y - 1
+  return q * q * q - x * x * y * y * y < 0
+}
+/** what the ground is at a garden-local point: 0 outside, 1 gravel, 2 flower bed, 3 heart bed, 4 hedge */
+export function gardenKind(lx: number, lz: number) {
+  const r = Math.hypot(lx, lz)
+  // the entrance walk, with the hedge opening a little wider than the walk so the arch posts mark its ends
+  if (lz > 0 && Math.abs(lx) < (r > G.hedge - 0.2 ? 1.3 : G.walk) && r < G.entrance) return r < G.court ? (inHeart(lx, lz) ? 3 : 1) : 1
+  if (r > G.hedgeOut) return 0
+  if (r < G.court) return inHeart(lx, lz) ? 3 : 1
+  // the four walks: along +-lx and +-lz, widening into a little paved alcove for a bench at the end
+  const w = r > G.padFrom ? G.pad : G.walk
+  if (Math.abs(lx) < w || Math.abs(lz) < w) return r < G.hedge ? 1 : 4
+  return r < G.bedOut ? 2 : r < G.hedge ? 1 : 4
+}
+
+/** Benches (Stockholm-style park benches): where they stand and which way a sitter faces (+Z at yaw 0). */
+export interface BenchSpot { x: number; z: number; y: number; yaw: number }
+export const BENCHES: BenchSpot[] = (() => {
+  const out: BenchSpot[] = []
+  const add = (x: number, z: number, lookX: number, lookZ: number) => out.push({ x, z, y: height(x, z), yaw: Math.atan2(lookX - x, lookZ - z) })
+  // three alcoves at the ends of the garden walks, looking back at the heart
+  for (const [lx, lz] of [[-1, 0], [0, -1], [1, 0]]) { const p = gardenWorld(lx * 8.55, lz * 8.55); add(p.x, p.z, GARDEN.x, GARDEN.z) }
+  // the pond: on the dry shore nearest the start, looking out over the water
+  let bp = { x: 0, z: 0, s: 1e9 }
+  for (let a = 0; a < Math.PI * 2; a += 0.05) for (let d = POND.r + 1; d < POND.r + 9; d += 0.5) {
+    const x = POND.x + Math.cos(a) * d, z = POND.z + Math.sin(a) * d
+    if (waterLevel(x, z) > -1e5 && height(x, z) < waterLevel(x, z) + 0.35) continue
+    if (pathDist(x, z) < 2.6 || Math.hypot(x - SWING.x, z - SWING.z) < 9 || Math.hypot(x - DOCK.x, z - DOCK.z) < 12) continue
+    const s = slope(x, z) * 10 + Math.hypot(x, z) * 0.05 + d * 0.3
+    if (s < bp.s) bp = { x, z, s }
+  }
+  add(bp.x, bp.z, POND.x, POND.z)
+  // the river: on the meadow bank a little downstream of the jetty, looking across the water
+  let br = { x: 0, z: 0, lx: 0, lz: 0, s: 1e9 }
+  for (let i = 8; i < BOAT_ROUTE.length - 1; i++) {
+    const [x0, z0] = BOAT_ROUTE[i], [x1, z1] = BOAT_ROUTE[i + 1]
+    let nx = -(z1 - z0), nz = x1 - x0; const l = Math.hypot(nx, nz); nx /= l; nz /= l
+    if (nx * -x0 + nz * -z0 < 0) { nx = -nx; nz = -nz }
+    for (let d = RIVER_W + 1.5; d < RIVER_W + 7; d += 0.5) {
+      const x = x0 + nx * d, z = z0 + nz * d
+      if (waterLevel(x, z) > -1e5 && height(x, z) < waterLevel(x, z) + 0.35) continue
+      if (pathDist(x, z) < 2.6 || Math.hypot(x - DOCK.x, z - DOCK.z) < 14) continue
+      const s = slope(x, z) * 10 + Math.abs(Math.hypot(x - DOCK.x, z - DOCK.z) - 28) * 0.08 + d * 0.15
+      if (s < br.s) br = { x, z, lx: x0, lz: z0, s }
+    }
+  }
+  add(br.x, br.z, br.lx, br.lz)
+  // the top of the hill at the end of the long path: a bench with a view back over the whole meadow
+  const hl = HILLS[1], k = 2.6 / Math.hypot(hl.x, hl.z)
+  add(hl.x - hl.x * k, hl.z - hl.z * k, 0, 0)
+  return out
+})()
+
+export const KEEP_CLEAR = [{ x: SWING.x, z: SWING.z, r: 7 }, { x: DOCK.x, z: DOCK.z, r: 6 }, { x: PASTURE.x, z: PASTURE.z, r: PASTURE.r + 2 },
+  { x: GARDEN.x, z: GARDEN.z, r: GARDEN.r + 1.5 }, ...BENCHES.map((b) => ({ x: b.x, z: b.z, r: 2.6 }))]
 export const inKeepClear = (x: number, z: number) => KEEP_CLEAR.some((k) => (x - k.x) ** 2 + (z - k.z) ** 2 < k.r * k.r)
+/** no meadow grass here: the garden's gravel and beds, and the ground under each bench */
+export function noGrass(x: number, z: number) {
+  if ((x - GARDEN.x) ** 2 + (z - GARDEN.z) ** 2 < 13 * 13) { const { lx, lz } = gardenLocal(x, z); if (gardenKind(lx, lz)) return true }
+  return BENCHES.some((b) => (x - b.x) ** 2 + (z - b.z) ** 2 < 1.6 * 1.6)
+}

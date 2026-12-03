@@ -291,7 +291,7 @@ export class SkinnedHuman implements Rig {
     const head = this.bones.get('Head')!; head.getWorldPosition(this.headWorld); this.headWorld.y += 0.12
   }
 
-  /** procedural layers on top of the clips: gaze, lean, a wave, stretching, straight legs on the ground */
+  /** procedural layers on top of the clips: gaze, lean, a wave, a hug, straight legs on the ground */
   private overlays(f: AvatarFrame, dt: number, post: string, seated: number) {
     const B = (n: string) => this.bones.get(n)!
     // relaxed hands: the clips close the fingers; blend them half way back to the open rest pose
@@ -322,10 +322,6 @@ export class SkinnedHuman implements Rig {
       case 'wave':
         aim('upperarm_r', 'lowerarm_r', toWorld(0.55, 0.45, 0.35), k)
         aim('lowerarm_r', 'hand_r', toWorld(0.25 + 0.55 * Math.sin(t * 9), 1, 0.15), k)
-        break
-      case 'stretch':
-        aim('upperarm_l', 'lowerarm_l', toWorld(-0.25, 1, 0.1), k); aim('upperarm_r', 'lowerarm_r', toWorld(0.25, 1, 0.1), k)
-        aim('lowerarm_l', 'hand_l', toWorld(-0.15, 1, 0), k); aim('lowerarm_r', 'hand_r', toWorld(0.15, 1, 0), k)
         break
       case 'hug':
         aim('upperarm_l', 'lowerarm_l', toWorld(-0.55, 0.0, 0.8), k); aim('upperarm_r', 'lowerarm_r', toWorld(0.55, 0.0, 0.8), k)

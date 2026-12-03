@@ -1,0 +1,146 @@
+// Music and ambience. Everything goes through Web Audio gain nodes (iOS ignores <audio>.volume), music streams
+// from <audio> elements (no multi-megabyte decode on phones), and nothing plays until the first tap or key press.
+// Sources and licences: public/audio/CREDITS.md
+const BASE = `${import.meta.env.BASE_URL}audio/`
+// per-track gain evens out loudness (measured median RMS of each file, aimed at about -26 dB)
+const HOME = { src: 'restful-meadow.m4a', gain: 2.5 }
+const WORLD = [
+  { src: 'vaporware.m4a', gain: 0.52 },
+  { src: 'lifewave.m4a', gain: 0.8 },
+  { src: 'synthwave-4k.m4a', gain: 0.65 },
+]
+const MUSIC = 0.5, AMBIENCE = 1.7, WATER = 0.16, BAA = 0.5
+const KEY = 'soothe-muted'
+
+type Track = { el: HTMLAudioElement; g: GainNode }
+
+class Sound {
+  muted = (() => { try { return localStorage.getItem(KEY) === '1' } catch { return false } })()
+  onChange?: (muted: boolean) => void
+  private ctx: AudioContext | null = null
+  private master!: GainNode
+  // one element for all music, one for the birds: iOS lets an element play later only if a tap started it once
+  private music: Track | null = null
+  private birds: Track | null = null
+  private playing: string | null = null; private swapTimer = 0; private startedAt = 0
+  private scene: 'home' | 'world' = 'home'
+  private queue: typeof WORLD = []; private gapTimer = 0
+  private water: GainNode | null = null
+  private baaBuf: AudioBuffer | null = null
+
+  constructor() {
+    const unlock = () => { this.start(); removeEventListener('pointerdown', unlock, true); removeEventListener('keydown', unlock, true) }
+    addEventListener('pointerdown', unlock, true); addEventListener('keydown', unlock, true)
+    document.addEventListener('visibilitychange', () => { if (!this.ctx) return; if (document.hidden) void this.ctx.suspend(); else void this.ctx.resume() })
+  }
+
+  /** the first gesture: build the graph, wake both elements inside the gesture, then begin whatever the screen wants */
+  private start() {
+    if (this.ctx) return
+    const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+    if (!AC) return
+    const ctx = this.ctx = new AC(); this.startedAt = performance.now()
+    this.master = ctx.createGain(); this.master.gain.value = this.muted ? 0 : 1; this.master.connect(ctx.destination)
+    void ctx.resume()
+    const el = (src: string): Track => {
+      const e = new Audio(BASE + src); e.loop = true; e.preload = 'auto'; e.crossOrigin = 'anonymous'
+      const g = ctx.createGain(); g.gain.value = 0; ctx.createMediaElementSource(e).connect(g); g.connect(this.master)
+      return { el: e, g }
+    }
+    this.music = el(HOME.src); this.birds = el('birds-wind.m4a')
+    this.music.el.addEventListener('ended', () => { this.playing = null; this.nextLater() })
+    // play both inside the gesture (silent: gains are 0), then pause whichever this screen doesn't need yet
+    for (const t of [this.music, this.birds]) void t.el.play().then(() => { if (t === this.birds ? this.scene === 'home' : !this.playing) t.el.pause() }).catch(() => {})
+    this.water = this.makeWater(ctx)
+    fetch(BASE + 'sheep-baa.m4a').then((r) => r.arrayBuffer()).then((b) => ctx.decodeAudioData(b)).then((b) => { this.baaBuf = b }).catch(() => {})
+    this.setScene(this.scene, true)
+  }
+
+  private fade(g: GainNode, to: number, secs: number) {
+    const now = this.ctx!.currentTime
+    g.gain.cancelScheduledValues(now); g.gain.setValueAtTime(g.gain.value, now); g.gain.linearRampToValueAtTime(to, now + secs)
+  }
+  /** fade the current song out (if any), then swap the source and fade the new one in */
+  private play(src: string, gain: number, loop = false) {
+    const m = this.music; if (!m) return
+    clearTimeout(this.swapTimer)
+    const go = () => {
+      this.playing = src; m.el.loop = loop
+      if (!m.el.src.endsWith(src)) m.el.src = BASE + src
+      m.el.currentTime = 0; void m.el.play().catch(() => {}); this.fade(m.g, gain * MUSIC, 4)
+    }
+    if (this.playing && this.playing !== src) { this.fade(m.g, 0, 3); this.swapTimer = window.setTimeout(go, 3100) } else go()
+  }
+  private stop(secs: number) {
+    const m = this.music; if (!m) return
+    clearTimeout(this.swapTimer); this.playing = null
+    this.fade(m.g, 0, secs); this.swapTimer = window.setTimeout(() => m.el.pause(), secs * 1000 + 100)
+  }
+  /** in the meadow, songs come and go: a stretch of only birds and water between them */
+  private nextLater(first = false) {
+    clearTimeout(this.gapTimer)
+    if (this.scene !== 'world') return
+    this.gapTimer = window.setTimeout(() => {
+      if (!this.queue.length) this.queue = [...WORLD].sort(() => Math.random() - 0.5)
+      const n = this.queue.shift()!; this.play(n.src, n.gain)
+    }, (first ? 6 : 30 + Math.random() * 40) * 1000)
+  }
+
+  setScene(s: 'home' | 'world', force = false) {
+    if (s === this.scene && !force) return
+    this.scene = s
+    if (!this.ctx || !this.birds) return
+    clearTimeout(this.gapTimer)
+    if (s === 'home') { this.play(HOME.src, HOME.gain, true); this.fade(this.birds.g, 0, 3) }
+    else {
+      if (this.playing === HOME.src) this.stop(4)
+      void this.birds.el.play().catch(() => {}); this.fade(this.birds.g, AMBIENCE, 5)
+      this.nextLater(true)
+    }
+  }
+
+  /** a soft brook: looping brown noise through gentle filters, its level slowly breathing */
+  private makeWater(ctx: AudioContext) {
+    const len = ctx.sampleRate * 4, buf = ctx.createBuffer(1, len, ctx.sampleRate), d = buf.getChannelData(0)
+    let b = 0
+    for (let i = 0; i < len; i++) { b = (b + 0.02 * (Math.random() * 2 - 1)) / 1.02; d[i] = b * 3.5 }
+    for (let i = 0; i < 2000; i++) { const k = i / 2000; d[i] = d[i] * k + d[len - 2000 + i] * (1 - k) } // crossfade the loop seam
+    const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true
+    const lo = ctx.createBiquadFilter(); lo.type = 'lowpass'; lo.frequency.value = 1100
+    const hi = ctx.createBiquadFilter(); hi.type = 'highpass'; hi.frequency.value = 160
+    const babble = ctx.createBiquadFilter(); babble.type = 'bandpass'; babble.frequency.value = 650; babble.Q.value = 1.2
+    const lfo = ctx.createOscillator(); lfo.frequency.value = 0.21; const lfoAmt = ctx.createGain(); lfoAmt.gain.value = 260
+    lfo.connect(lfoAmt); lfoAmt.connect(babble.frequency); lfo.start()
+    const out = ctx.createGain(); out.gain.value = 0
+    src.connect(hi); hi.connect(lo); lo.connect(out); src.connect(babble); babble.connect(out)
+    out.connect(this.master); src.start()
+    return out
+  }
+
+  /** called a few times a second by the game: metres to the nearest open water */
+  near(waterDist: number) {
+    if (!this.water || !this.ctx) return
+    const k = 1 - Math.min(1, Math.max(0, (waterDist - 1) / 22))
+    this.water.gain.setTargetAtTime(WATER * k * k, this.ctx.currentTime, 0.6)
+  }
+
+  /** a sheep somewhere nearby: quieter with distance, panned to where it is relative to the camera */
+  baa(dist: number, pan: number) {
+    if (!this.ctx || !this.baaBuf || dist > 45 || this.scene !== 'world') return
+    const s = this.ctx.createBufferSource(); s.buffer = this.baaBuf; s.playbackRate.value = 0.88 + Math.random() * 0.25
+    const g = this.ctx.createGain(); g.gain.value = BAA * (1 - Math.max(0, (dist - 4) / 41)) ** 2
+    const p = this.ctx.createStereoPanner(); p.pan.value = Math.max(-0.8, Math.min(0.8, pan))
+    s.connect(g); g.connect(p); p.connect(this.master); s.start()
+  }
+
+  toggle() {
+    if (!this.muted && performance.now() - this.startedAt < 400) return // this tap just started the sound; it wasn't a request for silence
+    this.muted = !this.muted
+    try { localStorage.setItem(KEY, this.muted ? '1' : '0') } catch { /* private mode */ }
+    if (this.ctx) this.fade(this.master, this.muted ? 0 : 1, 0.4)
+    else this.start()
+    this.onChange?.(this.muted)
+  }
+}
+
+export const sound = new Sound()

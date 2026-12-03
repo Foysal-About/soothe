@@ -6,7 +6,7 @@ import type { Look, Role } from '../three/humanoid'
 import { localApi, localSignOut } from './local'
 
 export type Presence = 'connecting' | 'online' | 'reconnecting' | 'offline'
-export interface NetState { x: number; y: number; z: number; yaw: number; sp: number; run: number; po: 'stand' | 'crouch' | 'sit' | 'lie' | 'perch'; em: string | null; ed: number; ei: number; br: number; sg: number; sa: number; sv: number }
+export interface NetState { x: number; y: number; z: number; yaw: number; sp: number; run: number; po: 'stand' | 'crouch' | 'sit' | 'lie' | 'perch'; em: string | null; ed: number; ei: number; br: number; sg: number; sa: number; sv: number; bt: number; bp: number; bv: number; bd: number }
 export interface Member { userId: string; display: string; role: Role | null; appearance: Look | null; status: Presence; state: NetState | null }
 export interface Me { user: { id: string; name: string; display: string }; world: { id: string; code: string; members: Member[]; myRole: Role | null } | null }
 
@@ -23,7 +23,7 @@ export const sb = createClient(url || 'http://localhost:54321', anon || 'not-con
 /* ---------------- shapes ---------------- */
 const num = (v: unknown, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : null)
 const POST = ['stand', 'crouch', 'sit', 'lie', 'perch']
-const EMOTES = ['wave', 'stretch', 'giggle', 'gaze', 'look', 'reach', 'doze', 'hug']
+const EMOTES = ['wave', 'giggle', 'gaze', 'look', 'reach', 'doze', 'hug']
 const EVENTS = ['wave', 'heart', 'hug', 'breathe', 'sunset', 'push']
 
 /** Anything arriving from the other browser is clamped and whitelisted before it touches the scene. */
@@ -36,6 +36,7 @@ export function cleanState(s: unknown): NetState | null {
   return {
     x, y, z, yaw, sp: num(o.sp, 0, 8) ?? 0, run: num(o.run, 0, 1) ?? 0, po: POST.includes(o.po as string) ? (o.po as NetState['po']) : 'stand',
     em, ed: em ? num(o.ed, 0, 60) ?? 3 : 0, ei: Math.floor(num(o.ei, 0, 1e9) ?? 0), br: o.br ? 1 : 0, sg: o.sg === 1 || o.sg === 2 ? o.sg : 0, sa: num(o.sa, -1, 1) ?? 0, sv: num(o.sv, -8, 8) ?? 0,
+    bt: o.bt === 1 || o.bt === 2 ? o.bt : 0, bp: num(o.bp, 0, 500) ?? 0, bv: num(o.bv, -3, 3) ?? 0, bd: o.bd === -1 ? -1 : 1,
   }
 }
 

@@ -1,6 +1,6 @@
 // DEV ONLY: stands in for Supabase so two tabs of one browser profile can be tested without a backend.
 // Same surface as `Net` (see NetLike). Not used in production builds.
-import type { Me, Member, NetState, Presence, ServerMsg } from './client'
+import { cleanState, type Me, type Member, type NetState, type Presence, type ServerMsg } from './client'
 
 export interface NetLike {
   status: Presence; rtt: number
@@ -44,7 +44,7 @@ export class LoopNet implements NetLike {
       this.post({ k: 'hi', member: this.me }); this.setPresence('online')
     } else if (w.k === 'beat') { if (this.known) this.setPresence('online') }
     else if (w.k === 'bye') this.setPresence('offline')
-    else if (w.k === 's' && w.s) this.onMsg?.({ t: 's', s: w.s })
+    else if (w.k === 's' && w.s) { const s = cleanState(w.s); if (s) this.onMsg?.({ t: 's', s }) } // same filter as the real channel, so a field it drops shows up in dev too
     else if (w.k === 'e' && w.n) this.onMsg?.({ t: 'e', n: w.n, d: (w.d ?? {}) as { x?: number; z?: number } })
   }
   send(m: { t: string; s?: NetState; n?: string; d?: unknown }) {

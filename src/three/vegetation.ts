@@ -1,4 +1,4 @@
-import { inKeepClear } from './landmarks'
+import { inKeepClear, noGrass } from './landmarks'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { fbm, mix, rng, smoothstep } from './noise'
@@ -239,6 +239,7 @@ export function buildVegetation(q: Quality): Vegetation {
         if (slope(x, z) > 0.62) continue
         const pd = pathDist(x, z); if (pd < 1.7 && R() < 0.9 * (1 - pd / 2.4)) continue
         const d = fbm(x * 0.03 + 5, z * 0.03 + 5, 2); if (d < 0.3 && R() < 0.6) continue
+        if (noGrass(x, z)) continue
         let blocked = false
         for (const s of solids) if ((s.x - x) ** 2 + (s.z - z) ** 2 < (s.r * 0.8) ** 2) { blocked = true; break }
         if (blocked) continue

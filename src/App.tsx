@@ -11,6 +11,9 @@ void loadAssets().catch((e) => console.warn('character models failed to load', e
 import { Multiplayer } from './three/multiplayer'
 import { Net, api, configured, dummy, sb, signOut, type Me, type Presence } from './net/client'
 import { LoopNet, devMe } from './net/loopback'
+import { sound } from './audio/sound'
+import { Minimap } from './ui/Minimap'
+import { RotateCard, goLandscape } from './ui/Landscape'
 
 const PHASE: Record<string, string> = { in: 'Breathe in', hold: 'Hold gently', out: 'Breathe out' }
 
@@ -34,11 +37,19 @@ export default function App() {
   const [together, setTogether] = useState(false)
   const [coupled, setCoupled] = useState(false)
   const [sw, setSw] = useState({ near: false, on: false, pal: false }) // contextual swing menu
+  const [bt, setBt] = useState({ near: false, on: false, pal: false, rowing: false }) // contextual boat menu
+  const [bn, setBn] = useState({ i: -1, on: false, pal: false }) // contextual bench menu
+  const [muted, setMuted] = useState(sound.muted)
+  useEffect(() => { sound.onChange = setMuted }, [])
   useEffect(() => {
     const id = setInterval(() => {
       const g = game.current; if (!g) return
-      const n = { near: g.swingNear(), on: !!g.ctl.seat, pal: !!g.mp?.remoteSeated }
+      const n = { near: g.swingNear(), on: g.ctl.onSwing, pal: !!g.mp?.remoteSeated }
       setSw((o) => (o.near === n.near && o.on === n.on && o.pal === n.pal ? o : n))
+      const b = { near: g.boatNear(), on: g.ctl.inBoat, pal: !!g.mp?.remoteInBoat, rowing: g.rowing }
+      setBt((o) => (o.near === b.near && o.on === b.on && o.pal === b.pal && o.rowing === b.rowing ? o : b))
+      const ci = g.benchNear(), c = { i: ci, on: g.ctl.onBench, pal: ci >= 0 && g.partnerOnBench(ci) }
+      setBn((o) => (o.i === c.i && o.on === c.on && o.pal === c.pal ? o : c))
     }, 250)
     return () => clearInterval(id)
   }, [])
@@ -91,11 +102,14 @@ export default function App() {
     setStarted(true)
     const g = game.current!
     g.active = true
+    sound.setScene('world')
+    void goLandscape() // phones: fullscreen + sideways where the browser allows (Play is a tap, so it may)
     if (m?.world?.myRole) enter(g, m)
     g.ctl.greet()
   }
   useEffect(() => { if (dev && ready && !started) begin(me) }) // dev shortcut: skip the welcome screen
   const mp = () => game.current?.mp
+  const getGame = useCallback(() => game.current, [])
   const sit = partner?.name ?? 'them'
   const act = (fn: () => void) => () => { setQuiet(false); fn() }
   const breathing = !!breath
@@ -122,12 +136,12 @@ export default function App() {
         </div>
       )}
 
-      <nav aria-label="Things to do" className={`absolute inset-x-0 bottom-0 flex flex-wrap justify-end gap-2 pl-[148px] pr-3 transition-all duration-700 sm:justify-center sm:gap-2.5 sm:px-4 ${ui ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-6 opacity-0'}`} style={{ paddingBottom: 'max(1.1rem, env(safe-area-inset-bottom))' }}>
+      <nav aria-label="Things to do" className={`nav-chips absolute inset-x-0 bottom-0 flex flex-wrap justify-end gap-2 pl-[148px] pr-3 transition-all duration-700 sm:justify-center sm:gap-2.5 sm:px-4 ${ui ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-6 opacity-0'}`} style={{ paddingBottom: 'max(1.1rem, env(safe-area-inset-bottom))' }}>
         <button className="chip" onClick={act(() => game.current?.ctl.pond())}>Sit by the pond</button>
         <button className="chip" onClick={act(() => game.current?.ctl.treeRest())}>Rest under a tree</button>
         <button className="chip" onClick={act(() => game.current?.ctl.hilltop())}>Climb a hill</button>
         <button className="chip" aria-pressed={breathing} onClick={act(() => (mp() ? mp()!.breathe() : game.current?.ctl.breathe()))}>{breathing ? 'Stop breathing' : 'Breathe together'}</button>
-        <button className="chip" onClick={act(() => game.current?.ctl.stretch())}>Stretch</button>
+        <button className="chip" onClick={act(() => game.current?.boatBoard())}>Row on the river</button>
         {coupled && <button className="chip" aria-pressed={together} aria-expanded={together} onClick={() => setTogether(!together)}>Together</button>}
         <button className="chip" onClick={() => { game.current?.ctl.cancel(); setQuiet(true); setMsg(null) }}>Just watch</button>
       </nav>
@@ -158,8 +172,26 @@ export default function App() {
         </div>
       )}
 
+      {ui && !sw.near && !sw.on && (bt.near || bt.on) && (
+        <div className="absolute left-1/2 top-[24%] flex -translate-x-1/2 flex-col items-center gap-2" role="group" aria-label="Boat">
+          {bt.on ? <>
+            <button className="chip" onClick={() => game.current?.boatLeave()}>Step out of the boat</button>
+            <span className="rounded-full bg-cream/90 px-3 py-1 text-xs font-semibold text-moss">{bt.rowing ? 'W / S or the stick to row · A / D to turn around' : `${sit} is rowing`}</span>
+          </> : <button className="chip" onClick={act(() => game.current?.boatBoard())}>{bt.pal ? `Get in with ${sit}` : 'Get in the boat'}</button>}
+        </div>
+      )}
+
+      {ui && !sw.near && !sw.on && !bt.near && !bt.on && bn.i >= 0 && (
+        <div className="absolute left-1/2 top-[24%] flex -translate-x-1/2 flex-col items-center gap-2" role="group" aria-label="Bench">
+          {bn.on ? <>
+            <button className="chip" onClick={() => game.current?.ctl.leaveSeat()}>Stand up</button>
+            {bn.pal && <span className="rounded-full bg-cream/90 px-3 py-1 text-xs font-semibold text-moss">Sitting together</span>}
+          </> : <button className="chip" onClick={act(() => game.current?.benchSit(bn.i))}>{bn.pal ? `Sit with ${sit}` : 'Sit on the bench'}</button>}
+        </div>
+      )}
+
       {coupled && ui && together && (
-        <div className="absolute bottom-[14.5rem] right-3 flex flex-col items-end gap-2 sm:bottom-24 sm:right-6" role="group" aria-label="Together">
+        <div className="together absolute bottom-[14.5rem] right-3 flex flex-col items-end gap-2 sm:bottom-24 sm:right-6" role="group" aria-label="Together">
           <button className="chip" onClick={() => mp()?.wave()}>Wave at {sit}</button>
           <button className="chip" onClick={() => mp()?.heart()}>Send a heart</button>
           <button className="chip" onClick={act(() => mp()?.hug())}>Give a hug</button>
@@ -170,12 +202,15 @@ export default function App() {
       )}
 
       {ui && (
-        <p className="pointer-events-none absolute right-5 top-5 hidden max-w-[22ch] text-right font-serif text-sm italic text-cream/90 [text-shadow:0_1px_8px_rgba(47,74,54,.7)] sm:block">
-          {locked ? 'WASD to walk · Shift to run · Esc to free the mouse' : 'Click to look around · WASD to walk'}
+        <p className="pointer-events-none absolute right-5 top-[15.6rem] hidden [@media(max-height:500px)]:!hidden max-w-[22ch] text-right font-serif text-sm italic text-cream/90 [text-shadow:0_1px_8px_rgba(47,74,54,.7)] sm:block">
+          {locked ? 'WASD to walk · Shift to run · M for the map · Esc to free the mouse' : 'Click to look around · WASD to walk · M for the map'}
         </p>
       )}
       {quiet && <p className="pointer-events-none absolute inset-x-0 bottom-5 text-center font-serif text-sm italic text-cream/90 [text-shadow:0_1px_8px_rgba(47,74,54,.7)]">Tap anywhere to come back</p>}
 
+      <Minimap game={getGame} visible={ui} />
+      <RotateCard />
+      <button aria-label={muted ? 'Turn sound on' : 'Turn sound off'} aria-pressed={!muted} className={`chip absolute right-3 z-30 !min-h-10 !px-3.5 !text-sm sm:right-5 ${ui ? 'top-[9.4rem] sm:top-[12.6rem] [@media(max-height:500px)]:top-2 [@media(max-height:500px)]:right-[7.4rem]' : 'top-3 sm:top-4'}`} onClick={() => sound.toggle()}>{muted ? '♪ Sound off' : '♪ Sound on'}</button>
       {started && <button aria-label="Back to the home screen" className="chip absolute bottom-4 right-4 z-20 !px-4" onClick={() => location.reload()}>← Home</button>}
       {!started && !booting && !me && !solo && <Login onMe={setMe} onGuest={() => { try { sessionStorage.setItem('soothe-guest', '1') } catch { /* fine */ } setSolo(true) }} />}
       {!started && !booting && (me || solo) && (

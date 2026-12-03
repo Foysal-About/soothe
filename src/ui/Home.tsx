@@ -81,7 +81,7 @@ export function Home({ me, onMe, ready, error, onPlay, onAccount }: Props) {
           {error
             ? <p role="alert" className="rounded-2xl bg-[#f8dcd6] px-4 py-3 text-sm text-[#7a2f25]">This browser can't show the 3D world: {error}</p>
             : <button className="cta w-full !text-xl" disabled={!ready || busy} onClick={play}>{!ready ? 'Growing the meadow…' : busy ? 'One moment…' : '▶  Play'}</button>}
-          <p className="text-center text-xs text-moss/60">WASD or joystick to walk · Shift to run · E to wave</p>
+          <p className="text-center text-xs text-moss/60">WASD or joystick to walk · Shift to run · E to wave · M for the map</p>
           <button className="text-sm font-semibold text-moss/70 underline underline-offset-4 hover:text-moss" onClick={onAccount}>{me ? 'Sign out' : 'Sign in'}</button>
         </Card>
       </div>

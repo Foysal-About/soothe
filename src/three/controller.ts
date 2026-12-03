@@ -5,6 +5,7 @@ import type { Solid } from './vegetation'
 import type { AvatarFrame } from './avatar'
 import { gait } from '../character/gait'
 import type { Swing } from './swing'
+import type { Boat, Ride } from './boat'
 import { applySwingLegs } from '../character/pose'
 
 type Task =
@@ -15,8 +16,8 @@ type Task =
   | { k: 'face'; yaw: number }
   | { k: 'breath'; cycles: number }
   | { k: 'call'; fn: () => void }
-  | { k: 'mount'; slot: number }
-  | { k: 'dismount'; slot: number }
+  | { k: 'mount'; slot: number; ride: Ride }
+  | { k: 'dismount'; slot: number; ride: Ride }
 
 export interface Events {
   ripple?: (x: number, z: number, s?: number) => void
@@ -63,7 +64,10 @@ export class Controller {
   legLen = 0.472 // metres; set from the rig so strides match the ground speed
   emoteSeq = 0
   moving = false; manual = false; inWater = false
-  swing: Swing | null = null; seat: { slot: number } | null = null; tilt = 0
+  swing: Swing | null = null; boat: Boat | null = null; seat: { slot: number; ride: Ride } | null = null; tilt = 0
+  get onSwing() { return !!this.seat && this.seat.ride === this.swing }
+  get inBoat() { return !!this.seat && this.seat.ride === this.boat }
+  get onBench() { return !!this.seat && !this.onSwing && !this.inBoat }
   private from = new THREE.Vector3(); private to = new THREE.Vector3()
   swimming = false; swimW = 0; swimCycle = 0; private swimSpeed = 0
   private idle = 0; private idleLimit = 7; private msgAt = 18; private lastMsg = -1
@@ -74,7 +78,7 @@ export class Controller {
   constructor() { this.pos.y = height(0, 0) }
 
   /* ---------------- commands ---------------- */
-  cancel() { this.queue = []; this.cur = null; this.emote = null; if (this.breathing) this.stopBreath(); if (this.seat) this.leaveSwing() }
+  cancel() { this.queue = []; this.cur = null; this.emote = null; if (this.breathing) this.stopBreath(); if (this.seat) this.leaveSeat() }
   private stopBreath() { this.breathing = false; this.breathPhase = null; this.ev.breath?.(null, 0) }
 
   private goTo(x: number, z: number, then: Task[] = []) { this.queue.push({ k: 'post', p: 'stand' }, { k: 'walk', x, z }, ...then) }
@@ -106,7 +110,7 @@ export class Controller {
     this.goTo(sx, sz, [
       { k: 'face', yaw: Math.atan2(dx, dz) }, { k: 'post', p: 'sit' }, { k: 'wait', d: 1 }, { k: 'post', p: 'lie' },
       { k: 'call', fn: () => this.ev.message?.("It's okay to slow down.") },
-      { k: 'emote', n: 'doze', d: rnd(16, 22) }, { k: 'post', p: 'sit' }, { k: 'emote', n: 'stretch', d: 3.6 },
+      { k: 'emote', n: 'doze', d: rnd(16, 22) }, { k: 'post', p: 'sit' }, { k: 'emote', n: 'gaze', d: 4 },
     ])
   }
 
@@ -116,11 +120,10 @@ export class Controller {
     for (const h of HILLS) { const d = Math.hypot(h.x - this.pos.x, h.z - this.pos.z); if (d < bd) { bd = d; best = h } }
     this.goTo(best.x, best.z, [
       { k: 'face', yaw: Math.atan2(best.x - POND.x * 0.2, best.z + 40) }, { k: 'emote', n: 'gaze', d: 3 }, { k: 'emote', n: 'look', d: 6 },
-      { k: 'call', fn: () => this.ev.message?.('One small step is enough.') }, { k: 'emote', n: 'stretch', d: 3.8 },
+      { k: 'call', fn: () => this.ev.message?.('One small step is enough.') }, { k: 'emote', n: 'gaze', d: 5 },
     ])
   }
 
-  stretch() { this.cancel(); this.queue.push({ k: 'post', p: 'stand' }, { k: 'emote', n: 'stretch', d: 4 }) }
   wave() {
     if (this.seat) { this.emote = { n: 'wave', t: 0, d: 2.6 }; this.emoteSeq++; return } // wave from the swing without getting off it
     this.cancel(); if (this.posture === 'lie') this.queue.push({ k: 'post', p: 'sit' }); this.queue.push({ k: 'emote', n: 'wave', d: 2.6 })
@@ -140,12 +143,32 @@ export class Controller {
     if (!this.swing || this.swimming) return
     this.cancel(); const p = this.swing.standPoint(slot, new THREE.Vector3())
     const a = this.swing.approachPoint(slot, new THREE.Vector3())
-    this.queue.push({ k: 'post', p: 'stand' }, { k: 'walk', x: a.x, z: a.z, r: 0.5 }, { k: 'walk', x: p.x, z: p.z, r: 0.3 }, { k: 'mount', slot })
+    this.queue.push({ k: 'post', p: 'stand' }, { k: 'walk', x: a.x, z: a.z, r: 0.5 }, { k: 'walk', x: p.x, z: p.z, r: 0.3 }, { k: 'mount', slot, ride: this.swing })
   }
-  leaveSwing() {
-    if (!this.seat || !this.swing) return
-    const slot = this.seat.slot; this.seat = null; this.emote = null
-    this.cur = { k: 'dismount', slot }; this.start(this.cur)
+  /** step off whatever we are sitting on (swing or boat) */
+  leaveSeat() {
+    if (!this.seat) return
+    const { slot, ride } = this.seat; this.seat = null; this.emote = null
+    this.cur = { k: 'dismount', slot, ride }; this.start(this.cur)
+  }
+
+  /* ---- benches ---- */
+  /** walk round to the front of the bench, then sit down on your side of it */
+  sitBench(b: Ride & { approachPoint(slot: number, out: THREE.Vector3): THREE.Vector3 }, slot: number) {
+    if (this.swimming) return
+    this.cancel(); const p = b.standPoint(slot, new THREE.Vector3())
+    if (this.pos.distanceTo(p) > 1.2) { const a = b.approachPoint(slot, new THREE.Vector3()); this.queue.push({ k: 'post', p: 'stand' }, { k: 'walk', x: a.x, z: a.z, r: 0.5 }) }
+    this.queue.push({ k: 'post', p: 'stand' }, { k: 'walk', x: p.x, z: p.z, r: 0.25 }, { k: 'mount', slot, ride: b })
+  }
+
+  /* ---- boat ---- */
+  /** close by (or swimming beside it): climb straight in; otherwise walk to the bank beside it first */
+  boardBoat(slot: number) {
+    const b = this.boat; if (!b) return
+    this.cancel()
+    if (this.swimming || b.distTo(this.pos.x, this.pos.z) < 3.4) { this.queue.push({ k: 'mount', slot, ride: b }); return }
+    const p = b.standPoint(slot, new THREE.Vector3())
+    this.queue.push({ k: 'post', p: 'stand' }, { k: 'walk', x: p.x, z: p.z, r: 0.5 }, { k: 'mount', slot, ride: b })
   }
 
   /* ---- together ---- */
@@ -231,8 +254,11 @@ export class Controller {
       case 'emote': this.emote = { n: task.n, t: 0, d: task.d }; this.emoteSeq++; task.fx?.(); break
       case 'call': task.fn(); this.cur = null; break
       case 'breath': this.breathing = true; break
-      case 'mount': this.from.copy(this.pos); this.posture = 'perch'; this.emote = null; break
-      case 'dismount': this.from.copy(this.pos); this.swing!.standPoint(task.slot, this.to); this.posture = 'stand'; this.faceYaw = this.swing!.yaw + (task.slot === 0 ? -1.2 : 1.2); break
+      case 'mount': this.from.copy(this.pos); this.posture = 'perch'; this.emote = null; this.swimming = false; break
+      case 'dismount':
+        this.from.copy(this.pos); task.ride.standPoint(task.slot, this.to); this.posture = 'stand'
+        this.faceYaw = task.ride === this.swing ? task.ride.yaw + (task.slot === 0 ? -1.2 : 1.2) : Math.atan2(this.to.x - this.from.x, this.to.z - this.from.z)
+        break
       case 'walk': if (this.posture !== 'stand') { this.queue.unshift({ k: 'post', p: 'stand' }, task); this.cur = null }
     }
   }
@@ -245,7 +271,8 @@ export class Controller {
     // -- manual input takes over from any autonomous task
     const mag = Math.min(1, Math.hypot(input.x, input.y))
     this.manual = mag > 0.12
-    if (this.manual && !this.seat && this.cur?.k !== 'mount' && this.cur?.k !== 'dismount') {
+    const tw = this.cur?.k === 'mount' || this.cur?.k === 'dismount'
+    if (this.manual && !this.seat && !tw) {
       if (this.cur || this.queue.length) this.cancel()
       this.idle = 0
       if (this.posture !== 'stand' && !this.cur && !this.queue.length) this.queue.push({ k: 'post', p: 'stand' })
@@ -253,7 +280,8 @@ export class Controller {
 
     // -- swimming: derived from the water depth under us (the same maths runs on the partner's screen)
     const depth = waterDepth(this.pos.x, this.pos.z)
-    if (!this.swimming && depth > 0.95) { this.swimming = true; this.cancel(); this.posture = 'stand'; this.ev.splash?.(this.pos.x, this.pos.z) }
+    if (this.seat || tw) { /* sitting in the boat over deep water is not swimming */ }
+    else if (!this.swimming && depth > 0.95) { this.swimming = true; this.cancel(); this.posture = 'stand'; this.ev.splash?.(this.pos.x, this.pos.z) }
     else if (this.swimming && depth < 0.7) { this.swimming = false; this.ev.splash?.(this.pos.x, this.pos.z) }
     this.swimW += ((this.swimming ? 1 : 0) - this.swimW) * (1 - Math.exp(-dt * 4))
     if (this.swimW < 0.002) this.swimW = 0
@@ -328,8 +356,7 @@ export class Controller {
     this.pos.y += (gy - this.pos.y) * (1 - Math.exp(-dt * (this.swimming || this.swimW > 0.01 ? 7 : 18)))
 
     // -- on the swing: the body rides the seat (also while stepping on or off)
-    const tw = this.cur?.k === 'mount' || this.cur?.k === 'dismount'
-    if (this.swing && (this.seat || tw)) { this.seatedStep(dt, mag); return this.finishFrame(dt) }
+    if (this.seat || tw) { this.seatedStep(dt, mag); return this.finishFrame(dt) }
     this.tilt += (0 - this.tilt) * (1 - Math.exp(-dt * 8))
 
     const realSpeed = Math.hypot(this.pos.x - this.lastPos.x, this.pos.z - this.lastPos.z) / Math.max(dt, 1e-4)
@@ -348,20 +375,24 @@ export class Controller {
   }
 
   private seatedStep(dt: number, mag: number) {
-    const sw = this.swing!, hd = this.legLen / 2, ease = (x: number) => x * x * (3 - 2 * x)
+    const c = this.cur, tw = c && (c.k === 'mount' || c.k === 'dismount') ? c : null
+    const sw = tw ? tw.ride : this.seat!.ride, hd = this.legLen / 2, ease = (x: number) => x * x * (3 - 2 * x)
     this.speed = 0; this.vx = this.vz = 0; this.moving = false; this.walkW *= Math.exp(-dt * 8); this.gaitSpeed = 0; this.manual = mag > 0.12; this.idle = 0
-    this.faceYaw = sw.yaw; this.yaw += angDiff(this.yaw, sw.yaw) * (1 - Math.exp(-dt * 6))
-    const c = this.cur
-    if (c && (c.k === 'mount' || c.k === 'dismount')) {
+    if (tw?.k !== 'dismount') { this.faceYaw = sw.yaw; this.yaw += angDiff(this.yaw, sw.yaw) * (1 - Math.exp(-dt * 6)) }
+    else this.yaw += angDiff(this.yaw, this.faceYaw) * (1 - Math.exp(-dt * 6))
+    if (tw) {
       this.tt += dt
-      const dur = c.k === 'mount' ? 0.95 : 0.7, e = ease(Math.min(1, this.tt / dur))
-      if (c.k === 'mount') sw.rootPos(c.slot, hd, this.to); else sw.standPoint(c.slot, this.to)
-      this.pos.lerpVectors(this.from, this.to, e); this.pos.y += Math.sin(Math.PI * e) * 0.28
-      this.tilt = c.k === 'mount' ? sw.angle * e : sw.angle * (1 - e)
-      if (this.tt >= dur) { this.cur = null; if (c.k === 'mount') { this.seat = { slot: c.slot }; this.ev.message?.('Hold on. The ropes are strong.') } }
+      const dur = tw.k === 'mount' ? 0.95 : 0.7, e = ease(Math.min(1, this.tt / dur))
+      if (tw.k === 'mount') sw.rootPos(tw.slot, hd, this.to)
+      this.pos.lerpVectors(this.from, this.to, e); this.pos.y += Math.sin(Math.PI * e) * (sw.hello ? 0.06 : 0.28) // a bench is sat on, not climbed
+      this.tilt = tw.k === 'mount' ? sw.angle * e : sw.angle * (1 - e)
+      if (this.tt >= dur) {
+        this.cur = null
+        if (tw.k === 'mount') { this.seat = { slot: tw.slot, ride: sw }; this.ev.message?.(sw.hello ?? (sw === this.swing ? 'Hold on. The ropes are strong.' : 'The water is calm. Row as slowly as you like.')) }
+      }
     } else if (this.seat) {
       sw.rootPos(this.seat.slot, hd, this.pos); this.tilt = sw.angle
-      if (mag > 0.5) this.leaveSwing()
+      if (mag > 0.5 && sw !== this.boat) this.leaveSeat() // in the boat the stick rows instead
     }
     if (this.emote) { this.emote.t += dt; if (this.emote.t >= this.emote.d) this.emote = null }
   }
@@ -372,7 +403,7 @@ export class Controller {
     if (this.emote) applyEmote(tgt, this.emote.n, this.emote.t, this.emote.d)
     tgt.breathAmt = this.breathAmt
     if (this.breathAmt > 0 || this.cur?.k === 'breath') { tgt.arc = -1; tgt.shR -= 10 * this.breathAmt }
-    if (this.seat && this.swing) applySwingLegs(tgt, this.swing.vel, this.swing.angle)
+    if (this.onSwing) applySwingLegs(tgt, this.swing!.vel, this.swing!.angle)
     this.gaze(tgt, dt)
 
     this.nextBlink -= dt
@@ -413,12 +444,12 @@ export class Controller {
     if (this.quiet && Math.random() < 0.4) return
     if (this.posture !== 'stand') { if (this.posture === 'sit') this.queue.push({ k: 'emote', n: Math.random() < 0.5 ? 'look' : 'gaze', d: rnd(3, 5) }); return }
     const r = Math.random()
-    this.queue.push({ k: 'emote', n: r < 0.55 ? 'look' : r < 0.8 ? 'stretch' : 'wave', d: r < 0.55 ? rnd(3, 5) : r < 0.8 ? 4 : 2.4 })
+    this.queue.push({ k: 'emote', n: r < 0.8 ? 'look' : 'wave', d: r < 0.8 ? rnd(3, 5) : 2.4 })
   }
 
   private gaze(tgt: Pose, dt: number) {
     let yaw = 0, pitch = 0
-    const skip = this.posture === 'lie' || this.breathAmt > 0 || (this.emote && ['look', 'reach', 'stretch'].includes(this.emote.n)) || this.manual
+    const skip = this.posture === 'lie' || this.breathAmt > 0 || (this.emote && ['look', 'reach'].includes(this.emote.n)) || this.manual
     if (!skip) {
       for (const b of this.butterflies) {
         const dx = b.x - this.pos.x, dz = b.z - this.pos.z, d = Math.hypot(dx, dz)

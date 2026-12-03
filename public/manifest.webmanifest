@@ -1,0 +1,11 @@
+{
+  "name": "soothe",
+  "short_name": "soothe",
+  "description": "A small, quiet world to slow down in.",
+  "start_url": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#cfe3ee",
+  "theme_color": "#cfe8d2",
+  "icons": [{ "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
