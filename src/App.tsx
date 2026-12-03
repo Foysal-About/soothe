@@ -6,8 +6,6 @@ import { Login } from './ui/Onboarding'
 import { defaultLook } from './three/humanoid'
 import { makeRig } from './three/skinned'
 import { loadAssets } from './three/models'
-
-void loadAssets().catch((e) => console.warn('character models failed to load', e))
 import { Multiplayer } from './three/multiplayer'
 import { Net, api, configured, dummy, sb, signOut } from './net/client'
 import type { Me, Presence } from './net/state'
@@ -42,6 +40,8 @@ export default function App() {
   const [bn, setBn] = useState({ i: -1, on: false, pal: false }) // contextual bench menu
   const [muted, setMuted] = useState(sound.muted)
   useEffect(() => { sound.onChange = setMuted }, [])
+  // fetch the couple's characters as soon as someone signs in (while they are on the home screen); Momo-only visits never need them
+  useEffect(() => { if (me) void loadAssets().catch((e) => console.warn('character models failed to load', e)) }, [me])
   useEffect(() => {
     const id = setInterval(() => {
       const g = game.current; if (!g) return

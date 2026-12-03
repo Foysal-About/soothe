@@ -15,6 +15,8 @@ const damp = (a: number, b: number, k: number, dt: number) => a + (b - a) * (1 -
 
 // metres travelled per clip cycle (measured from the root-motion version of each clip)
 const STRIDE = { walk: 1.3, jog: 5.0, sprint: 5.5, swim: 2.9, crouch: 1.5 }
+// the clips apply() blends; anims.glb keeps the rest of the library for later use
+const USED_CLIPS = new Set(['Idle_Loop', 'Walk_Loop', 'Walk_Feminine', 'Jog_Fwd_Loop', 'Jog_Feminine', 'Sprint_Loop', 'Sitting_Idle_Loop', 'Crouch_Idle_Loop', 'Crouch_Fwd_Loop', 'Swim_Idle_Loop', 'Swim_Fwd_Loop'])
 const HAIR: Record<string, string> = {
   short: 'Hair_Buzzed', quiff: 'Hair_SimpleParted', curly: 'Hair_SimpleParted', messy: 'Hair_Buzzed',
   long: 'Hair_Long', ponytail: 'Hair_Long', bob: 'Hair_BuzzedFemale', bun: 'Hair_Buns',
@@ -71,7 +73,7 @@ export class SkinnedHuman implements Rig {
     const A = assets!
     this.styled = !!A[this.role]
     if (this.styled) { this.scale = 1; this.height = this.role === 'gf' ? 1.65 : 1.78; this.root.scale.setScalar(1) }
-    const src = this.styled ? A[this.role]! : this.role === 'gf' ? A.female : A.male
+    const src = (this.styled ? A[this.role] : this.role === 'gf' ? A.female : A.male)!
     this.model = cloneSkinned(src.scene)
     this.model.traverse((o) => {
       if ((o as THREE.Bone).isBone) { this.bones.set(o.name, o as THREE.Bone); if (/^(index|middle|ring|pinky|thumb)_0[1-3]_/.test(o.name)) this.fingers.push(o as THREE.Bone) }
@@ -99,6 +101,7 @@ export class SkinnedHuman implements Rig {
     const clips = { ...A.clips }; if (this.styled && this.femClip) clips.Walk_Feminine = this.femClip
     if (this.styled && this.femJog) clips.Jog_Feminine = this.femJog
     for (const [n, clip] of Object.entries(clips)) {
+      if (!USED_CLIPS.has(n)) continue // the library has 43 clips; an action per clip would be evaluated every frame
       const a = this.mixer.clipAction(clip); a.play(); a.paused = false; a.setEffectiveWeight(0); a.setEffectiveTimeScale(0); this.acts.set(n, a)
     }
     // pelvis height in the seated pose decides where the rig sits on a plank (see Controller.legLen)
