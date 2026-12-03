@@ -19,6 +19,7 @@ import { buildNature, loadNature } from './nature'
 import { OrbitCamera } from './camera'
 import { Input } from './input'
 import { Ambient } from './ambient'
+import { getSettings, onSettings } from '../settings'
 
 const FOG = 0.0034
 /** metres from x,z to the nearest open water (pond or river), roughly; far away reads as 40 */
@@ -63,6 +64,8 @@ export class Game {
   private ray = new THREE.Raycaster(); private tmp = new THREE.Vector3(); private ndc = new THREE.Vector2()
   private people: THREE.Vector3[] = []
   private lowQuality: boolean
+  private qual = getSettings().quality
+  private unsub: () => void
   private frames = 0; private frameT = 0
 
   private canvas: HTMLCanvasElement
@@ -119,8 +122,9 @@ export class Game {
     }
 
     this.input = new Input(canvas, { rotate: (dx, dy) => this.cam.rotate(dx, dy), zoom: (dy) => this.cam.zoom(dy), click: (e) => this.click(e), wave: () => this.ctl.wave() })
+    this.unsub = onSettings(() => { if (getSettings().quality !== this.qual) this.applyQuality() })
     this.ro.observe(canvas)
-    this.resize()
+    this.applyQuality()
     this.raf = requestAnimationFrame(this.loop)
   }
 
@@ -135,6 +139,23 @@ export class Game {
       if (this.tmp.y < height(this.tmp.x, this.tmp.z)) { if (waterDepth(this.tmp.x, this.tmp.z) > 0.05) this.ctl.ev.ripple?.(this.tmp.x, this.tmp.z, 1.3); break }
     }
     if (e.pointerType === 'mouse' && !this.input.locked) this.canvas.requestPointerLock?.()
+  }
+
+  /** Quality setting: resolution and shadows change live (the plant counts are fixed when the world is built) */
+  private applyQuality() {
+    const q = this.qual = getSettings().quality
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, q === 'low' ? 1 : q === 'high' ? 2 : this.lowQuality ? 1.5 : 2))
+    this.sun.castShadow = q !== 'low'
+    this.resize()
+  }
+
+  /** back to the home screen without reloading: drop the partner connection, return to Momo, stop the keys */
+  reset() {
+    this.mp?.dispose(); this.mp = null
+    this.setRig(new Avatar()); this.teleport(0, 0, 2.1)
+    this.ctl.quiet = false; this.mySlot = 0
+    this.input.hold(true)
+    if (document.pointerLockElement) document.exitPointerLock()
   }
 
   resize = () => {
@@ -197,7 +218,7 @@ export class Game {
     // quietly lower the resolution if the device struggles
     this.frames++; this.frameT += dt
     if (this.frameT > 4) {
-      if (this.frames / this.frameT < 30 && this.renderer.getPixelRatio() > 1) this.renderer.setPixelRatio(Math.max(1, this.renderer.getPixelRatio() - 0.5))
+      if (this.qual === 'auto' && this.frames / this.frameT < 30 && this.renderer.getPixelRatio() > 1) this.renderer.setPixelRatio(Math.max(1, this.renderer.getPixelRatio() - 0.5))
       this.frames = 0; this.frameT = 0
     }
   }
@@ -244,7 +265,7 @@ export class Game {
 
   dispose() {
     this.disposed = true; cancelAnimationFrame(this.raf)
-    this.ro.disconnect(); this.input.dispose()
+    this.ro.disconnect(); this.input.dispose(); this.unsub()
     this.mp?.dispose(); this.mp = null
     // shortcut: scene geometry and textures are left to the GC, not disposed; fine while the App mounts one Game for the page's life
     this.renderer.dispose()

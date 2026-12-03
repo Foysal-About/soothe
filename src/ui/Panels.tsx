@@ -1,0 +1,116 @@
+import { useEffect, useRef, type ReactNode } from 'react'
+import { DEFAULTS, LOOK_RANGE, setSettings, useSettings, type Quality } from '../settings'
+import { canFullscreen, toggleFullscreen, useFullscreen } from './Landscape'
+
+/** A centred card over a dim backdrop. Esc or a tap outside closes it; the card scrolls if the screen is short. */
+export function Modal({ title, onClose, children, z = 50 }: { title: string; onClose: () => void; children: ReactNode; z?: number }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose() } }
+    addEventListener('keydown', k, true); ref.current?.focus()
+    return () => removeEventListener('keydown', k, true)
+  }, [onClose])
+  return (
+    <div className="fixed inset-0 grid place-items-center bg-[#1d3023]/55 backdrop-blur-[3px]" style={{ zIndex: z, padding: 'max(.75rem, env(safe-area-inset-top)) max(.75rem, env(safe-area-inset-right)) max(.75rem, env(safe-area-inset-bottom)) max(.75rem, env(safe-area-inset-left))' }} onClick={onClose}>
+      <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}
+        className="grid max-h-full w-full max-w-md gap-4 overflow-y-auto overscroll-contain rounded-[28px] border-4 border-[#2f4a36] bg-cream p-5 text-left shadow-[0_8px_0_#1d3023,0_40px_60px_-20px_rgba(10,30,18,.7)] outline-none sm:p-7">
+        <h2 className="font-serif text-2xl italic leading-tight text-moss">{title}</h2>
+        {children}
+      </div>
+    </div>
+  )
+}
+
+function Slider({ label, value, min = 0, max = 1, onChange }: { label: string; value: number; min?: number; max?: number; onChange: (v: number) => void }) {
+  return (
+    <label className="grid gap-1 text-sm font-semibold text-moss/80">
+      <span className="flex justify-between"><span>{label}</span><span className="tabular-nums text-moss/60">{Math.round(((value - min) / (max - min)) * 100)}%</span></span>
+      <input type="range" min={min} max={max} step={(max - min) / 50} value={value} onChange={(e) => onChange(+e.target.value)} className="h-9 w-full cursor-pointer accent-[#2f4a36]" />
+    </label>
+  )
+}
+
+const QUALITY: { id: Quality; name: string; hint: string }[] = [
+  { id: 'auto', name: 'Auto', hint: 'Balanced; lowers itself if the device struggles.' },
+  { id: 'low', name: 'Low', hint: 'Lower resolution, no shadows. Gentlest on a phone.' },
+  { id: 'high', name: 'High', hint: 'Sharper picture and shadows.' },
+]
+const KEYS: [string, string][] = [
+  ['Walk', 'W A S D or arrow keys'], ['Run', 'Hold Shift'], ['Look around', 'Move the mouse, or drag'], ['Zoom', 'Mouse wheel'],
+  ['Wave', 'E'], ['Map', 'M'], ['Menu', 'Esc'],
+]
+
+export function SettingsPanel({ onClose }: { onClose: () => void }) {
+  const s = useSettings(), full = useFullscreen()
+  return (
+    <Modal title="Settings" onClose={onClose}>
+      <fieldset className="grid gap-2">
+        <legend className="mb-1 text-sm font-semibold text-moss/80">Graphics quality</legend>
+        <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Graphics quality">
+          {QUALITY.map((q) => <button key={q.id} role="radio" aria-checked={s.quality === q.id} aria-pressed={s.quality === q.id} className="chip" onClick={() => setSettings({ quality: q.id })}>{q.name}</button>)}
+        </div>
+        <p className="text-xs text-moss/60">{QUALITY.find((q) => q.id === s.quality)!.hint}</p>
+      </fieldset>
+      <Slider label="Music" value={s.music} onChange={(music) => setSettings({ music })} />
+      <Slider label="Sounds (birds, water, sheep)" value={s.sound} onChange={(sound) => setSettings({ sound })} />
+      <Slider label="Camera sensitivity" value={s.look} min={LOOK_RANGE[0]} max={LOOK_RANGE[1]} onChange={(look) => setSettings({ look })} />
+      {canFullscreen() && <button className="chip" aria-pressed={full} onClick={() => void toggleFullscreen()}>{full ? 'Exit fullscreen' : 'Go fullscreen'}</button>}
+      <details className="rounded-2xl bg-[#eef5e4] px-4 py-3 text-sm text-moss">
+        <summary className="cursor-pointer select-none font-semibold">Controls</summary>
+        <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+          {KEYS.map(([k, v]) => <div key={k} className="contents"><dt className="font-semibold">{k}</dt><dd className="text-moss/80">{v}</dd></div>)}
+          <div className="contents"><dt className="font-semibold">On a phone</dt><dd className="text-moss/80">Joystick to walk (push fully to run), drag anywhere else to look.</dd></div>
+        </dl>
+      </details>
+      <div className="sticky -bottom-5 -mb-5 grid grid-cols-2 gap-2 bg-cream pb-5 pt-2 sm:-bottom-7 sm:-mb-7 sm:pb-7">
+        <button className="chip" onClick={() => setSettings(DEFAULTS)}>Reset</button>
+        <button className="cta !min-h-12 !text-base" onClick={onClose}>Done</button>
+      </div>
+    </Modal>
+  )
+}
+
+const CREDITS: [string, string][] = [
+  ['Characters & animation', 'Quaternius (CC0)'], ['Plants', 'Nature pack (CC0)'],
+  ['Home music', '“Restful Meadow” by Tozan (CC0)'], ['Meadow music', 'The Cynic Project, cynicmusic.com (CC0)'],
+  ['Birds and wind', 'Spring Spring (CC0)'], ['Sheep', 'AntumDeluge, from a recording by mikewest (CC0)'],
+  ['Made with', 'three.js and React'],
+]
+export function AboutPanel({ onClose }: { onClose: () => void }) {
+  return (
+    <Modal title="About soothe" onClose={onClose}>
+      <p className="text-moss/80">Soothe is a small, quiet world to slow down in. There are no scores and nothing to finish: walk Momo through the meadow, sit by the water, and stay as long as you like. Together, it is a place for two.</p>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
+        {CREDITS.map(([k, v]) => <div key={k} className="contents"><dt className="font-semibold text-moss">{k}</dt><dd className="text-moss/75">{v}</dd></div>)}
+      </dl>
+      <button className="cta !min-h-12 !text-base" onClick={onClose}>Close</button>
+    </Modal>
+  )
+}
+
+/** the in-game menu */
+export function PauseMenu({ coupled, code, onResume, onSettings, onHome }: { coupled: boolean; code?: string; onResume: () => void; onSettings: () => void; onHome: () => void }) {
+  return (
+    <Modal title="Paused" onClose={onResume}>
+      <p className="-mt-2 text-sm text-moss/65">{coupled ? 'Your partner will see you standing quietly.' : 'The meadow will wait for you.'}</p>
+      <div className="grid gap-2.5">
+        <button className="cta !min-h-12 !text-base" onClick={onResume}>Resume</button>
+        <button className="chip" onClick={onSettings}>Settings</button>
+        <button className="chip" onClick={onHome}>{coupled ? 'Leave room' : 'Return to homepage'}</button>
+      </div>
+      {coupled && code && <p className="text-center text-xs text-moss/55">Room code {code}: use it to come back.</p>}
+    </Modal>
+  )
+}
+
+export function LeaveConfirm({ code, onStay, onLeave }: { code?: string; onStay: () => void; onLeave: () => void }) {
+  return (
+    <Modal title="Leave this room?" onClose={onStay} z={60}>
+      <p className="text-moss/80">You will go back to the homepage and your partner will be on their own. The room stays; come back any time{code ? ` with code ${code}` : ''}.</p>
+      <div className="grid grid-cols-2 gap-2">
+        <button className="cta !min-h-12 !text-base" onClick={onStay}>Stay</button>
+        <button className="chip" onClick={onLeave}>Leave</button>
+      </div>
+    </Modal>
+  )
+}

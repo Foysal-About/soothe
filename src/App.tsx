@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Game } from './three/game'
 import { Joystick } from './ui/Joystick'
 import { Home } from './ui/Home'
-import { Login } from './ui/Onboarding'
+import { Login, type Panel } from './ui/Onboarding'
+import { AboutPanel, LeaveConfirm, PauseMenu, SettingsPanel } from './ui/Panels'
 import { defaultLook } from './character/rig'
 import { makeRig } from './three/skinned'
 import { loadAssets } from './three/models'
@@ -38,6 +39,7 @@ export default function App() {
   const [sw, setSw] = useState({ near: false, on: false, pal: false }) // contextual swing menu
   const [bt, setBt] = useState({ near: false, on: false, pal: false, rowing: false }) // contextual boat menu
   const [bn, setBn] = useState({ i: -1, on: false, pal: false }) // contextual bench menu
+  const [panel, setPanel] = useState<Panel | 'pause' | 'leave' | null>(null)
   const [muted, setMuted] = useState(sound.muted)
   useEffect(() => { sound.onChange = setMuted }, [])
   // fetch the couple's characters as soon as someone signs in (while they are on the home screen); Momo-only visits never need them
@@ -107,7 +109,25 @@ export default function App() {
     if (m?.world?.myRole) enter(g, m)
     g.ctl.greet()
   }
-  useEffect(() => { if (dev && ready && !started) begin(me) }) // dev shortcut: skip the welcome screen
+  const devBegun = useRef(false)
+  useEffect(() => { if (dev && ready && !started && !devBegun.current) { devBegun.current = true; begin(me) } }) // dev shortcut: skip the welcome screen
+  // the in-game menu: keys and stick are held off while any panel is open over the world
+  const panelRef = useRef(panel); panelRef.current = panel
+  const open = (p: typeof panel) => { setPanel(p); game.current?.input.hold(!!p) }
+  const resume = () => open(null)
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && state.current.started && !panelRef.current && !document.pointerLockElement) open('pause') }
+    addEventListener('keydown', k); return () => removeEventListener('keydown', k)
+  }, [])
+  /** back to the home screen: close the partner connection, return to Momo and the home music. No page reload. */
+  const goHome = () => {
+    const g = game.current; if (!g) return
+    g.reset(); sound.setScene('home')
+    if (document.fullscreenElement) void document.exitFullscreen?.().catch(() => {})
+    clearTimeout(timer.current)
+    state.current.started = false
+    setStarted(false); setCoupled(false); setPartner(null); setTogether(false); setLink('connecting'); setQuiet(false); setMsg(null); setBreath(null); setPanel(null)
+  }
   const mp = () => game.current?.mp
   const getGame = useCallback(() => game.current, [])
   const sit = partner?.name ?? 'them'
@@ -210,11 +230,17 @@ export default function App() {
 
       <Minimap game={getGame} visible={ui} />
       <RotateCard />
-      <button aria-label={muted ? 'Turn sound on' : 'Turn sound off'} aria-pressed={!muted} className={`chip absolute right-3 z-30 !min-h-10 !px-3.5 !text-sm sm:right-5 ${ui ? 'top-[9.4rem] sm:top-[12.6rem] [@media(max-height:500px)]:top-2 [@media(max-height:500px)]:right-[7.4rem]' : 'top-3 sm:top-4'}`} onClick={() => sound.toggle()}>{muted ? '♪ Sound off' : '♪ Sound on'}</button>
-      {started && <button aria-label="Back to the home screen" className="chip absolute bottom-4 right-4 z-20 !px-4" onClick={() => location.reload()}>← Home</button>}
-      {!started && !booting && !me && !solo && <Login onMe={setMe} onGuest={() => { try { sessionStorage.setItem('soothe-guest', '1') } catch { /* fine */ } setSolo(true) }} />}
+      <div className={`absolute right-3 z-30 flex gap-2 sm:right-5 ${ui ? 'top-[9.4rem] sm:top-[12.6rem] [@media(max-height:500px)]:top-2 [@media(max-height:500px)]:right-[7.4rem]' : 'top-3 sm:top-4'}`} style={{ marginTop: 'env(safe-area-inset-top)' }}>
+        <button aria-label={muted ? 'Turn sound on' : 'Turn sound off'} aria-pressed={!muted} className="chip !min-h-10 !px-3.5 !text-sm" onClick={() => sound.toggle()}>{muted ? '♪ Sound off' : '♪ Sound on'}</button>
+        {started && <button aria-label="Menu" className="chip !min-h-10 !px-3.5 !text-sm" onClick={() => open('pause')}>☰ Menu</button>}
+      </div>
+      {panel === 'pause' && <PauseMenu coupled={coupled} code={me?.world?.code} onResume={resume} onSettings={() => setPanel('settings')} onHome={() => (coupled ? setPanel('leave') : goHome())} />}
+      {panel === 'leave' && <LeaveConfirm code={me?.world?.code} onStay={() => setPanel('pause')} onLeave={goHome} />}
+      {panel === 'settings' && <SettingsPanel onClose={() => (started ? setPanel('pause') : setPanel(null))} />}
+      {panel === 'about' && <AboutPanel onClose={() => setPanel(null)} />}
+      {!started && !booting && !me && !solo && <Login onPanel={setPanel} onMe={setMe} onGuest={() => { try { sessionStorage.setItem('soothe-guest', '1') } catch { /* fine */ } setSolo(true) }} />}
       {!started && !booting && (me || solo) && (
-        <Home me={me} onMe={setMe} ready={ready} error={error} onPlay={begin}
+        <Home onPanel={setPanel} me={me} onMe={setMe} ready={ready} error={error} onPlay={begin}
           onAccount={() => { try { sessionStorage.removeItem('soothe-guest') } catch { /* fine */ } signOut().finally(() => location.reload()) }} />
       )}
     </div>

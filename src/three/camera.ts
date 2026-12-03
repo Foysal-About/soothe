@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { getSettings } from '../settings'
 import type { Posture } from '../character/pose'
 import { height, waterLevel } from './terrain'
 import type { Solid } from './vegetation'
@@ -51,7 +52,7 @@ export class OrbitCamera {
   private col: CamColliders
   constructor(camera: THREE.PerspectiveCamera, col: CamColliders) { this.camera = camera; this.col = col }
 
-  rotate(dx: number, dy: number) { this.yaw -= dx * 0.0042; this.pitch = THREE.MathUtils.clamp(this.pitch + dy * 0.0036, -0.15, 1.1) }
+  rotate(dx: number, dy: number) { const k = getSettings().look; this.yaw -= dx * 0.0042 * k; this.pitch = THREE.MathUtils.clamp(this.pitch + dy * 0.0036 * k, -0.15, 1.1) }
   zoom(dy: number) { this.dist = THREE.MathUtils.clamp(this.dist + dy * 0.004, 3.2, 9) }
   /** jump straight to looking along yaw from behind (x, y, z) */
   snap(x: number, y: number, z: number, yaw: number) { this.yaw = this.camYaw = yaw; this.pivot.set(x, y + 1, z) }
