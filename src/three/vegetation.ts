@@ -70,7 +70,7 @@ export interface Spot { x: number; y: number; z: number; sc: number; rot: number
  * culled. Returns where each original instance went, for the near-ring proxies that hide them.
  */
 const CELL = 64
-function chunk(src: THREE.InstancedMesh, group: THREE.Group) {
+export function chunk(src: THREE.InstancedMesh, group: THREE.Group) {
   const cells = new Map<string, number[]>(), m = new THREE.Matrix4(), c = new THREE.Color()
   for (let i = 0; i < src.count; i++) {
     src.getMatrixAt(i, m)
@@ -92,7 +92,7 @@ function chunk(src: THREE.InstancedMesh, group: THREE.Group) {
   return at
 }
 /** chunk `src` and point the spots' proxies at the instance's new home */
-function chunkSpots(src: THREE.InstancedMesh, group: THREE.Group, spots: Spot[]) {
+export function chunkSpots(src: THREE.InstancedMesh, group: THREE.Group, spots: Spot[]) {
   const at = chunk(src, group)
   for (const s of spots) for (const p of s.proxies) if (p.mesh === src) { const a = at[p.i]; p.mesh = a.mesh; p.i = a.i }
 }
