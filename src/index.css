@@ -155,7 +155,7 @@ body {
   background: linear-gradient(to right, rgba(4,6,5,.86) 0%, rgba(4,6,5,.6) 34%, rgba(4,6,5,.12) 66%, transparent 100%);
   color: #fff;
 }
-@media (max-width: 760px) { .gm { background: linear-gradient(to bottom, rgba(4,6,5,.55), rgba(4,6,5,.86)); } }
+@media (max-width: 760px) and (orientation: portrait) { .gm { background: linear-gradient(to bottom, rgba(4,6,5,.55), rgba(4,6,5,.86)); } }
 .gm .game-logo { -webkit-text-stroke: 0; text-shadow: 0 3px 22px rgba(0,0,0,.65); font-weight: 700; letter-spacing: -.02em; }
 .gm .onb { background: none; border: 0; box-shadow: none; padding: 0; color: #fff; }
 .gm .onb h2 { color: #fff; font-style: normal; }
@@ -180,7 +180,7 @@ body {
 
 /* ---------- pause menu ---------- */
 .pause { background: linear-gradient(to right, rgba(2,4,3,.92) 0%, rgba(2,4,3,.7) 30%, rgba(2,4,3,.28) 62%, rgba(2,4,3,.12) 100%); animation: pauseIn .25s ease-out both; }
-@media (max-width: 760px) { .pause { background: linear-gradient(to top, rgba(2,4,3,.92), rgba(2,4,3,.5)); } }
+@media (max-width: 760px) and (orientation: portrait) { .pause { background: linear-gradient(to top, rgba(2,4,3,.92), rgba(2,4,3,.5)); } }
 @keyframes pauseIn { from { opacity: 0 } to { opacity: 1 } }
 .pause-title { font-size: clamp(2rem, 5vw, 2.9rem); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; line-height: 1.05; }
 .pause-item { font-size: clamp(1.35rem, 3.2vw, 1.75rem); letter-spacing: .04em; text-transform: uppercase; color: #fff; padding: .12rem 0; min-height: 40px; text-align: left; cursor: pointer; transition: color .15s, transform .15s; }
@@ -190,7 +190,7 @@ body {
 
 /* settings, about and confirm panels use the same look, with a stronger fade so the list stays readable */
 .gm.dim { background: linear-gradient(to right, rgba(3,5,4,.94) 0%, rgba(3,5,4,.8) 40%, rgba(3,5,4,.35) 72%, rgba(3,5,4,.2) 100%); animation: pauseIn .25s ease-out both; }
-@media (max-width: 760px) { .gm.dim { background: rgba(3,5,4,.88); } }
+@media (max-width: 760px) and (orientation: portrait) { .gm.dim { background: rgba(3,5,4,.88); } }
 .gm input[type="range"] { accent-color: #f5c542; }
 .gm details, .gm [class*="bg-[#eef5e4]"] { background: rgba(255,255,255,.08) !important; border: 1px solid rgba(255,255,255,.25); color: #fff !important; }
 .gm summary { color: #fff; }
@@ -198,3 +198,16 @@ body {
 .gm legend { text-transform: uppercase; letter-spacing: .14em; font-size: .72rem; color: rgba(255,255,255,.6) !important; }
 .gm dt { color: #fff !important; }
 .gm .chip[aria-checked="true"] { background: #fff; color: #0a0a0a; }
+
+/* phones held sideways: little height, so everything gets tighter and the lists run in two columns */
+@media (max-height: 500px) {
+  .chip { min-height: 40px; padding: 0 .8rem; font-size: .8rem; }
+  .gm .chip, .gm .cta { min-height: 40px; font-size: .9rem; }
+  .gm .cta { min-height: 44px; }
+  .gm .game-logo { font-size: 3.2rem; }
+  .gm .brand { margin-bottom: .5rem; }
+  .pause-title { font-size: 1.6rem; }
+  .pause-item { font-size: 1.1rem; min-height: 32px; padding: 0; }
+  .keycap { font-size: .65rem; padding: .05rem .4rem; min-width: 1.8rem; }
+  .gm.dim h2.pause-title { grid-column: 1 / -1; }
+}
