@@ -1,0 +1,30 @@
+import { describe, expect, test } from 'vitest'
+import { cleanEvent, cleanState } from './state'
+
+const ok = { x: 1, y: 2, z: 3, yaw: 0.5, sp: 1.2, run: 0, po: 'sit', em: 'wave', ed: 2.6, ei: 7, br: 1, sg: 2, sa: 0.3, sv: 1, bt: 1, bp: 40, bv: 0.5, bd: -1 }
+
+describe('cleanState (trust boundary for everything the partner sends)', () => {
+  test('keeps a valid state as it is', () => expect(cleanState(ok)).toEqual(ok))
+  test('rejects non-objects and missing or non-finite positions', () => {
+    for (const bad of [null, undefined, 3, 'x', [], { ...ok, x: NaN }, { ...ok, z: Infinity }, { ...ok, yaw: '1' }, { y: 0, z: 0, yaw: 0 }]) expect(cleanState(bad)).toBeNull()
+  })
+  test('clamps every number into its range', () => {
+    const s = cleanState({ ...ok, x: 1e6, y: -1e6, sp: 99, run: 5, sa: 9, sv: -99, bp: 1e9, bv: 9, ei: -5 })!
+    expect(s).toMatchObject({ x: 400, y: -50, sp: 8, run: 1, sa: 1, sv: -8, bp: 500, bv: 3, ei: 0 })
+  })
+  test('whitelists posture, emote and seat slots', () => {
+    const s = cleanState({ ...ok, po: 'fly', em: '<script>', sg: 3, bt: 'x', bd: 7, br: 0 })!
+    expect(s).toMatchObject({ po: 'stand', em: null, ed: 0, sg: 0, bt: 0, bd: 1, br: 0 })
+  })
+  test('drops unknown fields', () => expect(Object.keys(cleanState({ ...ok, evil: 1 })!)).not.toContain('evil'))
+})
+
+describe('cleanEvent', () => {
+  test('accepts whitelisted events and clamps the spot', () => {
+    expect(cleanEvent({ n: 'hug', d: { x: 9999, z: 2 } })).toEqual({ t: 'e', n: 'hug', d: { x: 400, z: 2 } })
+    expect(cleanEvent({ n: 'heart' })).toEqual({ t: 'e', n: 'heart', d: { x: undefined, z: undefined } })
+  })
+  test('rejects anything else', () => {
+    for (const bad of [null, {}, { n: 'explode' }, { n: 3 }, 'wave']) expect(cleanEvent(bad)).toBeNull()
+  })
+})

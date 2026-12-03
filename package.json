@@ -7,8 +7,10 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
+    "test": "vitest run",
     "preview": "vite preview",
-    "test:sql": "node --test supabase/sql.test.mjs"
+    "test:sql": "node --test supabase/sql.test.mjs",
+    "check": "tsc -b && oxlint && vitest run && npm run test:sql && vite build"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.0",
@@ -27,6 +29,7 @@
     "oxlint": "^1.94.0",
     "tailwindcss": "^4.3.5",
     "typescript": "~7.0.2",
-    "vite": "^8.4.0"
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
   }
 }

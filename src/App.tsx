@@ -9,7 +9,8 @@ import { loadAssets } from './three/models'
 
 void loadAssets().catch((e) => console.warn('character models failed to load', e))
 import { Multiplayer } from './three/multiplayer'
-import { Net, api, configured, dummy, sb, signOut, type Me, type Presence } from './net/client'
+import { Net, api, configured, dummy, sb, signOut } from './net/client'
+import type { Me, Presence } from './net/state'
 import { LoopNet, devMe } from './net/loopback'
 import { sound } from './audio/sound'
 import { Minimap } from './ui/Minimap'

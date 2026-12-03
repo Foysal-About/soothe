@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { KEYS, POSTURES, applyEmote, applySwingLegs, clone, type Pose } from '../character/pose'
-import type { Member, NetState, Presence, ServerMsg } from '../net/client'
+import type { Member, NetState, Presence, ServerMsg } from '../net/state'
 import type { NetLike } from '../net/loopback'
 import type { Game } from './game'
 import { defaultLook, type Rig } from './humanoid'

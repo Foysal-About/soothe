@@ -1,0 +1,33 @@
+import { describe, expect, test } from 'vitest'
+import { POND, RIVER, RIVER_LEVEL, RIVER_W, WORLD, height, pondLevel, riverAt, waterDepth, waterLevel } from './terrain'
+
+describe('terrain is the single source of truth for land and water', () => {
+  test('height is finite everywhere in the world', () => {
+    for (let x = -WORLD.size / 2; x <= WORLD.size / 2; x += 7) for (let z = -WORLD.size / 2; z <= WORLD.size / 2; z += 7) expect(Number.isFinite(height(x, z))).toBe(true)
+  })
+  test('water depth is never negative and the pond holds water', () => {
+    for (let x = -140; x <= 140; x += 5) for (let z = -140; z <= 140; z += 5) expect(waterDepth(x, z)).toBeGreaterThanOrEqual(0)
+    expect(waterLevel(POND.x, POND.z)).toBe(pondLevel)
+    expect(waterDepth(POND.x, POND.z)).toBeGreaterThan(0.95) // deep enough to swim
+  })
+  test('the river starts at pond level and never rises downstream', () => {
+    expect(RIVER_LEVEL[0]).toBeCloseTo(pondLevel, 6)
+    for (let i = 1; i < RIVER_LEVEL.length; i++) expect(RIVER_LEVEL[i]).toBeLessThanOrEqual(RIVER_LEVEL[i - 1] + 1e-9)
+  })
+  test('riverAt (grid lookup) agrees with a brute-force distance near the water', () => {
+    const brute = (x: number, z: number) => {
+      let b = 1e9
+      for (let i = 0; i < RIVER.length - 1; i++) {
+        const [ax, az] = RIVER[i], [bx, bz] = RIVER[i + 1], dx = bx - ax, dz = bz - az
+        const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)))
+        b = Math.min(b, Math.hypot(x - (ax + dx * t), z - (az + dz * t)))
+      }
+      return b
+    }
+    for (const [px, pz] of RIVER.filter((_, i) => i % 5 === 0)) for (const o of [-RIVER_W * 2, -2, 0, 3, RIVER_W * 2]) {
+      const x = px + o, z = pz - o * 0.5, r = riverAt(x, z)
+      expect(r).not.toBeNull()
+      expect(r!.d).toBeCloseTo(brute(x, z), 6)
+    }
+  })
+})

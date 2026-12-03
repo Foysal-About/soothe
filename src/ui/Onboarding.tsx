@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
-import { api, configured, type Me } from '../net/client'
+import { api, configured } from '../net/client'
+import type { Me } from '../net/state'
 
 export const field = 'w-full rounded-2xl border-[3px] border-moss/20 bg-white px-4 py-3 text-base text-moss outline-none transition focus:border-[#5f9a63] focus:ring-4 focus:ring-[#8fbf8a]/30'
 export const label = 'mb-1 block text-sm font-semibold text-moss/80'
