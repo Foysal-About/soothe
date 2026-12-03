@@ -61,17 +61,26 @@ export class RemotePlayer {
     const role = m.role ?? 'gf'
     this.rig = makeRig(role, m.appearance ?? defaultLook(role))
     this.game.scene.add(this.rig.root)
-    if (this.label) { this.game.scene.remove(this.label) }
-    this.label = labelSprite(m.display); this.game.scene.add(this.label)
-    this.rig.root.visible = this.label.visible = !!m.state || this.buf.length > 0 // a rebuilt rig stays shown once we have heard from them
+    this.rig.root.visible = !!m.state || this.buf.length > 0 // a rebuilt rig stays shown once we have heard from them
   }
-  setMember(m: Member) { this.member = m; this.build(); this.applyStatus() }
+  /** a fresh copy of who they are (every reconnect sends one): rebuild the body only if their role or look changed */
+  setMember(m: Member) {
+    const old = this.member; this.member = m
+    if (m.role !== old.role || JSON.stringify(m.appearance) !== JSON.stringify(old.appearance)) this.build()
+    this.applyStatus()
+  }
+  private setLabel(text: string) {
+    const old = this.label
+    if (old?.userData.text === text) return
+    this.label = labelSprite(text); this.label.userData.text = text; this.game.scene.add(this.label)
+    if (old) { this.game.scene.remove(old); old.material.map?.dispose(); old.material.dispose() }
+  }
 
   private snap(s: NetState) {
     this.buf = [{ t: performance.now(), x: s.x, y: s.y, z: s.z, yaw: s.yaw }]
     this.pos.set(s.x, s.y, s.z); this.yaw = s.yaw; this.last.copy(this.pos)
     this.tgt.po = s.po; this.tgt.em = null
-    this.rig.root.visible = this.label.visible = true
+    this.rig.root.visible = true
   }
 
   push(s: NetState) {
@@ -92,9 +101,7 @@ export class RemotePlayer {
       const m = (o as THREE.Mesh).material as THREE.Material | undefined
       if (m && !(o as THREE.Sprite).isSprite) { m.transparent = away; m.opacity = away ? 0.42 : 1; m.needsUpdate = true }
     })
-    const old = this.label
-    this.label = labelSprite(this.status === 'reconnecting' ? `${this.member.display} · reconnecting` : away ? `${this.member.display} · away` : this.member.display)
-    this.label.visible = old.visible; this.game.scene.remove(old); this.game.scene.add(this.label)
+    this.setLabel(this.status === 'reconnecting' ? `${this.member.display} · reconnecting` : away ? `${this.member.display} · away` : this.member.display)
   }
 
   update(dt: number) {
@@ -166,10 +173,10 @@ export class RemotePlayer {
       lookYaw: 0, lookPitch: 0, turnLean: 0, speedLean: Math.min(1, sp / 4),
       dt, post: sitting ? 'perch' : this.tgt.po === 'perch' ? 'stand' : this.tgt.po, rev: this.rev, emote: this.tgt.em && this.emoteT < this.tgt.ed ? { n: this.tgt.em, t: this.emoteT, d: this.tgt.ed } : null,
     })
-    this.label.position.set(this.pos.x, this.rig.headWorld.y + 0.38, this.pos.z)
+    this.label.position.set(this.pos.x, this.rig.headWorld.y + 0.38, this.pos.z); this.label.visible = this.rig.root.visible
   }
 
-  dispose() { this.rig.dispose?.(); this.game.scene.remove(this.rig.root, this.label) }
+  dispose() { this.rig.dispose?.(); this.game.scene.remove(this.rig.root, this.label); this.label.material.map?.dispose(); this.label.material.dispose() }
 }
 
 /** Glue between the local controller, the network and the partner's avatar. */

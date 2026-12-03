@@ -389,6 +389,10 @@ export class Game {
     this.disposed = true; cancelAnimationFrame(this.raf)
     this.ro.disconnect(); removeEventListener('keydown', this.kd); removeEventListener('keyup', this.ku); removeEventListener('blur', this.blur)
     document.removeEventListener('pointerlockchange', this.plc)
+    const c = this.canvas
+    c.removeEventListener('pointerdown', this.pd); c.removeEventListener('pointermove', this.pm); c.removeEventListener('pointerup', this.pu); c.removeEventListener('pointercancel', this.pu); c.removeEventListener('wheel', this.wheel)
+    this.mp?.dispose(); this.mp = null
+    // shortcut: scene geometry and textures are left to the GC, not disposed; fine while the App mounts one Game for the page's life
     this.renderer.dispose()
   }
   get quality() { return this.lowQuality }

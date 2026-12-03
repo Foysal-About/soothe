@@ -83,7 +83,6 @@ export default function App() {
     if (!configured || dev) return
     (dummy ? api('me').then(setMe) : sb.auth.getSession().then(({ data }) => (data.session ? api('me').then(setMe) : undefined))).catch(() => {}).finally(() => setBooting(false))
   }, [])
-  useEffect(() => () => { game.current?.mp?.dispose() }, [])
 
   const enter = (g: Game, me: Me) => {
     const w = me.world!, mine = w.members.find((m) => m.userId === me.user.id)!, other = w.members.find((m) => m.userId !== me.user.id) ?? null

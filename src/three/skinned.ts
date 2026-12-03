@@ -56,6 +56,7 @@ export class SkinnedHuman implements Rig {
   private jogName = 'Jog_Fwd_Loop'; private jogStride = STRIDE.jog; private blendLo = 1.9; private blendHi = 3.0
   private second: Secondary | null = null
   private eyes: THREE.Bone[] = []; private eyeSac = [0, 0]; private eyeNext = 1
+  private owned: THREE.BufferGeometry[] = []  // geometry made for this body (clothes, rebound hair); the rest is shared with the cached model
 
   constructor(role: Role, look: Look) {
     this.role = role; this.lk = look
@@ -204,6 +205,7 @@ export class SkinnedHuman implements Rig {
       ng.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); ng.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); ng.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2))
       ng.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(SI, 4)); ng.setAttribute('skinWeight', new THREE.Float32BufferAttribute(SW, 4)); ng.setIndex(idx)
       if (spec.smooth) ng.computeVertexNormals() // shade the soft silhouette, not the muscles underneath
+      this.owned.push(ng)
       const m = new THREE.SkinnedMesh(ng, new THREE.MeshStandardMaterial({ color: spec.color, roughness: spec.rough ?? 0.9, metalness: 0 }))
       m.bind(body.skeleton, body.bindMatrix); m.castShadow = m.receiveShadow = true; m.frustumCulled = false
       body.parent!.add(m)
@@ -221,7 +223,7 @@ export class SkinnedHuman implements Rig {
       const own = m.skeleton.bones.map((b) => names.indexOf(b.name)), si = m.geometry.attributes.skinIndex
       const ng = m.geometry.clone(), ni = ng.attributes.skinIndex as THREE.BufferAttribute
       for (let i = 0; i < ni.count; i++) for (let k = 0; k < 4; k++) ni.setComponent(i, k, Math.max(0, own[si.getComponent(i, k)]))
-      m.geometry = ng
+      m.geometry = ng; this.owned.push(ng)
       const mat = (m.material as THREE.MeshStandardMaterial).clone(); mat.color.copy(tint(this.lk.hairColor, REF_HAIR)); m.material = mat
       m.parent?.remove(m); m.bind(skel, m.bindMatrix); m.castShadow = true; m.frustumCulled = false
       this.model.add(m)
@@ -355,8 +357,9 @@ export class SkinnedHuman implements Rig {
   }
 
   dispose() {
-    this.root.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) (m.material as THREE.Material)?.dispose() }) // geometry is shared with the cached model
-    this.mixer?.stopAllAction()
+    this.root.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) (m.material as THREE.Material)?.dispose() }) // textures stay: they belong to the cached model
+    this.owned.forEach((g) => g.dispose())
+    if (this.mixer) { this.mixer.stopAllAction(); this.mixer.uncacheRoot(this.model) }
   }
 }
 

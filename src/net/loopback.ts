@@ -1,5 +1,5 @@
-// DEV ONLY: stands in for Supabase so two tabs of one browser profile can be tested without a backend.
-// Same surface as `Net` (see NetLike). Not used in production builds.
+// Stands in for Supabase Realtime over a BroadcastChannel, so two tabs of one browser can play together without a backend.
+// Used by `?dev=bf|gf` and by every build in dummy mode (the default unless VITE_REAL_BACKEND=1). Same surface as `Net` (see NetLike).
 import { cleanEvent, cleanState, type Me, type Member, type NetState, type Presence, type ServerMsg } from './state'
 
 export interface NetLike {
@@ -10,7 +10,7 @@ export interface NetLike {
   close(): void
 }
 
-type Wire = { from: string; k: 'hi' | 'beat' | 'bye' | 's' | 'e'; member?: Member; s?: NetState; n?: string; d?: unknown }
+type Wire = { from: string; k: 'hi' | 'beat' | 'bye' | 's' | 'e'; member?: Member; re?: boolean; s?: NetState; n?: string; d?: unknown }
 
 export class LoopNet implements NetLike {
   status: Presence = 'connecting'; rtt = 0
@@ -41,7 +41,8 @@ export class LoopNet implements NetLike {
     this.seen = performance.now()
     if (w.k === 'hi' && w.member) {
       this.known = true; this.onMsg?.({ t: 'partner', partner: { ...w.member, status: 'online' } })
-      this.post({ k: 'hi', member: this.me }); this.setPresence('online')
+      if (!w.re) this.post({ k: 'hi', member: this.me, re: true }) // answer a hello once; answering the answer loops forever
+      this.setPresence('online')
     } else if (w.k === 'beat') { if (this.known) this.setPresence('online') }
     else if (w.k === 'bye') this.setPresence('offline')
     else if (w.k === 's' && w.s) { const s = cleanState(w.s); if (s) this.onMsg?.({ t: 's', s }) } // same filter as the real channel, so a field it drops shows up in dev too
