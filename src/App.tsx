@@ -70,7 +70,7 @@ export default function App() {
         breath: (phase, n) => setBreath(phase ? { phase, n } : null),
       })
     } catch (e) { setError(String(e)); return }
-    g.onLock = setLocked
+    g.input.onLock = setLocked
     game.current = g
     if (import.meta.env.DEV) (window as unknown as { game: Game }).game = g
     const id = requestAnimationFrame(() => setReady(true))
@@ -101,7 +101,7 @@ export default function App() {
   const begin = (m: Me | null) => {
     setStarted(true)
     const g = game.current!
-    g.active = true
+    g.input.active = true
     sound.setScene('world')
     void goLandscape() // phones: fullscreen + sideways where the browser allows (Play is a tap, so it may)
     if (m?.world?.myRole) enter(g, m)
@@ -147,7 +147,7 @@ export default function App() {
       </nav>
 
       <div className={`transition-opacity duration-700 ${ui ? 'opacity-100' : 'pointer-events-none opacity-0'}`}>
-        <Joystick onMove={(x, y) => { if (game.current) { game.current.stick.x = x; game.current.stick.y = y } }} />
+        <Joystick onMove={(x, y) => { if (game.current) { game.current.input.stick.x = x; game.current.input.stick.y = y } }} />
       </div>
 
       {coupled && ui && (

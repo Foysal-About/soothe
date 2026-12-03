@@ -1,0 +1,73 @@
+// Keyboard, mouse, touch-drag look and pointer lock for the game canvas. The touch joystick writes `stick` (x right, y down).
+const MOVE_KEYS = ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift']
+
+export interface InputHandlers {
+  rotate(dx: number, dy: number): void
+  zoom(dy: number): void
+  /** a tap or click that did not drag */
+  click(e: PointerEvent): void
+  wave(): void
+}
+
+export class Input {
+  stick = { x: 0, y: 0 }
+  active = false // keys do nothing until the player presses Play on the home screen
+  locked = false
+  onLock?: (locked: boolean) => void
+  private keys = new Set<string>()
+  private looks = new Map<number, { x: number; y: number; moved: number }>()
+  private canvas: HTMLCanvasElement; private h: InputHandlers
+  readonly axes = { x: 0, y: 0, mag: 0, run: false }
+
+  constructor(canvas: HTMLCanvasElement, h: InputHandlers) {
+    this.canvas = canvas; this.h = h
+    addEventListener('keydown', this.kd); addEventListener('keyup', this.ku); addEventListener('blur', this.blur)
+    canvas.addEventListener('pointerdown', this.pd); canvas.addEventListener('pointermove', this.pm); canvas.addEventListener('pointerup', this.pu); canvas.addEventListener('pointercancel', this.pu)
+    document.addEventListener('pointerlockchange', this.plc)
+    canvas.addEventListener('wheel', this.wheel, { passive: true })
+  }
+
+  /** movement intent this frame: x right, y forward (each -1..1, length at most 1), and whether to run */
+  read() {
+    const k = this.keys, a = this.axes
+    let x = (k.has('d') || k.has('arrowright') ? 1 : 0) - (k.has('a') || k.has('arrowleft') ? 1 : 0)
+    let y = (k.has('w') || k.has('arrowup') ? 1 : 0) - (k.has('s') || k.has('arrowdown') ? 1 : 0)
+    if (!x && !y) { x = this.stick.x; y = -this.stick.y }
+    const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l }
+    a.x = x; a.y = y; a.mag = l
+    a.run = k.has('shift') || (!k.size && l > 0.93) // keyboard: Shift; joystick: a near-full push
+    return a
+  }
+
+  private kd = (e: KeyboardEvent) => {
+    if (!this.active || (e.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable]')) return
+    const k = (e.key ?? '').toLowerCase() // Chrome autofill sends key events without a key
+    if (MOVE_KEYS.includes(k)) { e.preventDefault(); this.keys.add(k) } else if (k === 'e') this.h.wave()
+  }
+  private ku = (e: KeyboardEvent) => { this.keys.delete((e.key ?? '').toLowerCase()) }
+  private blur = () => this.keys.clear()
+  private plc = () => { this.locked = document.pointerLockElement === this.canvas; this.onLock?.(this.locked) }
+  private wheel = (e: WheelEvent) => this.h.zoom(e.deltaY)
+  private pd = (e: PointerEvent) => {
+    try { this.canvas.setPointerCapture(e.pointerId) } catch { /* synthetic or already-ended pointer */ }
+    this.looks.set(e.pointerId, { x: e.clientX, y: e.clientY, moved: 0 })
+  }
+  private pm = (e: PointerEvent) => {
+    if (this.locked) { this.h.rotate(e.movementX, e.movementY); return }
+    const l = this.looks.get(e.pointerId); if (!l) return
+    const dx = e.clientX - l.x, dy = e.clientY - l.y, k = e.pointerType === 'touch' ? 1.3 : 1
+    l.x = e.clientX; l.y = e.clientY; l.moved += Math.abs(dx) + Math.abs(dy)
+    this.h.rotate(dx * k, dy * k)
+  }
+  private pu = (e: PointerEvent) => {
+    const l = this.looks.get(e.pointerId); this.looks.delete(e.pointerId)
+    if (l && l.moved < 8 && e.type === 'pointerup') this.h.click(e)
+  }
+
+  dispose() {
+    const c = this.canvas
+    removeEventListener('keydown', this.kd); removeEventListener('keyup', this.ku); removeEventListener('blur', this.blur)
+    c.removeEventListener('pointerdown', this.pd); c.removeEventListener('pointermove', this.pm); c.removeEventListener('pointerup', this.pu); c.removeEventListener('pointercancel', this.pu); c.removeEventListener('wheel', this.wheel)
+    document.removeEventListener('pointerlockchange', this.plc)
+  }
+}

@@ -10,6 +10,7 @@ import { makeFeminineJog, makeFeminineWalk } from '../character/feminineWalk'
 // speed, so feet stay planted), and how they blend. Clothes are shells cut from the body mesh, skinned to the same bones.
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v))
+const UP = new THREE.Vector3(0, 1, 0)
 const sstep = (e0: number, e1: number, x: number) => { const t = clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t) }
 const damp = (a: number, b: number, k: number, dt: number) => a + (b - a) * (1 - Math.exp(-k * dt))
 
@@ -52,6 +53,7 @@ export class SkinnedHuman implements Rig {
   private role: Role; private lk: Look
   private scale: number
   private tmpQ = new THREE.Quaternion(); private tmpV = new THREE.Vector3(); private tmpV2 = new THREE.Vector3(); private tmpQ2 = new THREE.Quaternion()
+  private tmpQ3 = new THREE.Quaternion(); private tmpQ4 = new THREE.Quaternion(); private tmpQ5 = new THREE.Quaternion(); private tmpV3 = new THREE.Vector3(); private tmpE = new THREE.Euler()
   private pelvisSit = 0.5
   private styled = false                      // gf.glb: finished outfit, hair and skirt/hair spring bones (no procedural clothes)
   private walkName = 'Walk_Loop'; private walkStride = STRIDE.walk
@@ -271,13 +273,10 @@ export class SkinnedHuman implements Rig {
     this.setClip('Sitting_Idle_Loop', sitW, this.clock)
     const crW = this.target('Crouch_Idle_Loop', this.tCrouch * (1 - sstep(0.05, 0.3, s)), dt, 8), crF = this.target('Crouch_Fwd_Loop', this.tCrouch * sstep(0.05, 0.3, s), dt, 8)
     this.setClip('Crouch_Idle_Loop', crW, this.clock); this.setClip('Crouch_Fwd_Loop', crF, this.clock * clamp(s / STRIDE.crouch, 0.4, 1.5))
-    const lieW = this.target('Idle_Loop', 0, dt, 1) // lying reuses the idle pose, rotated onto the ground below
-    void lieW
+    // lying reuses the idle pose, rotated onto the ground below
     if (this.tLie > 0.01) this.setClip('Idle_Loop', Math.max(wI, this.tLie), idleT)
     const swI = this.target('Swim_Idle_Loop', swim * (1 - sstep(0.1, 0.6, s)), dt, 8), swF = this.target('Swim_Fwd_Loop', swim * sstep(0.1, 0.6, s), dt, 8)
     this.setClip('Swim_Idle_Loop', swI, this.clock); this.setClip('Swim_Fwd_Loop', swF, this.clock * clamp(s / STRIDE.swim, 0.5, 1.4) / cl('Swim_Fwd_Loop') * cl('Swim_Fwd_Loop'))
-    const dance = f.emote?.n === 'hop' ? 0 : 0
-    void dance
 
     this.mixer.update(0)
     this.model.updateMatrixWorld(true)
@@ -288,9 +287,6 @@ export class SkinnedHuman implements Rig {
     const sitDrop = (this.pelvisSit - 0.1) * this.tSit
     this.model.position.y = -sitDrop + 0.13 * this.tLie
     this.model.rotation.set(-Math.PI / 2 * this.tLie, 0, 0)
-    this.model.position.z = -0.0 * this.tLie
-    // swimming: the body floats flat at the surface
-    this.root.position.y += 0
 
     this.root.updateMatrixWorld(true)
     const head = this.bones.get('Head')!; head.getWorldPosition(this.headWorld); this.headWorld.y += 0.12
@@ -308,14 +304,13 @@ export class SkinnedHuman implements Rig {
       if (k < 0.002) return
       const b = B(bone), c = B(child)
       const p0 = b.getWorldPosition(this.tmpV), p1 = c.getWorldPosition(this.tmpV2), cur = p1.sub(p0).normalize()
-      const dq = this.tmpQ.setFromUnitVectors(cur, dir.clone().normalize())
+      const dq = this.tmpQ.setFromUnitVectors(cur, dir.normalize())
       const wq = b.getWorldQuaternion(this.tmpQ2); wq.premultiply(dq)
-      const par = b.parent!.getWorldQuaternion(new THREE.Quaternion()).invert()
-      const local = par.multiply(wq)
+      const local = b.parent!.getWorldQuaternion(this.tmpQ3).invert().multiply(wq)
       b.quaternion.slerp(local, k); b.updateMatrixWorld(true)
     }
     const yaw = this.root.rotation.y
-    const toWorld = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z).applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw)
+    const toWorld = (x: number, y: number, z: number) => this.tmpV3.set(x, y, z).applyAxisAngle(UP, yaw)
     // --- emotes
     const em = f.emote
     if (em) {
@@ -339,12 +334,11 @@ export class SkinnedHuman implements Rig {
     // --- gaze and lean (springs, so the head follows through)
     this.look.yaw = damp(this.look.yaw, f.lookYaw + f.p.lookX * 0.4, 6, dt); this.look.pitch = damp(this.look.pitch, f.lookPitch + f.p.lookY * -0.2, 6, dt)
     const turn = (n: string, ry: number, rx: number, rz: number) => {
-      const b = B(n); const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz, 'YXZ'))
-      // express the rotation in the bone's parent space so it does not depend on bone axes
-      const wq = new THREE.Quaternion(); b.parent!.getWorldQuaternion(wq)
-      const rootQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw)
-      const dq = rootQ.clone().multiply(q).multiply(rootQ.clone().invert())
-      b.quaternion.premultiply(wq.clone().invert().multiply(dq).multiply(wq))
+      const b = B(n), q = this.tmpQ.setFromEuler(this.tmpE.set(rx, ry, rz, 'YXZ'))
+      // express the rotation in the bone's parent space so it does not depend on bone axes: wq⁻¹ · (R q R⁻¹) · wq
+      const wq = b.parent!.getWorldQuaternion(this.tmpQ2), rootQ = this.tmpQ3.setFromAxisAngle(UP, yaw)
+      const dq = this.tmpQ4.copy(rootQ).multiply(q).multiply(rootQ.invert())
+      b.quaternion.premultiply(this.tmpQ5.copy(wq).invert().multiply(dq).multiply(wq))
     }
     if (post !== 'lie') {
       turn('neck_01', this.look.yaw * 0.4, this.look.pitch * 0.4, 0); turn('Head', this.look.yaw * 0.6, this.look.pitch * 0.6, 0)

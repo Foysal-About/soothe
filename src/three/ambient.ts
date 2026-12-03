@@ -1,0 +1,98 @@
+import * as THREE from 'three'
+import { rng } from './noise'
+import { height } from './terrain'
+
+interface Butterfly { g: THREE.Group; w: THREE.Mesh[]; a: number; b: number; sp: number; anchor: THREE.Vector3 }
+const HEART_LIFE = 1.6
+
+/** Small life around the player: butterflies over flowers, falling leaves, drifting pollen, and floating hearts. */
+export class Ambient {
+  /** where each butterfly is (stable references: the player's gaze follows them) */
+  readonly butterflyPos: THREE.Vector3[]
+  private butterflies: Butterfly[] = []
+  private leaves: THREE.InstancedMesh
+  private leafState: { x: number; y: number; z: number; a: number; s: number; p: number }[] = []
+  private pollen: THREE.Points
+  private hearts: { s: THREE.Sprite; t: number }[] = []
+  private heartTex: THREE.Texture
+  private scene: THREE.Scene
+  private nearSpots: THREE.Vector3[] = []
+  private m4 = new THREE.Matrix4(); private q = new THREE.Quaternion(); private e = new THREE.Euler(); private one = new THREE.Vector3(1, 1, 1); private p = new THREE.Vector3()
+
+  constructor(scene: THREE.Scene, mobile: boolean) {
+    this.scene = scene
+    const R = rng(42), wm = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, color: '#ffffff' })
+    const wingGeo = new THREE.PlaneGeometry(0.16, 0.12); wingGeo.translate(0.08, 0, 0)
+    const cols = ['#ffd96a', '#c9b3f5', '#ffffff', '#ff9fc4']
+    for (let i = 0; i < 12; i++) {
+      const g = new THREE.Group(), m = wm.clone(); m.color.set(cols[i % 4])
+      const a = new THREE.Mesh(wingGeo, m), b = new THREE.Mesh(wingGeo, m); b.scale.x = -1
+      g.add(a, b); scene.add(g)
+      this.butterflies.push({ g, w: [a, b], a: R() * 6, b: R() * 6, sp: 0.4 + R() * 0.4, anchor: new THREE.Vector3() })
+    }
+    this.butterflyPos = this.butterflies.map((b) => b.g.position)
+    const pn = 260, pp = new Float32Array(pn * 3)
+    for (let i = 0; i < pn; i++) { pp[i * 3] = (R() - 0.5) * 50; pp[i * 3 + 1] = R() * 6; pp[i * 3 + 2] = (R() - 0.5) * 50 }
+    const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.BufferAttribute(pp, 3))
+    this.pollen = new THREE.Points(pg, new THREE.PointsMaterial({ color: '#fff3b0', size: 0.07, transparent: true, opacity: 0.85, depthWrite: false, fog: false }))
+    this.pollen.frustumCulled = false; scene.add(this.pollen)
+    // a few leaves drifting down on the wind
+    const leafGeo = new THREE.PlaneGeometry(0.11, 0.07), LN = mobile ? 24 : 48
+    this.leaves = new THREE.InstancedMesh(leafGeo, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, color: '#ffffff' }), LN); this.leaves.frustumCulled = false
+    const lc = new THREE.Color(); for (let i = 0; i < LN; i++) { this.leaves.setColorAt(i, lc.set(['#d9a441', '#c9772f', '#8fb83d', '#e0b84f'][i % 4])); this.leafState.push({ x: (R() - 0.5) * 40, y: R() * 9, z: (R() - 0.5) * 40, a: R() * 6.28, s: 0.5 + R(), p: R() * 6.28 }) }
+    scene.add(this.leaves)
+    const hc = document.createElement('canvas'); hc.width = hc.height = 64
+    const hx = hc.getContext('2d')!; hx.fillStyle = '#f56f92'; hx.beginPath(); hx.moveTo(32, 54); hx.bezierCurveTo(2, 32, 10, 6, 32, 20); hx.bezierCurveTo(54, 6, 62, 32, 32, 54); hx.fill()
+    this.heartTex = new THREE.CanvasTexture(hc); this.heartTex.colorSpace = THREE.SRGBColorSpace
+  }
+
+  /** three little hearts float up from p */
+  spawnHeart(p: THREE.Vector3) {
+    for (let i = 0; i < 3; i++) {
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.heartTex, transparent: true, depthWrite: false, fog: false }))
+      s.scale.setScalar(0.3); s.position.set(p.x + (i - 1) * 0.35, p.y + i * 0.15, p.z); this.scene.add(s); this.hearts.push({ s, t: -i * 0.15 })
+    }
+  }
+
+  /** t: shared wind clock, gust: current wind strength, flowers: spots the butterflies like */
+  update(dt: number, t: number, P: THREE.Vector3, flowers: THREE.Vector3[], gust: number) {
+    // butterflies drift around flowers near the player
+    this.butterflies.forEach((b, i) => {
+      if (b.anchor.distanceTo(P) > 26 || b.anchor.lengthSq() === 0) {
+        const spots = this.nearSpots; spots.length = 0
+        for (const s of flowers) if (s.distanceTo(P) < 22) spots.push(s)
+        b.anchor.copy(spots.length ? spots[(i * 7 + Math.floor(t / 12)) % spots.length] : P)
+      }
+      const x = b.anchor.x + Math.sin(t * b.sp + b.a) * 3 + Math.sin(t * 1.9 + b.b) * 0.5
+      const z = b.anchor.z + Math.cos(t * b.sp * 0.8 + b.b) * 3
+      const y = Math.max(height(x, z) + 0.5, b.anchor.y) + 0.5 + Math.sin(t * 1.3 + b.a) * 0.4
+      b.g.position.set(x, y, z); b.g.rotation.y = Math.atan2(Math.cos(t * b.sp + b.a), -Math.sin(t * b.sp * 0.8 + b.b))
+      const f = Math.sin(t * 22 + i) * 0.9
+      b.w[0].rotation.z = f; b.w[1].rotation.z = -f
+    })
+    // falling leaves: they fall slowly, drift with the gust and tumble, then restart above the player
+    this.leafState.forEach((l, i) => { // l is a WORLD position
+      l.y -= (0.35 + 0.25 * l.s) * dt; l.x += (0.5 + gust * 1.6) * l.s * dt + Math.sin(t * 0.9 + l.p) * 0.3 * dt; l.z += Math.cos(t * 0.7 + l.p) * 0.35 * dt; l.a += dt * (1.5 + l.s)
+      if (l.y < height(l.x, l.z) + 0.05 || Math.hypot(l.x - P.x, l.z - P.z) > 22) { l.x = P.x + (Math.random() - 0.5) * 36; l.z = P.z + (Math.random() - 0.5) * 36; l.y = Math.max(P.y, height(l.x, l.z)) + 5 + Math.random() * 4 }
+      this.p.set(l.x, l.y, l.z); this.e.set(Math.sin(l.a) * 1.2, l.a, Math.cos(l.a * 0.8)); this.q.setFromEuler(this.e)
+      this.m4.compose(this.p, this.q, this.one); this.leaves.setMatrixAt(i, this.m4)
+    })
+    this.leaves.instanceMatrix.needsUpdate = true
+    // drifting pollen, in a 50 m box that travels with the player
+    const pa = this.pollen.geometry.attributes.position as THREE.BufferAttribute
+    for (let i = 0; i < pa.count; i++) {
+      let x = pa.getX(i) + (0.25 + 0.2 * Math.sin(t * 0.3 + i)) * dt, y = pa.getY(i) + Math.sin(t * 0.5 + i * 3) * 0.08 * dt + 0.04 * dt, z = pa.getZ(i) + Math.cos(t * 0.4 + i) * 0.12 * dt
+      if (x > 25) x -= 50; if (y > 6) y = 0; if (z > 25) z -= 50
+      pa.setXYZ(i, x, y, z)
+    }
+    pa.needsUpdate = true
+    this.pollen.position.copy(P)
+    // hearts rise and fade, then go away
+    let n = 0
+    for (const h of this.hearts) {
+      h.t += dt; h.s.position.y += dt * 0.9; h.s.material.opacity = Math.max(0, Math.min(1, h.t < 0 ? 0 : 1 - h.t / HEART_LIFE))
+      if (h.t > HEART_LIFE) { this.scene.remove(h.s); h.s.material.dispose() } else this.hearts[n++] = h
+    }
+    this.hearts.length = n
+  }
+}

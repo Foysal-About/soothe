@@ -85,3 +85,35 @@ export function applySwingLegs(p: Pose, vel: number, angle: number) {
   p.torso += -3 + angle * 8; p.head += -angle * 6
 }
 export const lerp = (a: number, b: number, t: number) => a + (b - a) * t
+
+/**
+ * Spring every pose value toward its target (critically damped, near enough). The face and eyes move quicker;
+ * a body that is sitting or lying settles slower. The local player and the partner use the same springs.
+ */
+export function springPose(pose: Pose, vel: Pose, tgt: Pose, post: Posture, dt: number) {
+  const slow = post === 'lie' || post === 'sit' || post === 'perch'
+  for (const key of KEYS) {
+    const fast = key === 'lookX' || key === 'lookY' || key === 'open' || key === 'arc' || key === 'mouth' || key === 'smile'
+    const w = fast ? 14 : slow ? 6.5 : 8.5, z = fast ? 0.9 : 0.72
+    const v = vel[key] + (w * w * (tgt[key] - pose[key]) - 2 * z * w * vel[key]) * dt
+    vel[key] = v; pose[key] += v * dt
+  }
+}
+export const zeroPose = (): Pose => Object.fromEntries(KEYS.map((k) => [k, 0])) as Pose
+
+/** Swimming starts deeper than it stops, so wading along the edge doesn't flicker. Derived from water depth alone,
+ * so the partner's screen reaches the same answer with nothing sent over the network. */
+export const swimNow = (swimming: boolean, depth: number) => (swimming ? depth >= 0.7 : depth > 0.95)
+
+/** Eyelids: a quick blink every few seconds, sometimes (`double` = chance) two in a row. `value` is 0 open .. 1 shut. */
+export class Blink {
+  value = 0
+  private t = -1; private next = 2; private double: number
+  constructor(double = 0) { this.double = double }
+  update(dt: number) {
+    this.next -= dt
+    if (this.next <= 0 && this.t < 0) { this.t = 0; this.next = Math.random() < this.double ? 0.25 : 2 + Math.random() * 3.5 }
+    if (this.t >= 0) { this.t += dt; const k = this.t / 0.14; this.value = k < 1 ? Math.sin(k * Math.PI) : 0; if (k >= 1) { this.t = -1; this.value = 0 } }
+    return this.value
+  }
+}

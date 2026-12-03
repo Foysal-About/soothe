@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { KEYS, POSTURES, applyEmote, applySwingLegs, clone, type Pose } from '../character/pose'
+import { Blink, POSTURES, applyEmote, applySwingLegs, clone, springPose, swimNow, zeroPose, type Pose } from '../character/pose'
 import type { Member, NetState, Presence, ServerMsg } from '../net/state'
 import type { NetLike } from '../net/loopback'
 import type { Game } from './game'
@@ -32,10 +32,10 @@ export class RemotePlayer {
   status: Presence
   pos = new THREE.Vector3(); yaw = 0
   private buf: { t: number; x: number; y: number; z: number; yaw: number }[] = []
-  private pose: Pose = clone(POSTURES.stand); private vel = Object.fromEntries(KEYS.map((k) => [k, 0])) as Pose
+  private pose: Pose = clone(POSTURES.stand); private vel = zeroPose(); private target: Pose = clone(POSTURES.stand)
   private tgt = { po: 'stand' as NetState['po'], em: null as string | null, ed: 0, ei: -1, br: 0, sp: 0, run: 0, sg: 0, sa: 0, sv: 0, bt: 0, bp: 0, bv: 0, bd: 1 }
   private emoteT = 99
-  private walkW = 0; private phase = 0; private t = Math.random() * 10; private blinkT = -1; private nextBlink = 2; private blink = 0
+  private walkW = 0; private phase = 0; private t = Math.random() * 10; private blink = new Blink()
   private label!: THREE.Sprite; private last = new THREE.Vector3()
   private breath = 0; private gs = 0; private rev = false
   private swimming = false; private swimW = 0; private swimCycle = 0; private swimSpeed = 0; private ripT = 0
@@ -137,7 +137,7 @@ export class RemotePlayer {
     this.gs += (sp0 - this.gs) * (1 - Math.exp(-dt * 18)); const sp = this.gs
     // swimming is derived from the water depth at the partner's position, the same rule the partner's own client uses
     const depth = sitting ? 0 : waterDepth(this.pos.x, this.pos.z)
-    if (!this.swimming && depth > 0.95) { this.swimming = true; this.game.ripple(this.pos.x, this.pos.z, 1.6) } else if (this.swimming && depth < 0.7) { this.swimming = false; this.game.ripple(this.pos.x, this.pos.z, 1.6) }
+    if (swimNow(this.swimming, depth) !== this.swimming) { this.swimming = !this.swimming; this.game.ripple(this.pos.x, this.pos.z, 1.6) }
     this.swimW += ((this.swimming ? 1 : 0) - this.swimW) * (1 - Math.exp(-dt * 4)); if (this.swimW < 0.002) this.swimW = 0
     this.swimSpeed += (Math.min(1, sp / 1.3) - this.swimSpeed) * (1 - Math.exp(-dt * 5)); this.swimCycle += (0.28 + 0.7 * this.swimSpeed) * dt
     this.ripT -= dt
@@ -150,28 +150,22 @@ export class RemotePlayer {
 
     // --- pose: posture + emote layer, spring-smoothed exactly like the local character
     this.emoteT += dt
-    const t = clone(POSTURES[sitting ? 'perch' : this.tgt.po === 'perch' ? 'stand' : this.tgt.po])
+    const post = sitting ? 'perch' : this.tgt.po === 'perch' ? 'stand' : this.tgt.po
+    const t = Object.assign(this.target, POSTURES[post])
     if (this.tgt.em && this.emoteT < this.tgt.ed) applyEmote(t, this.tgt.em, this.emoteT, this.tgt.ed)
     this.breath += ((this.tgt.br ? 0.5 + 0.5 * Math.sin(this.t * 0.52 - 1.5) : 0) - this.breath) * (1 - Math.exp(-dt * 2))
     t.breathAmt = this.breath
     if (seated) applySwingLegs(t, sw.vel, sw.angle)
     if (this.breath > 0.02) { t.arc = -1 }
-    for (const key of KEYS) {
-      const fast = key === 'lookX' || key === 'lookY' || key === 'open' || key === 'arc' || key === 'mouth' || key === 'smile'
-      const w = fast ? 14 : this.tgt.po === 'lie' || this.tgt.po === 'sit' ? 6.5 : 8.5, z = fast ? 0.9 : 0.72
-      const v = this.vel[key] + (w * w * (t[key] - this.pose[key]) - 2 * z * w * this.vel[key]) * dt
-      this.vel[key] = v; this.pose[key] += v * dt
-    }
-    this.nextBlink -= dt
-    if (this.nextBlink <= 0 && this.blinkT < 0) { this.blinkT = 0; this.nextBlink = 2 + Math.random() * 3.5 }
-    if (this.blinkT >= 0) { this.blinkT += dt; const k = this.blinkT / 0.14; this.blink = k < 1 ? Math.sin(k * Math.PI) : 0; if (k >= 1) { this.blinkT = -1; this.blink = 0 } }
+    springPose(this.pose, this.vel, t, post, dt)
+    this.blink.update(dt)
 
     this.rig.root.rotation.order = 'YXZ'; this.rig.root.position.copy(this.pos); this.rig.root.rotation.y = this.yaw; this.rig.root.rotation.x = this.tilt
     this.rig.apply({
-      p: this.pose, walkW: this.walkW, phase: this.phase, run: this.walkW * run, speed: this.gs, swim: this.swimW, swimCycle: this.swimCycle, swimSpeed: this.swimSpeed, t: this.t, blink: this.blink,
+      p: this.pose, walkW: this.walkW, phase: this.phase, run: this.walkW * run, speed: this.gs, swim: this.swimW, swimCycle: this.swimCycle, swimSpeed: this.swimSpeed, t: this.t, blink: this.blink.value,
       idleBreath: Math.sin(this.t * (this.breath > 0 ? 0.6 : 1.7)) * 0.5 + 0.5,
       lookYaw: 0, lookPitch: 0, turnLean: 0, speedLean: Math.min(1, sp / 4),
-      dt, post: sitting ? 'perch' : this.tgt.po === 'perch' ? 'stand' : this.tgt.po, rev: this.rev, emote: this.tgt.em && this.emoteT < this.tgt.ed ? { n: this.tgt.em, t: this.emoteT, d: this.tgt.ed } : null,
+      dt, post, rev: this.rev, emote: this.tgt.em && this.emoteT < this.tgt.ed ? { n: this.tgt.em, t: this.emoteT, d: this.tgt.ed } : null,
     })
     this.label.position.set(this.pos.x, this.rig.headWorld.y + 0.38, this.pos.z); this.label.visible = this.rig.root.visible
   }

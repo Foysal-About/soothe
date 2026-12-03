@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { KEYS, ORDER, POSTURES, TRANSITION, applyEmote, clone, type Pose, type Posture } from '../character/pose'
+import { Blink, ORDER, POSTURES, TRANSITION, applyEmote, clone, springPose, swimNow, zeroPose, type Pose, type Posture } from '../character/pose'
 import { HILLS, POND, WORLD, height, pondShore, slope, waterDepth, waterLevel } from './terrain'
 import type { Solid } from './vegetation'
 import type { AvatarFrame } from './avatar'
@@ -52,9 +52,10 @@ export class Controller {
   speed = 0; run = 0
   posture: Posture = 'stand'
   pose: Pose = clone(POSTURES.stand)
-  vel: Pose = Object.fromEntries(KEYS.map((k) => [k, 0])) as Pose
+  private tgt: Pose = clone(POSTURES.stand) // scratch: this frame's target pose
+  vel: Pose = zeroPose()
   walkW = 0; phase = 0; t = 0
-  blink = 0; nextBlink = 2; blinkT = -1
+  private blink = new Blink(0.2)
   queue: Task[] = []; cur: Task | null = null; tt = 0
   emote: { n: string; t: number; d: number } | null = null
   ev: Events = {}
@@ -68,7 +69,7 @@ export class Controller {
   get onSwing() { return !!this.seat && this.seat.ride === this.swing }
   get inBoat() { return !!this.seat && this.seat.ride === this.boat }
   get onBench() { return !!this.seat && !this.onSwing && !this.inBoat }
-  private from = new THREE.Vector3(); private to = new THREE.Vector3()
+  private from = new THREE.Vector3(); private to = new THREE.Vector3(); private move = new THREE.Vector3()
   swimming = false; swimW = 0; swimCycle = 0; private swimSpeed = 0
   private idle = 0; private idleLimit = 7; private msgAt = 18; private lastMsg = -1
   private lookYaw = 0; private lookPitch = 0; private prevYaw = 0; private turnLean = 0; private speedLean = 0
@@ -229,8 +230,8 @@ export class Controller {
     return { x, z }
   }
   private step(dx: number, dz: number) {
-    const tries: [number, number][] = [[dx, dz], [dx, 0], [0, dz]]
-    for (const [ax, az] of tries) {
+    for (let k = 0; k < 3; k++) { // straight, then slide along x, then along z
+      const ax = k === 2 ? 0 : dx, az = k === 1 ? 0 : dz
       if (!ax && !az) continue
       const o = this.pushOut(this.pos.x + ax, this.pos.z + az, 0.34)
       if (this.canStand(o.x, o.z, this.pos)) { this.pos.x = o.x; this.pos.z = o.z; return true }
@@ -281,8 +282,10 @@ export class Controller {
     // -- swimming: derived from the water depth under us (the same maths runs on the partner's screen)
     const depth = waterDepth(this.pos.x, this.pos.z)
     if (this.seat || tw) { /* sitting in the boat over deep water is not swimming */ }
-    else if (!this.swimming && depth > 0.95) { this.swimming = true; this.cancel(); this.posture = 'stand'; this.ev.splash?.(this.pos.x, this.pos.z) }
-    else if (this.swimming && depth < 0.7) { this.swimming = false; this.ev.splash?.(this.pos.x, this.pos.z) }
+    else if (swimNow(this.swimming, depth) !== this.swimming) {
+      this.swimming = !this.swimming; this.ev.splash?.(this.pos.x, this.pos.z)
+      if (this.swimming) { this.cancel(); this.posture = 'stand' }
+    }
     this.swimW += ((this.swimming ? 1 : 0) - this.swimW) * (1 - Math.exp(-dt * 4))
     if (this.swimW < 0.002) this.swimW = 0
     const waterK = this.swimming ? 0.62 : depth > 0.3 ? 0.82 : 1 // swimming is slower than walking; wading slightly so
@@ -311,8 +314,8 @@ export class Controller {
     if (this.cur?.k !== 'breath') this.breathAmt = 0
 
     if (this.manual && this.posture === 'stand' && !this.cur) {
-      const f = new THREE.Vector3(Math.sin(camYaw), 0, Math.cos(camYaw)), r = new THREE.Vector3(-Math.cos(camYaw), 0, Math.sin(camYaw))
-      const d = f.multiplyScalar(input.y).add(r.multiplyScalar(input.x))
+      // camera-relative: forward (sin, cos) of the camera yaw times y, plus its right (-cos, sin) times x
+      const d = this.move.set(Math.sin(camYaw) * input.y - Math.cos(camYaw) * input.x, 0, Math.cos(camYaw) * input.y + Math.sin(camYaw) * input.x)
       if (d.lengthSq() > 1) d.normalize()
       const wantRun = input.run
       wantSpeed = wantRun ? RUN * Math.min(1, mag) : WALK * mag
@@ -399,23 +402,16 @@ export class Controller {
 
   private finishFrame(dt: number): AvatarFrame {
     // -- target pose (posture + emote + gaze) and spring-smoothing
-    const tgt = clone(POSTURES[this.posture])
+    const tgt = Object.assign(this.tgt, POSTURES[this.posture])
     if (this.emote) applyEmote(tgt, this.emote.n, this.emote.t, this.emote.d)
     tgt.breathAmt = this.breathAmt
     if (this.breathAmt > 0 || this.cur?.k === 'breath') { tgt.arc = -1; tgt.shR -= 10 * this.breathAmt }
     if (this.onSwing) applySwingLegs(tgt, this.swing!.vel, this.swing!.angle)
     this.gaze(tgt, dt)
 
-    this.nextBlink -= dt
-    if (this.nextBlink <= 0 && this.blinkT < 0) { this.blinkT = 0; this.nextBlink = Math.random() < 0.2 ? 0.25 : rnd(2, 5.5) }
-    if (this.blinkT >= 0) { this.blinkT += dt; const b = this.blinkT / 0.14; this.blink = b < 1 ? Math.sin(b * Math.PI) : 0; if (b >= 1) { this.blinkT = -1; this.blink = 0 } }
+    this.blink.update(dt)
 
-    for (const key of KEYS) {
-      const fast = key === 'lookX' || key === 'lookY' || key === 'open' || key === 'arc' || key === 'mouth' || key === 'smile'
-      const w = fast ? 14 : this.posture === 'lie' || this.posture === 'sit' || this.posture === 'perch' ? 6.5 : 8.5, z = fast ? 0.9 : 0.72
-      const v = this.vel[key] + (w * w * (tgt[key] - this.pose[key]) - 2 * z * w * this.vel[key]) * dt
-      this.vel[key] = v; this.pose[key] += v * dt
-    }
+    springPose(this.pose, this.vel, tgt, this.posture, dt)
 
     const yawRate = angDiff(this.prevYaw, this.yaw) / Math.max(dt, 1e-4); this.prevYaw = this.yaw
     this.turnLean += (THREE.MathUtils.clamp(-yawRate * 0.02, -0.12, 0.12) * Math.min(1, this.speed) - this.turnLean) * (1 - Math.exp(-dt * 8))
@@ -427,7 +423,7 @@ export class Controller {
       this.lastMsg = i; this.ev.message?.(MESSAGES[i])
     }
     return {
-      p: this.pose, walkW: this.walkW, phase: this.phase, run: this.run, speed: this.gaitSpeed, swim: this.swimW, swimCycle: this.swimCycle, swimSpeed: this.swimSpeed, t: this.t, blink: this.blink,
+      p: this.pose, walkW: this.walkW, phase: this.phase, run: this.run, speed: this.gaitSpeed, swim: this.swimW, swimCycle: this.swimCycle, swimSpeed: this.swimSpeed, t: this.t, blink: this.blink.value,
       idleBreath: Math.sin(this.t * (this.breathAmt > 0 ? 0.6 : 1.7)) * 0.5 + 0.5,
       lookYaw: this.lookYaw, lookPitch: this.lookPitch, turnLean: this.turnLean, speedLean: this.speedLean,
       dt, post: this.posture, rev: this.backing, emote: this.emote,

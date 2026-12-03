@@ -1,0 +1,80 @@
+import * as THREE from 'three'
+import type { Posture } from '../character/pose'
+import { height, waterLevel } from './terrain'
+import type { Solid } from './vegetation'
+
+export interface Sphere { x: number; y: number; z: number; r: number }
+/** what the camera boom must stay out of: foliage spheres and tree trunks (vertical cylinders about 4.5 m tall) */
+export interface CamColliders { canopies: Sphere[]; trunks: Solid[] }
+
+/**
+ * How far a boom from `o` along the unit direction `u` can reach, up to `d`, before it enters foliage, a trunk or the
+ * ground (or water). The caller keeps a little margin.
+ */
+export function boomReach(o: THREE.Vector3, u: THREE.Vector3, d: number, col: CamColliders) {
+  let hit = d
+  const near = (x: number, z: number, r: number) => (x - o.x) ** 2 + (z - o.z) ** 2 < (d + r + 1) ** 2
+  for (const c of col.canopies) {
+    if (!near(c.x, c.z, c.r)) continue
+    const ox = o.x - c.x, oy = o.y - c.y, oz = o.z - c.z, b = ox * u.x + oy * u.y + oz * u.z, cc = ox * ox + oy * oy + oz * oz - c.r * c.r
+    if (cc < 0) continue // the player is already inside this foliage: nothing to avoid
+    const disc = b * b - cc; if (disc < 0) continue
+    const t = -b - Math.sqrt(disc); if (t > 0 && t < hit) hit = t
+  }
+  for (const s of col.trunks) { // 2D segment-circle test
+    if (!near(s.x, s.z, s.r)) continue
+    const ux = u.x, uz = u.z, a = ux * ux + uz * uz; if (a < 1e-6) continue
+    const ox = o.x - s.x, oz = o.z - s.z, b = ox * ux + oz * uz, cc = ox * ox + oz * oz - (s.r + 0.2) ** 2
+    if (cc < 0) continue
+    const disc = b * b - a * cc; if (disc < 0) continue
+    const t = (-b - Math.sqrt(disc)) / a
+    if (t > 0 && t < hit && o.y + u.y * t < height(s.x, s.z) + 4.5) hit = t
+  }
+  for (let i = 1; i <= 10; i++) { // terrain along the boom
+    const t = (d * i) / 10, px = o.x + u.x * t, pz = o.z + u.z * t
+    if (o.y + u.y * t < Math.max(height(px, pz), waterLevel(px, pz)) + 0.3) { hit = Math.min(hit, t - d / 10); break }
+  }
+  return hit
+}
+
+/**
+ * Third-person orbit camera over the right shoulder. Input turns `yaw`/`pitch`/`dist`; the rendered angles ease after them.
+ * Positive pitch puts the camera above the pivot. The boom shortens fast against obstacles and lets out slowly.
+ */
+export class OrbitCamera {
+  yaw = 2.1; pitch = 0.3; dist = 5.4
+  camYaw = 2.1; camPitch = 0.3
+  readonly pivot = new THREE.Vector3()
+  private camD = 5
+  private o = new THREE.Vector3(); private u = new THREE.Vector3(); private right = new THREE.Vector3(); private target = new THREE.Vector3()
+  readonly camera: THREE.PerspectiveCamera
+  private col: CamColliders
+  constructor(camera: THREE.PerspectiveCamera, col: CamColliders) { this.camera = camera; this.col = col }
+
+  rotate(dx: number, dy: number) { this.yaw -= dx * 0.0042; this.pitch = THREE.MathUtils.clamp(this.pitch + dy * 0.0036, -0.15, 1.1) }
+  zoom(dy: number) { this.dist = THREE.MathUtils.clamp(this.dist + dy * 0.004, 3.2, 9) }
+  /** jump straight to looking along yaw from behind (x, y, z) */
+  snap(x: number, y: number, z: number, yaw: number) { this.yaw = this.camYaw = yaw; this.pivot.set(x, y + 1, z) }
+
+  /** ease the rendered angles toward the input; run before moving the player, whose movement is camera-relative */
+  smooth(dt: number) {
+    this.camYaw += (this.yaw - this.camYaw) * (1 - Math.exp(-dt * 16)); this.camPitch += (this.pitch - this.camPitch) * (1 - Math.exp(-dt * 16))
+  }
+
+  /** follow the player at `pos`; a taller body (the GLB characters) gets a higher, longer boom */
+  update(dt: number, pos: THREE.Vector3, posture: Posture, bodyHeight: number) {
+    const cs = bodyHeight > 1.3 ? 1.4 : 1
+    this.target.set(pos.x, pos.y + (posture === 'lie' ? 0.5 : 1.05) * cs, pos.z)
+    this.pivot.lerp(this.target, 1 - Math.exp(-dt * 9))
+    const cy = Math.cos(this.camPitch), right = this.right.set(-Math.cos(this.camYaw), 0, Math.sin(this.camYaw))
+    const d = this.dist * (posture === 'lie' ? 0.8 : 1) * (cs > 1 ? 1.25 : 1)
+    const o = this.o.copy(this.pivot).addScaledVector(right, -0.45 * cs)
+    const u = this.u.set(-Math.sin(this.camYaw) * cy, Math.sin(this.camPitch), -Math.cos(this.camYaw) * cy) // from the pivot back toward the camera
+    const want = Math.max(1.0, Math.min(d, boomReach(o, u, d, this.col) - 0.3))
+    this.camD += (want - this.camD) * (1 - Math.exp(-dt * (want < this.camD ? 14 : 1.8)))
+    const c = this.camera.position.copy(o).addScaledVector(u, this.camD)
+    const floor = Math.max(height(c.x, c.z), waterLevel(c.x, c.z)) + 0.45 // never dips under the water
+    if (c.y < floor) c.y = floor
+    this.camera.lookAt(this.pivot.x - right.x * 0.45 * cs, this.pivot.y + 0.1, this.pivot.z - right.z * 0.45 * cs)
+  }
+}
