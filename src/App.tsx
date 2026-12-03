@@ -237,7 +237,7 @@ export default function App() {
         <div className="absolute left-1/2 top-[24%] flex -translate-x-1/2 flex-col items-center gap-2" role="group" aria-label="Boat">
           {bt.on ? <>
             <button className="chip" onClick={() => game.current?.boatLeave()}>Step out of the boat</button>
-            <span className="rounded-full bg-cream/90 px-3 py-1 text-xs font-semibold text-moss">{bt.rowing ? 'W / S or the stick to row · A / D to turn around' : `${sit} is rowing`}</span>
+            <span className="rounded-full bg-cream/90 px-3 py-1 text-xs font-semibold text-moss">{bt.rowing ? 'W / S or the stick to row · A / D to steer · hold S to turn around' : `${sit} is rowing`}</span>
           </> : <button className="chip" onClick={act(() => game.current?.boatBoard())}>{bt.pal ? `Get in with ${sit}` : 'Get in the boat'}</button>}
         </div>
       )}

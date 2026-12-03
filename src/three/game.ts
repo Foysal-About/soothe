@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { Avatar } from './avatar'
-import type { Rig } from '../character/rig'
+import { hipPivot, type Rig } from '../character/rig'
 import type { Multiplayer } from './multiplayer'
 import { Controller, type Events } from './controller'
 import { POSTURES } from '../character/pose'
@@ -324,15 +324,20 @@ export class Game {
     this.ctl.legLen = this.avatar.legLen
     const inBoat = this.ctl.inBoat // in the boat the keys row (W/S) and turn it around (A/D) instead of walking
     if (inBoat && this.rowing) this.boat.row(inp.y, inp.x)
-    const frame = this.ctl.update(dt, inBoat ? { x: 0, y: 0, run: false } : inp, this.cam.camYaw)
-    this.avatar.root.rotation.order = 'YXZ'
-    this.avatar.root.position.copy(this.ctl.pos); this.avatar.root.rotation.y = this.ctl.yaw; this.avatar.root.rotation.x = this.ctl.tilt
-    this.avatar.apply(frame)
+    // the boat moves first, so whoever sits in it is placed on this frame's boat, not last frame's (no jitter at speed)
     this.mp?.update(dt)
-    this.swing.riders = (this.ctl.onSwing ? 1 : 0) + (this.mp?.remoteSeated ? 1 : 0)
-    this.swing.update(dt, t)
+    const rem = this.mp?.remote, rower = inBoat ? (this.rowing ? this.ctl.seat!.slot : rem?.boatSlot ?? 0) : rem?.inBoat ? rem.boatSlot : 0
+    this.boat.rowSlot = rower
     this.boat.riders = (this.ctl.inBoat ? 1 : 0) + (this.mp?.remoteInBoat ? 1 : 0)
     this.boat.update(dt, t)
+    const frame = this.ctl.update(dt, inBoat ? { x: 0, y: 0, run: false } : inp, this.cam.camYaw)
+    if (inBoat && this.rowing && this.ctl.posture === 'perch') frame.grips = this.boat.grips // the rower's hands are on the oars
+    this.avatar.root.rotation.order = 'YXZ'
+    this.avatar.root.position.copy(this.ctl.pos); this.avatar.root.rotation.y = this.ctl.yaw; this.avatar.root.rotation.x = this.ctl.tilt
+    hipPivot(this.avatar.root, this.avatar.height * 0.52, this.ctl.flyW * this.ctl.tilt, this.ctl.yaw)
+    this.avatar.apply(frame)
+    this.swing.riders = (this.ctl.onSwing ? 1 : 0) + (this.mp?.remoteSeated ? 1 : 0)
+    this.swing.update(dt, t)
     const people = this.people; people.length = 0; people.push(this.ctl.pos); if (this.mp?.remote) people.push(this.mp.remote.pos)
     this.flock.update(Date.now() / 1000, dt, people)
     { // the cottage (door, hearth, roof) and Paapie, who follows you both
