@@ -7,10 +7,10 @@ export const label = 'mb-1 block text-sm font-semibold text-moss/80'
 
 export function Brand({ tag = 'a cozy game for two' }: { tag?: string }) {
   return (
-    <div className="brand mb-6 text-center">
-      <svg viewBox="0 0 48 48" className="mx-auto -mb-1 h-14 w-14 drop-shadow-[0_4px_0_rgba(20,45,28,.5)]" aria-hidden="true"><path d="M24 44V22" stroke="#e8ff7a" strokeWidth="3.5" strokeLinecap="round" fill="none" /><path d="M24 24C24 12 16 7 5 8c0 11 6 17 19 16Z" fill="#8fbf8a" stroke="#2f4a36" strokeWidth="2" /><path d="M24 20c0-9 6-13 19-12 0 10-6 15-19 12Z" fill="#b6e08a" stroke="#2f4a36" strokeWidth="2" /></svg>
-      <h1 className="game-logo text-[5.5rem] font-bold leading-none tracking-tight text-cream">soothe</h1>
-      <p className="mt-3 inline-block rounded-full bg-[#1d3023]/70 px-4 py-1 text-sm font-semibold uppercase tracking-[.2em] text-[#e8ff7a] backdrop-blur">{tag}</p>
+    <div className="brand mb-6 text-left">
+      <svg viewBox="0 0 48 48" className="-mb-1 h-12 w-12 drop-shadow-[0_4px_0_rgba(20,45,28,.5)]" aria-hidden="true"><path d="M24 44V22" stroke="#e8ff7a" strokeWidth="3.5" strokeLinecap="round" fill="none" /><path d="M24 24C24 12 16 7 5 8c0 11 6 17 19 16Z" fill="#8fbf8a" stroke="#2f4a36" strokeWidth="2" /><path d="M24 20c0-9 6-13 19-12 0 10-6 15-19 12Z" fill="#b6e08a" stroke="#2f4a36" strokeWidth="2" /></svg>
+      <h1 className="game-logo text-[5rem] font-bold leading-none tracking-tight text-white max-[560px]:text-[4rem]">soothe</h1>
+      <p className="mt-3 text-sm font-semibold uppercase tracking-[.28em] text-white/75">{tag}</p>
     </div>
   )
 }
@@ -35,13 +35,13 @@ export type Panel = 'settings' | 'about'
 /** Shared title-screen layout: logo and card stack on a phone held upright, sit side by side when there is little height. */
 export function Screen({ tag, onPanel, children }: { tag?: string; onPanel: (p: Panel) => void; children: ReactNode }) {
   return (
-    <div className={`absolute inset-0 overflow-y-auto overscroll-contain ${SCRIM}`}>
-      <div className="grid min-h-full place-items-center px-4 py-5" style={{ paddingLeft: 'max(1rem, env(safe-area-inset-left))', paddingRight: 'max(1rem, env(safe-area-inset-right))', paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom))' }}>
+    <div className="gm absolute inset-0 overflow-y-auto overscroll-contain">
+      <div className="flex min-h-full items-center px-4 py-5" style={{ paddingLeft: 'max(clamp(1.25rem, 6vw, 6rem), env(safe-area-inset-left))', paddingRight: 'max(1rem, env(safe-area-inset-right))', paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom))' }}>
         <div className="w-full max-w-sm [@media(max-height:500px)]:grid [@media(max-height:500px)]:max-w-3xl [@media(max-height:500px)]:grid-cols-2 [@media(max-height:500px)]:items-center [@media(max-height:500px)]:gap-8">
           <Brand tag={tag} />
           <div className="grid gap-3">
             {children}
-            <div className="flex justify-center gap-2">
+            <div className="mt-2 grid grid-cols-2 gap-2">
               <button className="chip !min-h-10 !text-sm" onClick={() => onPanel('settings')}>Settings</button>
               <button className="chip !min-h-10 !text-sm" onClick={() => onPanel('about')}>About &amp; credits</button>
             </div>
