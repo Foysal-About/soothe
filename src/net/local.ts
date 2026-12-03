@@ -1,7 +1,7 @@
 // Dummy backend: accounts (player ID + password), worlds and roles live in this browser's localStorage. No Supabase, no email.
 // Two tabs of one browser can make and join a world. Passwords are kept only as salted PBKDF2 hashes.
 import type { Me, Member } from './state'
-import type { Look, Role } from '../three/humanoid'
+import type { Look, Role } from '../character/rig'
 
 interface DB {
   users: Record<string, { id: string; pass: string; display: string }> // pass = "<salt hex>:<hash hex>"

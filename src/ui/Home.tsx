@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../net/client'
 import type { Me } from '../net/state'
-import { defaultLook, type Role } from '../three/humanoid'
+import { defaultLook, type Role } from '../character/rig'
 import { Brand, Card, Err, Fireflies, SCRIM, field } from './Onboarding'
 
 interface Props {

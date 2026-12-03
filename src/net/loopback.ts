@@ -55,7 +55,7 @@ export class LoopNet implements NetLike {
 }
 
 /** DEV ONLY: a pretend signed-in couple so the game can start with `?dev=bf` or `?dev=gf` */
-export function devMe(role: 'bf' | 'gf', defaultLook: (r: 'bf' | 'gf') => import('../three/humanoid').Look): Me {
+export function devMe(role: 'bf' | 'gf', defaultLook: (r: 'bf' | 'gf') => import('../character/rig').Look): Me {
   const other = role === 'bf' ? 'gf' : 'bf', mk = (r: 'bf' | 'gf', display: string): Member => ({ userId: `dev-${r}`, display, role: r, appearance: defaultLook(r), status: 'offline', state: null })
   const mine = mk(role, role === 'bf' ? 'Alex' : 'Bea')
   return { user: { id: mine.userId, name: `${role}@dev`, display: mine.display }, world: { id: 'dev', code: 'SOOTHE-DEV000', myRole: role, members: [mine, mk(other, other === 'bf' ? 'Alex' : 'Bea')] } }

@@ -1,7 +1,6 @@
 import * as THREE from 'three'
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js'
-import type { AvatarFrame } from './avatar'
-import type { Look, Rig, Role } from './humanoid'
+import type { AvatarFrame, Look, Rig, Role } from '../character/rig'
 import { assets, loadAssets } from './models'
 import { Secondary } from '../character/secondary'
 import { makeFeminineJog, makeFeminineWalk } from '../character/feminineWalk'
@@ -35,8 +34,6 @@ export class SkinnedHuman implements Rig {
   headWorld = new THREE.Vector3()
   height: number
   legLen = 0.93
-  terrain = true
-  walkIK = false
   ready = false
   private model!: THREE.Object3D
   private mixer!: THREE.AnimationMixer
@@ -264,7 +261,7 @@ export class SkinnedHuman implements Rig {
     const cl = (n: string) => this.acts.get(n)!.getClip().duration
 
     this.acts.forEach((a) => a.setEffectiveWeight(0))
-    const wI = this.target('Idle_Loop', land * (1 - sstep(0.06, 0.5, s)) + 0 * seated, dt, 8)
+    const wI = this.target('Idle_Loop', land * (1 - sstep(0.06, 0.5, s)), dt, 8)
     const wW = this.target(this.walkName, land * wWalk, dt, 12), wJ = this.target(this.jogName, land * wJog, dt, 12), wS = this.target('Sprint_Loop', land * wSpr, dt, 12)
     this.setClip('Idle_Loop', wI, idleT); this.setClip(this.walkName, wW, this.cycle * cl(this.walkName)); this.setClip(this.jogName, wJ, this.cycle * cl(this.jogName)); this.setClip('Sprint_Loop', wS, this.cycle * cl('Sprint_Loop'))
 
@@ -350,7 +347,6 @@ export class SkinnedHuman implements Rig {
       this.eyeNext -= dt; if (this.eyeNext < 0) { this.eyeSac = [(Math.random() - 0.5) * 0.07, (Math.random() - 0.5) * 0.05]; this.eyeNext = 0.6 + Math.random() * 2.4 }
       if (post !== 'lie') for (const e of this.eyes) turn(e.name, this.look.yaw * 0.35 + this.eyeSac[0], this.look.pitch * 0.3 + this.eyeSac[1], 0)
     }
-    void seated
   }
 
   dispose() {

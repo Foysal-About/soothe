@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { Avatar } from './avatar'
-import type { Rig } from './humanoid'
+import type { Rig } from '../character/rig'
 import type { Multiplayer } from './multiplayer'
 import { Controller, type Events } from './controller'
 import { POSTURES } from '../character/pose'

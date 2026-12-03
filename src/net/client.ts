@@ -2,7 +2,7 @@
 // The anon key is public by design. Every rule (membership, two-person limit, roles) is enforced in
 // the database (supabase/migrations/0001_soothe.sql); this file only calls it.
 import { createClient, type RealtimeChannel } from '@supabase/supabase-js'
-import type { Look, Role } from '../three/humanoid'
+import type { Look, Role } from '../character/rig'
 import { localApi, localSignOut } from './local'
 import { cleanEvent, cleanState, type Me, type NetState, type Presence, type ServerMsg } from './state'
 

@@ -1,18 +1,11 @@
 import * as THREE from 'three'
-import type { Pose, Posture } from '../character/pose'
+import type { AvatarFrame, Rig } from '../character/rig'
 import { walkPose } from './walk'
 import { swimPose } from '../character/swim'
 
 const U = 0.0118 // 1 unit of the old 2D rig = 1.18 cm; keeps proportions identical
 const L1 = 20, L2 = 20
 const rad = Math.PI / 180
-
-export interface AvatarFrame {
-  p: Pose; walkW: number; phase: number; run: number; speed: number; swim: number; swimCycle: number; swimSpeed: number; t: number; blink: number; idleBreath: number
-  lookYaw: number; lookPitch: number; turnLean: number; speedLean: number
-  /** used by skinned rigs: frame time, posture, walking backwards, current emote */
-  dt?: number; post?: Posture; rev?: boolean; emote?: { n: string; t: number; d: number } | null
-}
 
 const toon = (() => {
   const d = new Uint8Array([175, 175, 175, 255, 215, 215, 215, 255, 240, 240, 240, 255, 255, 255, 255, 255])
@@ -32,7 +25,8 @@ const outline = (mesh: THREE.Mesh, k = 1.07) => {
   o.scale.setScalar(k); mesh.add(o)
 }
 
-export class Avatar {
+/** Momo: a round little creature built from primitives, with a procedural foot-planted gait. */
+export class Avatar implements Rig {
   root = new THREE.Group()
   private body = new THREE.Group()
   private torso = new THREE.Group()

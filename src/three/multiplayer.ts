@@ -3,7 +3,7 @@ import { Blink, POSTURES, applyEmote, applySwingLegs, clone, springPose, swimNow
 import type { Member, NetState, Presence, ServerMsg } from '../net/state'
 import type { NetLike } from '../net/loopback'
 import type { Game } from './game'
-import { defaultLook, type Rig } from './humanoid'
+import { defaultLook, type Rig } from '../character/rig'
 import { makeRig } from './skinned'
 import { gait } from '../character/gait'
 import { height as groundY, waterDepth } from './terrain'

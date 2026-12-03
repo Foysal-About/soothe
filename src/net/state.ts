@@ -1,6 +1,6 @@
 // The wire format between the two partners, and the checks every incoming message passes.
 // Pure (no Supabase, no DOM), so it is shared by the real channel, the dev loopback and the tests.
-import type { Look, Role } from '../three/humanoid'
+import type { Look, Role } from '../character/rig'
 
 export type Presence = 'connecting' | 'online' | 'reconnecting' | 'offline'
 export interface NetState { x: number; y: number; z: number; yaw: number; sp: number; run: number; po: 'stand' | 'crouch' | 'sit' | 'lie' | 'perch'; em: string | null; ed: number; ei: number; br: number; sg: number; sa: number; sv: number; bt: number; bp: number; bv: number; bd: number }
