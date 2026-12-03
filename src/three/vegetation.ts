@@ -105,6 +105,7 @@ export interface Vegetation {
   bigTrees: Solid[]
   canopies: { x: number; y: number; z: number; r: number }[] // rough foliage spheres, for the camera to stay out of
   flowerSpots: THREE.Vector3[]
+  grassTint: THREE.Vector3 // multiplies the (unlit) grass colour; the atmosphere dims it at night
   update(player: THREE.Vector3, cam: THREE.Vector3): void
 }
 
@@ -293,7 +294,7 @@ export function buildVegetation(q: Quality): Vegetation {
 
   windU.uFar.value = q.grassFar
   return {
-    group, solids, bigTrees, canopies, flowerSpots, treeSpots, bushSpots, rockSpots, nature: null as { update(p: THREE.Vector3): void } | null,
+    group, solids, bigTrees, canopies, flowerSpots, grassTint: gm.uniforms.uTint.value as THREE.Vector3, treeSpots, bushSpots, rockSpots, nature: null as { update(p: THREE.Vector3): void } | null,
     update(player, cam) {
       this.nature?.update(player)
       windU.uPlayer.value.copy(player); windU.uCam.value.copy(cam)

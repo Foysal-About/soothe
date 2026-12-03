@@ -2,9 +2,10 @@
 import { useSyncExternalStore } from 'react'
 
 export type Quality = 'auto' | 'low' | 'high'
-export interface Settings { quality: Quality; music: number; sound: number; look: number }
+export type SkyKind = 'day' | 'sunset' | 'night'
+export interface Settings { quality: Quality; music: number; sound: number; look: number; sky: SkyKind; rain: boolean }
 
-export const DEFAULTS: Settings = { quality: 'auto', music: 1, sound: 1, look: 1 }
+export const DEFAULTS: Settings = { quality: 'auto', music: 1, sound: 1, look: 1, sky: 'day', rain: false }
 export const LOOK_RANGE = [0.4, 2.2] as const
 const KEY = 'soothe-settings'
 const clamp = (v: unknown, lo: number, hi: number, d: number) => (typeof v === 'number' && isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d)
@@ -17,6 +18,8 @@ export function clean(raw: unknown): Settings {
     music: clamp(o.music, 0, 1, DEFAULTS.music),
     sound: clamp(o.sound, 0, 1, DEFAULTS.sound),
     look: clamp(o.look, LOOK_RANGE[0], LOOK_RANGE[1], DEFAULTS.look),
+    sky: o.sky === 'sunset' || o.sky === 'night' ? o.sky : 'day',
+    rain: o.rain === true,
   }
 }
 
