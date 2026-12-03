@@ -1,7 +1,7 @@
 // Supabase backend: auth, private worlds (SQL functions), and a private Realtime channel per world.
 // The anon key is public by design. Every rule (membership, two-person limit, roles) is enforced in
 // the database (supabase/migrations/0001_soothe.sql); this file only calls it.
-import { createClient, type RealtimeChannel } from '@supabase/supabase-js'
+import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js'
 import type { Look, Role } from '../character/rig'
 import { localApi, localSignOut } from './local'
 import { cleanEvent, cleanState, type Me, type NetState, type Presence, type ServerMsg } from './state'
@@ -11,15 +11,20 @@ const anon = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
 /** Dummy (localStorage) accounts unless the build sets VITE_REAL_BACKEND=1 and has Supabase keys. */
 export const dummy = import.meta.env.VITE_REAL_BACKEND !== '1'
 export const configured = dummy || !!(url && anon)
-export const sb = createClient(url || 'http://localhost:54321', anon || 'not-configured', {
+// supabase-js is fetched only when the real backend is used (its own chunk), so dummy builds never download it
+let client: Promise<SupabaseClient> | null = null
+const supa = () => (client ??= import('@supabase/supabase-js').then(({ createClient }) => createClient(url || 'http://localhost:54321', anon || 'not-configured', {
   auth: { persistSession: true, autoRefreshToken: true },
   realtime: { params: { eventsPerSecond: 25 } },
-})
+})))
+/** is someone signed in on this device already? (real backend; the dummy backend answers through api('me')) */
+export const hasSession = async () => !!(await (await supa()).auth.getSession()).data.session
 
 interface RawMember { user_id: string; display: string; role: Role | null; appearance: Look | null; last_state: unknown }
 interface RawWorld { id: string; code: string; my_role: Role | null; members: RawMember[] }
 
 async function toMe(): Promise<Me> {
+  const sb = await supa()
   const { data: { user } } = await sb.auth.getUser()
   if (!user) throw new Error('Please sign in.')
   const { data, error } = await sb.rpc('my_world')
@@ -35,7 +40,7 @@ async function toMe(): Promise<Me> {
 }
 
 async function rpc(fn: string, args?: Record<string, unknown>) {
-  const { data, error } = await sb.rpc(fn, args)
+  const { data, error } = await (await supa()).rpc(fn, args)
   if (error) throw new Error(error.message)
   if (data && typeof data === 'object' && 'error' in data) throw new Error((data as { error: string }).error)
   return toMe()
@@ -56,13 +61,13 @@ export async function api(path: string, body?: Record<string, unknown>): Promise
     case 'register': {
       const id = String(body!.name ?? '').trim().toLowerCase()
       if (!/^[a-z0-9_.-]{3,20}$/.test(id)) throw new Error('Player ID: 3 to 20 letters, numbers, dots, dashes or underscores.')
-      const { data, error } = await sb.auth.signUp({ email: idEmail(id), password: String(body!.password), options: { data: { display: id } } })
+      const { data, error } = await (await supa()).auth.signUp({ email: idEmail(id), password: String(body!.password), options: { data: { display: id } } })
       if (error) throw new Error(friendly(error.message))
       if (!data.session) throw new Error('Sign-up needs "Confirm email" turned off in Supabase Auth settings.')
       return toMe()
     }
     case 'login': {
-      const { error } = await sb.auth.signInWithPassword({ email: idEmail(body!.name), password: String(body!.password) })
+      const { error } = await (await supa()).auth.signInWithPassword({ email: idEmail(body!.name), password: String(body!.password) })
       if (error) throw new Error(friendly(error.message))
       return toMe()
     }
@@ -75,7 +80,7 @@ export async function api(path: string, body?: Record<string, unknown>): Promise
   }
   throw new Error('Unknown request')
 }
-export const signOut = () => (dummy ? localSignOut() : sb.auth.signOut())
+export const signOut = async () => { if (dummy) return localSignOut(); await (await supa()).auth.signOut() }
 
 /* ---------------- realtime ---------------- */
 const GRACE_MS = 12000
@@ -87,10 +92,9 @@ const SAVE_MS = 3000
  */
 export class Net {
   status: Presence = 'connecting'
-  rtt = 0
   onMsg?: (m: ServerMsg) => void
   onStatus?: (s: Presence, reason?: string) => void
-  private ch: RealtimeChannel
+  private ch: RealtimeChannel | null = null; private sb: SupabaseClient | null = null
   private me: Me
   private partnerId: string | null
   private partnerHere = false; private partnerShown: Presence = 'offline'
@@ -101,7 +105,15 @@ export class Net {
     this.me = me
     const w = me.world!
     this.partnerId = w.members.find((m) => m.userId !== me.user.id)?.userId ?? null
-    this.ch = sb.channel(`world:${w.id}`, { config: { private: true, broadcast: { self: false }, presence: { key: me.user.id } } })
+    void supa().then((sb) => { if (!this.closed) this.open(sb, w.id) })
+    this.saveTimer = window.setInterval(() => void this.flush(), SAVE_MS)
+    addEventListener('pagehide', this.onHide); document.addEventListener('visibilitychange', this.onHide)
+  }
+
+  private open(sb: SupabaseClient, worldId: string) {
+    const me = this.me
+    this.sb = sb
+    this.ch = sb.channel(`world:${worldId}`, { config: { private: true, broadcast: { self: false }, presence: { key: me.user.id } } })
       .on('broadcast', { event: 's' }, ({ payload }) => { const s = cleanState(payload); if (s) this.onMsg?.({ t: 's', s }) })
       .on('broadcast', { event: 'e' }, ({ payload }) => { const e = cleanEvent(payload); if (e) this.onMsg?.(e) })
       .on('presence', { event: 'sync' }, () => void this.sync())
@@ -110,21 +122,20 @@ export class Net {
         if (st === 'SUBSCRIBED') void this.joined()
         else if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT' || st === 'CLOSED') this.set(this.status === 'connecting' ? 'connecting' : 'reconnecting')
       })
-    this.saveTimer = window.setInterval(() => void this.flush(), SAVE_MS)
-    addEventListener('pagehide', this.onHide); document.addEventListener('visibilitychange', this.onHide)
   }
 
   private onHide = () => { if (document.visibilityState !== 'visible') void this.flush() }
   private set(s: Presence, reason?: string) { if (s !== this.status) { this.status = s; this.onStatus?.(s, reason) } }
 
+  // joined, sync and send only run once the channel is open (after SUBSCRIBED), so this.ch is set there
   private async joined() {
-    await this.ch.track({ at: Date.now() })
+    await this.ch!.track({ at: Date.now() })
     let fresh = this.me
     try { fresh = await toMe(); this.me = fresh } catch { /* keep what we had */ }
     const w = fresh.world!
     const mine = w.members.find((m) => m.userId === fresh.user.id)!, other = w.members.find((m) => m.userId !== fresh.user.id) ?? null
     this.partnerId = other?.userId ?? null
-    this.partnerHere = !!this.partnerId && this.partnerId in this.ch.presenceState()
+    this.partnerHere = !!this.partnerId && this.partnerId in this.ch!.presenceState()
     this.partnerShown = this.partnerHere ? 'online' : 'offline'
     this.onMsg?.({ t: 'welcome', me: mine, partner: other && { ...other, status: this.partnerShown }, code: w.code })
     this.set('online')
@@ -132,7 +143,7 @@ export class Net {
 
   private async sync() {
     if (this.closed) return
-    const here = !!this.partnerId && this.partnerId in this.ch.presenceState()
+    const here = !!this.partnerId && this.partnerId in this.ch!.presenceState()
     if (!this.partnerId || (here && !this.me.world!.members.find((m) => m.userId === this.partnerId)?.role)) { // partner just arrived or chose a role: refresh who they are
       try { this.me = await toMe(); const p = this.me.world!.members.find((m) => m.userId !== this.me.user.id); if (p) { this.partnerId = p.userId; this.onMsg?.({ t: 'partner', partner: { ...p, status: here ? 'online' : 'offline' } }) } } catch { /* next sync retries */ }
     }
@@ -147,9 +158,9 @@ export class Net {
   }
 
   send(m: { t: string; s?: NetState; n?: string; d?: unknown }) {
-    if (this.status !== 'online') return
-    if (m.t === 's' && m.s) { this.latest = m.s; this.dirty = true; void this.ch.send({ type: 'broadcast', event: 's', payload: m.s }) }
-    else if (m.t === 'e') void this.ch.send({ type: 'broadcast', event: 'e', payload: { n: m.n, d: m.d } })
+    const ch = this.ch; if (this.status !== 'online' || !ch) return
+    if (m.t === 's' && m.s) { this.latest = m.s; this.dirty = true; void ch.send({ type: 'broadcast', event: 's', payload: m.s }) }
+    else if (m.t === 'e') void ch.send({ type: 'broadcast', event: 'e', payload: { n: m.n, d: m.d } })
   }
 
   /** save the latest position to the database so the world remembers it (clamped server-side) */
@@ -157,13 +168,13 @@ export class Net {
     if (!this.dirty || !this.latest) return
     this.dirty = false
     const s = this.latest
-    await sb.rpc('save_state', { p_state: { x: s.x, y: s.y, z: s.z, yaw: s.yaw, po: s.po } })
+    await this.sb?.rpc('save_state', { p_state: { x: s.x, y: s.y, z: s.z, yaw: s.yaw, po: s.po } })
   }
 
   close() {
     this.closed = true
     clearInterval(this.saveTimer); clearTimeout(this.grace)
     removeEventListener('pagehide', this.onHide); document.removeEventListener('visibilitychange', this.onHide)
-    void this.flush().finally(() => sb.removeChannel(this.ch))
+    void this.flush().finally(() => { if (this.ch) void this.sb?.removeChannel(this.ch) })
   }
 }

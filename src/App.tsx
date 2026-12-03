@@ -7,7 +7,7 @@ import { defaultLook } from './character/rig'
 import { makeRig } from './three/skinned'
 import { loadAssets } from './three/models'
 import { Multiplayer } from './three/multiplayer'
-import { Net, api, configured, dummy, sb, signOut } from './net/client'
+import { Net, api, configured, dummy, hasSession, signOut } from './net/client'
 import type { Me, Presence } from './net/state'
 import { LoopNet, devMe } from './net/loopback'
 import { sound } from './audio/sound'
@@ -81,7 +81,7 @@ export default function App() {
 
   useEffect(() => {
     if (!configured || dev) return
-    (dummy ? api('me').then(setMe) : sb.auth.getSession().then(({ data }) => (data.session ? api('me').then(setMe) : undefined))).catch(() => {}).finally(() => setBooting(false))
+    (dummy ? api('me').then(setMe) : hasSession().then((yes) => (yes ? api('me').then(setMe) : undefined))).catch(() => {}).finally(() => setBooting(false))
   }, [])
 
   const enter = (g: Game, me: Me) => {

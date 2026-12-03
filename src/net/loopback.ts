@@ -3,7 +3,7 @@
 import { cleanEvent, cleanState, type Me, type Member, type NetState, type Presence, type ServerMsg } from './state'
 
 export interface NetLike {
-  status: Presence; rtt: number
+  status: Presence
   onMsg?: (m: ServerMsg) => void
   onStatus?: (s: Presence, reason?: string) => void
   send(m: { t: string; s?: NetState; n?: string; d?: unknown }): void
@@ -13,7 +13,7 @@ export interface NetLike {
 type Wire = { from: string; k: 'hi' | 'beat' | 'bye' | 's' | 'e'; member?: Member; re?: boolean; s?: NetState; n?: string; d?: unknown }
 
 export class LoopNet implements NetLike {
-  status: Presence = 'connecting'; rtt = 0
+  status: Presence = 'connecting'
   onMsg?: (m: ServerMsg) => void
   onStatus?: (s: Presence, reason?: string) => void
   private bc = new BroadcastChannel('soothe-loop')
