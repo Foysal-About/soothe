@@ -2,6 +2,8 @@ import * as THREE from 'three'
 import { height, slope, waterDepth } from './terrain'
 import { windU } from './vegetation'
 
+/** place a mesh (position is read-only in three, so it cannot be assigned) */
+const at = <T extends THREE.Object3D>(m: T, x: number, y: number, z: number) => { m.position.set(x, y, z); return m }
 const W = 2.6, D = 1.9 // blanket size (x by z); its axes are fixed, so both screens draw the same blanket
 
 /** The picnic: a gingham blanket that follows the ground, two cushions, a basket, bread and fruit, cups, and a lantern that glows at dusk. */
@@ -51,12 +53,12 @@ export class Picnic {
     const fruit = new THREE.SphereGeometry(0.06, 10, 8)
     for (const [fx, fz, c] of [[0.12, -0.3, '#d9433f'], [0.24, -0.38, '#e8683d'], [0.03, -0.22, '#d9433f']] as const) add(new THREE.Mesh(fruit, lam(c)), fx, fz, 0.06)
     const cup = new THREE.Group()
-    cup.add(new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.012, 14), lam('#fbf8f0')), Object.assign(new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.045, 0.1, 12), lam('#f2efe6')), { position: new THREE.Vector3(0, 0.056, 0) }))
+    cup.add(new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.012, 14), lam('#fbf8f0')), at(new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.045, 0.1, 12), lam('#f2efe6')), 0, 0.056, 0))
     add(cup, -0.25, 0.22, 0.01); add(cup.clone(), 0.2, 0.28, 0.01)
     // a little lantern in the middle: warm glass and a soft glow that only shows as the light fades
     const lantern = new THREE.Group()
     this.lamp = new THREE.MeshBasicMaterial({ color: '#9a8866' })
-    lantern.add(new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.02, 10), lam('#2f2b28')), Object.assign(new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.12, 10), this.lamp), { position: new THREE.Vector3(0, 0.07, 0) }), Object.assign(new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.05, 10), lam('#2f2b28')), { position: new THREE.Vector3(0, 0.155, 0) }))
+    lantern.add(new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.02, 10), lam('#2f2b28')), at(new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.12, 10), this.lamp), 0, 0.07, 0), at(new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.05, 10), lam('#2f2b28')), 0, 0.155, 0))
     add(lantern, 0, 0, 0.01, false)
     const gc = document.createElement('canvas'); gc.width = gc.height = 64
     const gx = gc.getContext('2d')!, gr = gx.createRadialGradient(32, 32, 2, 32, 32, 31); gr.addColorStop(0, 'rgba(255,214,140,.95)'); gr.addColorStop(0.4, 'rgba(255,190,100,.35)'); gr.addColorStop(1, 'rgba(255,180,90,0)'); gx.fillStyle = gr; gx.fillRect(0, 0, 64, 64)
