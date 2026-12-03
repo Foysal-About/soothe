@@ -128,7 +128,8 @@ body {
 @media (max-height: 500px) {
   .chip { min-height: 34px; padding: 0 .75rem; font-size: .78rem; }
   .nav-chips { padding-left: 11rem; padding-right: 6.5rem; gap: .4rem; justify-content: flex-start; }
-  .together { flex-direction: row; flex-wrap: wrap; justify-content: flex-end; max-width: 62vw; bottom: 6.2rem; }
+  .together { bottom: 5.2rem; width: min(31rem, 66vw); max-height: calc(100dvh - 12rem); grid-template-columns: repeat(3, 1fr); padding: .6rem; gap: .5rem; }
+  .tile { min-height: 36px; font-size: .74rem; padding: 0 .5rem; }
 }
 
 /* short screens (a phone on its side): a smaller logo and a tighter card so title screens fit without scrolling */
@@ -138,3 +139,13 @@ body {
   .onb { padding: 1rem; gap: .6rem; border-radius: 24px; }
   .cta { min-height: 48px; }
 }
+
+/* Together panel tiles: an icon and a short label, large enough to tap */
+.tile {
+  display: flex; align-items: center; gap: .4rem; min-height: 44px; padding: 0 .6rem; border-radius: 16px;
+  background: rgba(255,255,255,.72); color: var(--color-moss); font-size: .82rem; font-weight: 600; line-height: 1.15; text-align: left; cursor: pointer;
+  transition: background .2s, transform .15s;
+}
+.tile:hover { background: #fff; }
+.tile:active { transform: scale(.97); }
+.tile:focus-visible { outline: 3px solid #2f4a36; outline-offset: 2px; }

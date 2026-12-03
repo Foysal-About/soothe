@@ -15,6 +15,14 @@ import { sound } from './audio/sound'
 import { Minimap } from './ui/Minimap'
 import { RotateCard, goLandscape } from './ui/Landscape'
 
+type Act = [icon: string, label: string, fn: () => void, keepOpen?: boolean]
+/** the Together panel: gestures that stay open for repeats, moves and shared moments that close it */
+const TOGETHER = (sit: string, mp: () => Multiplayer | null | undefined): { title: string; items: Act[] }[] => [
+  { title: 'Show you care', items: [['👋', `Wave at ${sit}`, () => mp()?.wave(), true], ['💗', 'Send a heart', () => mp()?.heart(), true], ['🤗', 'Give a hug', () => mp()?.hug()], ['💋', 'Blow a kiss', () => mp()?.kiss(), true]] },
+  { title: 'Come closer', items: [['🌷', 'Give a flower', () => mp()?.flower()], ['🚶', `Walk to ${sit}`, () => mp()?.goTo()], ['🪑', `Sit beside ${sit}`, () => mp()?.sitBeside()]] },
+  { title: 'Share a moment', items: [['🧺', 'Have a picnic', () => mp()?.picnic()], ['🌅', 'Watch the sunset', () => mp()?.sunset()], ['✨', 'Look at the stars', () => mp()?.stargaze()]] },
+]
+
 const PHASE: Record<string, string> = { in: 'Breathe in', hold: 'Hold gently', out: 'Breathe out' }
 
 export default function App() {
@@ -231,17 +239,17 @@ export default function App() {
       )}
 
       {coupled && ui && together && (
-        <div className="together absolute bottom-[14.5rem] right-3 grid grid-cols-2 items-stretch gap-2 sm:bottom-24 sm:right-6 [@media(max-height:500px)]:grid-cols-3" role="group" aria-label="Together">
-          <button className="chip" onClick={() => mp()?.wave()}>Wave at {sit}</button>
-          <button className="chip" onClick={() => mp()?.heart()}>Send a heart</button>
-          <button className="chip" onClick={act(() => mp()?.hug())}>Give a hug</button>
-          <button className="chip" onClick={act(() => mp()?.goTo())}>Walk to {sit}</button>
-          <button className="chip" onClick={act(() => mp()?.sitBeside())}>Sit beside {sit}</button>
-          <button className="chip" onClick={() => mp()?.kiss()}>Blow a kiss</button>
-          <button className="chip" onClick={act(() => mp()?.flower())}>Give a flower</button>
-          <button className="chip" onClick={act(() => mp()?.picnic())}>Have a picnic</button>
-          <button className="chip" onClick={act(() => mp()?.sunset())}>Watch the sunset</button>
-          <button className="chip" onClick={act(() => mp()?.stargaze())}>Look at the stars</button>
+        <div className="together absolute bottom-[14.5rem] right-3 grid w-[min(18.5rem,calc(100vw-1.5rem))] max-h-[calc(100dvh-17rem)] gap-3 overflow-y-auto overscroll-contain rounded-[26px] bg-cream/95 p-3 shadow-[0_14px_36px_-14px_rgba(47,74,54,.6)] sm:bottom-24 sm:right-6 sm:max-h-[calc(100dvh-8rem)]" role="group" aria-label="Together">
+          {TOGETHER(sit, mp).map((g) => (
+            <section key={g.title} aria-label={g.title}>
+              <h3 className="mb-1.5 px-1 text-[11px] font-bold uppercase tracking-[.14em] text-moss/55">{g.title}</h3>
+              <div className="grid grid-cols-2 gap-1.5 [@media(max-height:500px)]:grid-cols-1">
+                {g.items.map(([icon, label, fn, keep]) => (
+                  <button key={label} className="tile" onClick={() => { setQuiet(false); if (!keep) setTogether(false); fn() }}><span aria-hidden className="w-6 shrink-0 text-center text-lg leading-none">{icon}</span><span>{label}</span></button>
+                ))}
+              </div>
+            </section>
+          ))}
         </div>
       )}
 

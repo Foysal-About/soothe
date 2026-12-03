@@ -13,16 +13,19 @@ export function buildSky() {
     new THREE.SphereGeometry(900, 32, 16),
     new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false,
-      uniforms: { uSun: { value: SUN_DIR }, uZ: { value: ZENITH }, uH: { value: HORIZON }, uMid: { value: new THREE.Color('#9fd3f2') }, uGlow: { value: new THREE.Color('#ffcc80') } },
+      uniforms: { uSun: { value: SUN_DIR }, uZ: { value: ZENITH }, uH: { value: HORIZON }, uMid: { value: new THREE.Color('#9fd3f2') }, uGlow: { value: new THREE.Color('#ffcc80') }, uBand: { value: new THREE.Color('#000000') } },
       vertexShader: 'varying vec3 vD; void main(){ vD = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
       fragmentShader: /* glsl */ `
-        uniform vec3 uSun, uZ, uH, uMid, uGlow; varying vec3 vD;
+        uniform vec3 uSun, uZ, uH, uMid, uGlow, uBand; varying vec3 vD;
         void main(){
           vec3 d = normalize(vD); float y = d.y;
           vec3 c = mix(uH, uMid, smoothstep(0.0, 0.22, y));
           c = mix(c, uZ, smoothstep(0.18, 0.85, y));
           float s = max(dot(d, normalize(uSun)), 0.0);
           c += uGlow * (pow(s, 6.0) * 0.28 + pow(s, 600.0) * 3.0);
+          vec2 sd = normalize(uSun.xz); float az = pow(max(dot(normalize(d.xz + 1e-4), sd), 0.0), 2.0); // a glow along the horizon on the sun's side
+          c += uBand * az * (1.0 - smoothstep(0.0, 0.4, y)) * smoothstep(-0.08, 0.03, y);
+          c += uGlow * pow(s, 24.0) * 0.07;
           c = mix(c, uH, smoothstep(0.02, -0.08, y));
           gl_FragColor = vec4(c, 1.0);
           #include <tonemapping_fragment>
@@ -38,6 +41,11 @@ export function buildSky() {
   const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3))
   const stars = new THREE.Points(sg, new THREE.PointsMaterial({ color: '#f4f6ff', size: 2.2, sizeAttenuation: false, transparent: true, opacity: 0, depthWrite: false, depthTest: false, fog: false }))
   stars.renderOrder = -9; stars.frustumCulled = false; stars.visible = false; group.add(stars)
+  // an occasional shooting star on a clear night
+  const sGeo = new THREE.BufferGeometry(); sGeo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(6), 3))
+  const streak = new THREE.Line(sGeo, new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0, fog: false, depthTest: false, depthWrite: false }))
+  streak.renderOrder = -8; streak.frustumCulled = false; streak.visible = false; group.add(streak)
+  const sOrigin = new THREE.Vector3(), sDir = new THREE.Vector3(); let sAge = -1, sNext = 6, night = 0
 
   // layered mountain ranges far beyond the walkable land: lighter and bluer the further they are
   const ranges: THREE.Mesh[] = []
@@ -92,13 +100,27 @@ export function buildSky() {
     dome: dome.material as THREE.ShaderMaterial,
     /** night: stars on, birds away; tone multiplies the mountains and clouds */
     setLook(starsOpacity: number, tone: THREE.Color) {
-      stars.visible = starsOpacity > 0.01; stars.material.opacity = starsOpacity
+      stars.visible = starsOpacity > 0.01; stars.material.opacity = starsOpacity; night = starsOpacity
       for (const b of birds) b.b.visible = starsOpacity < 0.3
       for (const m of ranges) (m.material as THREE.MeshBasicMaterial).color.copy(tone)
       for (const c of clouds) (c.s.material as THREE.SpriteMaterial).color.copy(c.s.userData.base).multiply(tone)
     },
     update(t: number, dt: number, cam: THREE.Vector3, wind: number) {
-      dome.position.copy(cam); stars.position.copy(cam)
+      dome.position.copy(cam); stars.position.copy(cam); streak.position.copy(cam)
+      if (night > 0.6) {
+        sNext -= dt
+        if (sAge < 0 && sNext <= 0) {
+          const a = Math.random() * 6.283, e = 0.6 + Math.random() * 0.6
+          sOrigin.set(Math.cos(a) * Math.cos(e), Math.sin(e), Math.sin(a) * Math.cos(e)).multiplyScalar(850); sDir.set(-Math.sin(a), -0.35, Math.cos(a)).normalize()
+          sAge = 0; sNext = 16 + Math.random() * 22
+        }
+      }
+      if (sAge >= 0) {
+        sAge += dt; const head = sOrigin.clone().addScaledVector(sDir, 700 * sAge), tail = head.clone().addScaledVector(sDir, -90 * Math.min(1, sAge * 5))
+        ;(sGeo.attributes.position as THREE.BufferAttribute).set([tail.x, tail.y, tail.z, head.x, head.y, head.z]); sGeo.attributes.position.needsUpdate = true
+        streak.visible = true; streak.material.opacity = Math.max(0, 1 - sAge / 0.8) * night
+        if (sAge > 0.8) { sAge = -1; streak.visible = false }
+      }
       for (const m of ranges) m.position.set(cam.x * 0.98, 0, cam.z * 0.98)
       for (const c of clouds) {
         c.s.position.x += c.v * dt * (0.6 + wind)
