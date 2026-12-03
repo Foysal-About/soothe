@@ -24,6 +24,8 @@ export interface Rig {
 export interface AvatarFrame {
   p: Pose; walkW: number; phase: number; run: number; speed: number; swim: number; swimCycle: number; swimSpeed: number; t: number; blink: number; idleBreath: number
   lookYaw: number; lookPitch: number; turnLean: number; speedLean: number
+  /** 0..1 flight pose weight: body leaning forward, arms out, legs trailing (skinned rigs) */
+  fly?: number
   /** used by skinned rigs: frame time, posture, walking backwards, current emote */
   dt?: number; post?: Posture; rev?: boolean; emote?: { n: string; t: number; d: number } | null
 }

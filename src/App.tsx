@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Game } from './three/game'
 import { AimPad } from './ui/AimPad'
 import { Joystick } from './ui/Joystick'
+import { FlightPad } from './ui/FlightPad'
 import { Home } from './ui/Home'
 import { Login, type Panel } from './ui/Onboarding'
 import { AboutPanel, LeaveConfirm, PauseMenu, SettingsPanel } from './ui/Panels'
@@ -48,6 +49,7 @@ export default function App() {
   const [sw, setSw] = useState({ near: false, on: false, pal: false }) // contextual swing menu
   const [bt, setBt] = useState({ near: false, on: false, pal: false, rowing: false }) // contextual boat menu
   const [bn, setBn] = useState({ i: -1, on: false, pal: false }) // contextual bench menu
+  const [flying, setFlying] = useState(false)
   const [pup, setPup] = useState({ near: false, fire: false, busy: false, follow: false, hold: false }) // Paapie and the hearth
   const [panel, setPanel] = useState<Panel | 'pause' | 'leave' | null>(null)
   useAutoFullscreen(started)
@@ -66,6 +68,7 @@ export default function App() {
       setBt((o) => (o.near === b.near && o.on === b.on && o.pal === b.pal && o.rowing === b.rowing ? o : b))
       const ci = g.benchNear(), c = { i: ci, on: g.ctl.onBench, pal: ci >= 0 && g.partnerOnBench(ci) }
       setBn((o) => (o.i === c.i && o.on === c.on && o.pal === c.pal ? o : c))
+      setFlying(g.ctl.flying && g.ctl.flyPhase !== 'landing')
       const u = { near: g.pupNear(), fire: g.fireNear(), busy: g.paapie.fetching, follow: g.paapie.following, hold: g.holdingBall }
       setPup((o) => (o.near === u.near && o.fire === u.fire && o.busy === u.busy && o.follow === u.follow && o.hold === u.hold ? o : u))
     }, 250)
@@ -201,6 +204,7 @@ export default function App() {
 
       <div className={`transition-opacity duration-700 ${ui ? 'opacity-100' : 'pointer-events-none opacity-0'}`}>
         <Joystick onMove={(x, y) => { if (game.current) { game.current.input.stick.x = x; game.current.input.stick.y = y } }} />
+        <FlightPad flying={flying} onToggle={() => game.current?.toggleFlight()} onLift={(v) => { if (game.current) game.current.input.lift = v }} />
       </div>
 
       {coupled && ui && (

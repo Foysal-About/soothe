@@ -1,5 +1,5 @@
 // Keyboard, mouse, touch-drag look and pointer lock for the game canvas. The touch joystick writes `stick` (x right, y down).
-const MOVE_KEYS = ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift']
+const MOVE_KEYS = ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift', ' ']
 
 export interface InputHandlers {
   rotate(dx: number, dy: number): void
@@ -7,6 +7,8 @@ export interface InputHandlers {
   /** a tap or click that did not drag */
   click(e: PointerEvent): void
   wave(): void
+  /** F: wings on or off */
+  fly?(): void
 }
 
 export class Input {
@@ -17,7 +19,11 @@ export class Input {
   private keys = new Set<string>()
   private looks = new Map<number, { x: number; y: number; moved: number }>()
   private canvas: HTMLCanvasElement; private h: InputHandlers
-  readonly axes = { x: 0, y: 0, mag: 0, run: false }
+  /** set by the game: while true Shift means descend, not run */
+  flying = false
+  /** touch up/down buttons for flight, -1..1 */
+  lift = 0
+  readonly axes = { x: 0, y: 0, mag: 0, run: false, lift: 0 }
 
   constructor(canvas: HTMLCanvasElement, h: InputHandlers) {
     this.canvas = canvas; this.h = h
@@ -28,7 +34,7 @@ export class Input {
   }
 
   /** a menu is open: stop everything the keys and stick were doing, and ignore them until resumed */
-  hold(on: boolean) { this.active = !on; if (on) { this.keys.clear(); this.stick.x = this.stick.y = 0; this.looks.clear() } }
+  hold(on: boolean) { this.active = !on; if (on) { this.keys.clear(); this.stick.x = this.stick.y = 0; this.lift = 0; this.looks.clear() } }
 
   /** movement intent this frame: x right, y forward (each -1..1, length at most 1), and whether to run */
   read() {
@@ -38,14 +44,15 @@ export class Input {
     if (!x && !y) { x = this.stick.x; y = -this.stick.y }
     const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l }
     a.x = x; a.y = y; a.mag = l
-    a.run = k.has('shift') || (!k.size && l > 0.93) // keyboard: Shift; joystick: a near-full push
+    a.run = !this.flying && (k.has('shift') || (!k.size && l > 0.93)) // keyboard: Shift; joystick: a near-full push
+    a.lift = Math.max(-1, Math.min(1, (k.has(' ') ? 1 : 0) - (this.flying && k.has('shift') ? 1 : 0) + this.lift)) // Space up, Shift down
     return a
   }
 
   private kd = (e: KeyboardEvent) => {
     if (!this.active || (e.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable]')) return
     const k = (e.key ?? '').toLowerCase() // Chrome autofill sends key events without a key
-    if (MOVE_KEYS.includes(k)) { e.preventDefault(); this.keys.add(k) } else if (k === 'e') this.h.wave()
+    if (MOVE_KEYS.includes(k)) { e.preventDefault(); this.keys.add(k) } else if (k === 'e') this.h.wave(); else if (k === 'f' && !e.repeat) this.h.fly?.()
   }
   private ku = (e: KeyboardEvent) => { this.keys.delete((e.key ?? '').toLowerCase()) }
   private blur = () => this.keys.clear()

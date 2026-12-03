@@ -44,7 +44,10 @@ const rnd = (a: number, b: number) => a + Math.random() * (b - a)
 const ease = (t: number) => t * t * (3 - 2 * t)
 const angDiff = (a: number, b: number) => Math.atan2(Math.sin(b - a), Math.cos(b - a))
 
-export interface Input { x: number; y: number; run: boolean }
+export interface Input { x: number; y: number; run: boolean; lift?: number }
+
+// flight: cruise speed, how fast it speeds up / slows, climb rate, and the lowest and highest the body may fly
+const FLY = 9, FLY_ACC = 5, FLY_DEC = 3.5, CLIMB = 5, MIN_ALT = 0.8, MAX_ALT = 70, TREE_TOP = 14
 
 export class Controller {
   pos = new THREE.Vector3(0, 0, 0)
@@ -75,6 +78,24 @@ export class Controller {
   private lookYaw = 0; private lookPitch = 0; private prevYaw = 0; private turnLean = 0; private speedLean = 0
   private stuck = 0; private lastPos = new THREE.Vector3()
   butterflies: THREE.Vector3[] = []
+  /** flight: none, a crouch and push-off, in the air, or coming down */
+  flyPhase: 'none' | 'takeoff' | 'air' | 'landing' = 'none'
+  flyW = 0; private vy = 0; private flyT = 0
+  get flying() { return this.flyPhase !== 'none' }
+  /** metres above the ground or water under us */
+  get altitude() { return this.pos.y - Math.max(height(this.pos.x, this.pos.z), waterLevel(this.pos.x, this.pos.z)) }
+  /** wings on or off: a crouch and push-off up, or a slow descent to a soft landing */
+  toggleFlight() {
+    if (this.flyPhase === 'none') {
+      if (this.seat || this.swimming || this.cur?.k === 'mount' || this.cur?.k === 'dismount') return
+      this.cancel(); this.flyPhase = 'takeoff'; this.flyT = 0; this.posture = 'crouch'; this.emote = null
+      this.vx *= 0.3; this.vz *= 0.3
+      this.ev.message?.('Up is Space, down is Shift. Press F whenever you want to land.')
+    } else if (this.flyPhase === 'takeoff') { this.flyPhase = 'none'; this.posture = 'stand' }
+    else this.flyPhase = this.flyPhase === 'air' ? 'landing' : 'air'
+  }
+  /** drop everything at once (a new world, a teleport) */
+  endFlight() { this.flyPhase = 'none'; this.flyW = 0; this.vy = 0; this.tilt = 0 }
 
   constructor() { this.pos.y = height(0, 0) }
 
@@ -317,6 +338,8 @@ export class Controller {
     this.t += dt
     this.lastPos.copy(this.pos)
 
+    if (this.flyPhase !== 'none') return this.flyStep(dt, input, camYaw)
+
     // -- manual input takes over from any autonomous task
     const mag = Math.min(1, Math.hypot(input.x, input.y))
     this.manual = mag > 0.12
@@ -425,6 +448,78 @@ export class Controller {
     return this.finishFrame(dt)
   }
 
+  private flyStep(dt: number, input: Input, camYaw: number): AvatarFrame {
+    this.flyT += dt
+    const ph = this.flyPhase, x = this.pos.x, z = this.pos.z
+    const gy = Math.max(height(x, z), waterLevel(x, z)), alt = this.pos.y - gy
+    const mag = Math.min(1, Math.hypot(input.x, input.y)); this.manual = mag > 0.12
+    this.idle = 0; this.cur = null; this.queue.length = 0
+    // crouch, then push off the ground
+    if (ph === 'takeoff' && this.flyT >= 0.5) { this.flyPhase = 'air'; this.flyT = 0; this.posture = 'stand'; this.vy = 4.6 }
+    const air = this.flyPhase === 'air', landing = this.flyPhase === 'landing', canGo = air || landing
+    // horizontal: the velocity vector accelerates toward the camera-relative intent, the body turns after it
+    let wantSpeed = 0
+    if (canGo && this.manual) {
+      const d = this.move.set(Math.sin(camYaw) * input.y - Math.cos(camYaw) * input.x, 0, Math.cos(camYaw) * input.y + Math.sin(camYaw) * input.x)
+      if (d.lengthSq() > 1e-6) { this.speedDir = Math.atan2(d.x, d.z); this.faceYaw = this.speedDir }
+      wantSpeed = FLY * mag * (landing ? 0.35 : 1)
+    }
+    const dvx = Math.sin(this.speedDir) * wantSpeed, dvz = Math.cos(this.speedDir) * wantSpeed
+    let ex = dvx - this.vx, ez = dvz - this.vz
+    const el = Math.hypot(ex, ez), lim = (wantSpeed > this.speed ? FLY_ACC : FLY_DEC) * dt
+    if (el > lim && el > 1e-9) { ex *= lim / el; ez *= lim / el }
+    this.vx += ex; this.vz += ez
+    this.speed = Math.hypot(this.vx, this.vz)
+    if (this.speed < 0.03 && wantSpeed === 0) { this.speed = 0; this.vx = this.vz = 0 }
+    if (this.speed > 0.05) this.velDir = Math.atan2(this.vx, this.vz)
+    {
+      const d = angDiff(this.yaw, this.faceYaw), want = d * (1 - Math.exp(-dt * 3.2)) // a wide, unhurried turn
+      const maxStep = 190 * Math.PI / 180 * dt
+      this.yaw += Math.max(-maxStep, Math.min(maxStep, want))
+    }
+    // vertical: Space / up climbs, Shift / down dives, nothing hovers; a first gentle climb after take-off; landing flares near the ground
+    const lift = Math.max(-1, Math.min(1, input.lift ?? 0))
+    let wantVy = lift * CLIMB
+    if (this.flyPhase === 'takeoff') wantVy = 0
+    else if (air && lift === 0 && this.flyT < 1.4) wantVy = 1.6
+    else if (landing) wantVy = -Math.min(3.6, 0.7 + alt * 0.9)
+    this.vy += (wantVy - this.vy) * (1 - Math.exp(-dt * (landing ? 2.6 : 3)))
+    // horizontal move: trunks, boulders and the house stop us below tree-top height; the world has an edge
+    if (this.speed > 0.01) {
+      const sd = this.velDir
+      let nx = x + Math.sin(sd) * this.speed * dt, nz = z + Math.cos(sd) * this.speed * dt
+      if (alt < TREE_TOP) { const o = this.pushOut(nx, nz, 0.7); nx = o.x; nz = o.z }
+      const r = Math.hypot(nx, nz), edge = WORLD.walk + 20
+      if (r > edge) { nx *= edge / r; nz *= edge / r }
+      this.pos.x = nx; this.pos.z = nz
+    }
+    // altitude: never under the ground ahead (it looks 3 m forward so a hillside is cleared, not clipped), never above the ceiling
+    const ax = this.pos.x + Math.sin(this.velDir) * Math.min(3, this.speed * 0.5), az = this.pos.z + Math.cos(this.velDir) * Math.min(3, this.speed * 0.5)
+    const g0 = Math.max(height(this.pos.x, this.pos.z), waterLevel(this.pos.x, this.pos.z)), g1 = Math.max(height(ax, az), waterLevel(ax, az))
+    this.pos.y += this.vy * dt
+    if (!landing && this.flyPhase !== 'takeoff') {
+      const floor = Math.max(g0, g1) + MIN_ALT
+      if (this.pos.y < floor) { this.pos.y += (floor - this.pos.y) * (1 - Math.exp(-dt * 10)); if (this.pos.y < g0 + MIN_ALT * 0.6) this.pos.y = g0 + MIN_ALT * 0.6; if (this.vy < 0) this.vy *= 0.5 }
+      if (this.pos.y > g0 + MAX_ALT) { this.pos.y = g0 + MAX_ALT; if (this.vy > 0) this.vy = 0 }
+    } else if (this.pos.y < g0) this.pos.y = g0
+    if (this.flyPhase === 'takeoff') this.pos.y += (g0 - this.pos.y) * (1 - Math.exp(-dt * 18))
+    // touchdown: a soft crouch, then stand
+    if (landing && this.pos.y - g0 < 0.1) {
+      this.pos.y = g0; this.flyPhase = 'none'; this.vy = 0; this.posture = 'crouch'; this.queue.push({ k: 'post', p: 'stand' })
+      this.ev.splash && waterDepth(this.pos.x, this.pos.z) > 0.3 && this.ev.splash(this.pos.x, this.pos.z)
+    }
+    // pose weights: a forward lean that grows with speed; the wings fold away as the ground comes near
+    const a2 = this.pos.y - g0
+    const wantW = this.flyPhase === 'air' ? 1 : this.flyPhase === 'landing' ? THREE.MathUtils.clamp(a2 / 1.6, 0, 1) : 0
+    this.flyW += (wantW - this.flyW) * (1 - Math.exp(-dt * 3.5)); if (this.flyW < 0.003 && wantW === 0) this.flyW = 0
+    const lean = this.flyW * (0.35 + 0.75 * Math.min(1, this.speed / FLY)) + this.flyW * this.vy * 0.03
+    this.tilt += (lean - this.tilt) * (1 - Math.exp(-dt * 5))
+    this.walkW += (0 - this.walkW) * (1 - Math.exp(-dt * 9)); if (this.walkW < 0.003) this.walkW = 0
+    this.gaitSpeed += (0 - this.gaitSpeed) * (1 - Math.exp(-dt * 10))
+    this.swimW += (0 - this.swimW) * (1 - Math.exp(-dt * 4)); this.moving = false; this.inWater = false; this.backing = false
+    return this.finishFrame(dt)
+  }
+
   private seatedStep(dt: number, mag: number) {
     const c = this.cur, tw = c && (c.k === 'mount' || c.k === 'dismount') ? c : null
     const sw = tw ? tw.ride : this.seat!.ride, hd = this.legLen / 2, ease = (x: number) => x * x * (3 - 2 * x)
@@ -474,7 +569,7 @@ export class Controller {
       p: this.pose, walkW: this.walkW, phase: this.phase, run: this.run, speed: this.gaitSpeed, swim: this.swimW, swimCycle: this.swimCycle, swimSpeed: this.swimSpeed, t: this.t, blink: this.blink.value,
       idleBreath: Math.sin(this.t * (this.breathAmt > 0 ? 0.6 : 1.7)) * 0.5 + 0.5,
       lookYaw: this.lookYaw, lookPitch: this.lookPitch, turnLean: this.turnLean, speedLean: this.speedLean,
-      dt, post: this.posture, rev: this.backing, emote: this.emote,
+      dt, post: this.posture, rev: this.backing, emote: this.emote, fly: this.flyW,
     }
   }
   private speedDir = 0; private velDir = 0; private vx = 0; private vz = 0

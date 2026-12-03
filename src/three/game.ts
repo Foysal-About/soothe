@@ -148,7 +148,7 @@ export class Game {
       sound.baa(Math.hypot(x - this.ctl.pos.x, z - this.ctl.pos.z), (dx * -Math.cos(yaw) + dz * Math.sin(yaw)) / d)
     }
 
-    this.input = new Input(canvas, { rotate: (dx, dy) => this.cam.rotate(dx, dy), zoom: (dy) => this.cam.zoom(dy), click: (e) => this.click(e), wave: () => this.ctl.wave() })
+    this.input = new Input(canvas, { rotate: (dx, dy) => this.cam.rotate(dx, dy), zoom: (dy) => this.cam.zoom(dy), click: (e) => this.click(e), wave: () => this.ctl.wave(), fly: () => this.toggleFlight() })
     this.unsub = onSettings(() => { const s = getSettings(); if (s.quality !== this.qual) this.applyQuality(); this.atmo.set(s.sky, s.rain) })
     this.ro.observe(canvas)
     this.applyQuality()
@@ -205,8 +205,10 @@ export class Game {
     this.avatar = rig; this.scene.add(rig.root); this.ctl.legLen = rig.legLen
   }
   /** place the player instantly (used to restore the saved position) */
+  /** wings on or off (the F key and the wing button) */
+  toggleFlight() { if (this.input.active && !this.rowing) this.ctl.toggleFlight() }
   teleport(x: number, z: number, yaw: number, posture: 'stand' | 'crouch' | 'sit' | 'lie' = 'stand') {
-    const c = this.ctl; c.cancel()
+    const c = this.ctl; c.endFlight(); c.cancel()
     c.pos.set(x, height(x, z), z); c.yaw = c.faceYaw = yaw; c.posture = posture; Object.assign(c.pose, POSTURES[posture])
     this.cam.snap(x, c.pos.y, z, yaw)
   }
@@ -312,6 +314,7 @@ export class Game {
   }
 
   private step(dt: number, t: number) {
+    this.input.flying = this.ctl.flying
     const inp = this.input.read()
     windU.uTime.value = t
     windU.uWind.value = 0.55 + 0.35 * Math.sin(t * 0.17) + 0.15 * Math.sin(t * 0.53 + 2)
@@ -359,7 +362,7 @@ export class Game {
     if (this.ctl.swimming) { const f = this.ctl.moving || this.ctl.speed > 0.3 ? 4 : 1.2; if (Math.floor(t * f) !== Math.floor((t - dt) * f)) this.water.ripple(this.ctl.pos.x, this.ctl.pos.z, f > 2 ? 0.9 : 0.5) }
     else if (this.ctl.inWater && this.ctl.moving && Math.floor(t * 3) !== Math.floor((t - dt) * 3)) this.water.ripple(this.ctl.pos.x, this.ctl.pos.z, 0.7)
 
-    this.cam.update(dt, this.ctl.pos, this.ctl.posture, this.avatar.height)
+    this.cam.update(dt, this.ctl.pos, this.ctl.posture, this.avatar.height, this.ctl.flyW)
 
     // sun + shadows follow the player
     this.sun.target.position.copy(this.ctl.pos); this.sun.position.copy(this.ctl.pos).addScaledVector(SUN_DIR, 70)
