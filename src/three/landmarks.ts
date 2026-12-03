@@ -1,4 +1,4 @@
-import { HILLS, POND, RIVER, RIVER_LEVEL, RIVER_W, height, pathDist, slope, waterDepth, waterLevel } from './terrain'
+import { HILLS, POND, RIVER, RIVER_LEVEL, RIVER_W, height, pathDist, setPad, slope, waterDepth, waterLevel } from './terrain'
 
 /** Hand-placed spots that must be identical on every device. They depend only on the analytic terrain. */
 function findSwingSpot() {
@@ -85,6 +85,43 @@ const GC = Math.cos(GARDEN.yaw), GS = Math.sin(GARDEN.yaw)
 /** world to garden-local (lx right, lz toward the entrance) and back */
 export const gardenLocal = (x: number, z: number) => { const dx = x - GARDEN.x, dz = z - GARDEN.z; return { lx: dx * GC - dz * GS, lz: dx * GS + dz * GC } }
 export const gardenWorld = (lx: number, lz: number) => ({ x: GARDEN.x + lx * GC + lz * GS, z: GARDEN.z - lx * GS + lz * GC })
+/**
+ * The cottage: a small wooden house a little off a path, door and porch toward it. Local frame like the garden's
+ * (lx right, lz toward the porch). The land under it is levelled (setPad), so the floor, the porch and the ground agree.
+ * House: lx -2.8..2.8, lz -2.3..2.3; porch lz 2.3..3.9; door at lx 1.0.
+ */
+export const COTTAGE = (() => {
+  let best = { x: -40, z: -40, score: 1e9 }
+  for (let r = 28; r <= 72; r += 2)
+    for (let a = 0; a < Math.PI * 2; a += 0.08) {
+      const x = Math.cos(a) * r, z = Math.sin(a) * r
+      if (Math.hypot(x - SWING.x, z - SWING.z) < 24 || Math.hypot(x - PASTURE.x, z - PASTURE.z) < PASTURE.r + 14) continue
+      if (Math.hypot(x - DOCK.x, z - DOCK.z) < 26 || Math.hypot(x - POND.x, z - POND.z) < POND.r + 16) continue
+      if (Math.hypot(x - GARDEN.x, z - GARDEN.z) < GARDEN.r + 18) continue
+      const pd = pathDist(x, z); if (pd < 10 || pd > 15) continue
+      let sc = r * 0.012 + Math.abs(pd - 12) * 0.1, bad = false
+      for (let k = 0; k < 13 && !bad; k++) {
+        const rr = k ? (k > 6 ? 6 : 11) : 0, aa = k * 0.9
+        const px = x + Math.cos(aa) * rr, pz = z + Math.sin(aa) * rr
+        if (waterLevel(px, pz) > -1e5 || (rr > 0 && pathDist(px, pz) < 2)) bad = true
+        sc += slope(px, pz) * 2
+      }
+      if (!bad && sc < best.score) best = { x, z, score: sc }
+    }
+  let yaw = 0, nearest = 1e9
+  for (let a = 0; a < Math.PI * 2; a += Math.PI / 32) {
+    const d = pathDist(best.x + Math.sin(a) * 12, best.z + Math.cos(a) * 12); if (d < nearest) { nearest = d; yaw = a }
+  }
+  let y = 0; for (const [dx, dz] of [[0, 0], [3, 0], [-3, 0], [0, 3], [0, -3], [2, 4], [-2, 4]]) y += height(best.x + dx, best.z + dz) / 7
+  setPad(best.x, best.z, y, 5.6, 4) // from here on height() is level under the house
+  return { x: best.x, z: best.z, y, yaw, r: 5.6, pathLen: Math.min(14, Math.max(8, nearest + 11)) }
+})()
+const CC = Math.cos(COTTAGE.yaw), CS = Math.sin(COTTAGE.yaw)
+export const cottageLocal = (x: number, z: number) => { const dx = x - COTTAGE.x, dz = z - COTTAGE.z; return { lx: dx * CC - dz * CS, lz: dx * CS + dz * CC } }
+export const cottageWorld = (lx: number, lz: number) => ({ x: COTTAGE.x + lx * CC + lz * CS, z: COTTAGE.z - lx * CS + lz * CC })
+/** inside the walls */
+export const inCottage = (x: number, z: number) => { const l = cottageLocal(x, z); return Math.abs(l.lx) < 2.55 && Math.abs(l.lz) < 2.15 }
+
 export const G = { court: 5.8, bedOut: 9.2, hedge: 9.6, hedgeOut: 10.3, walk: 0.8, pad: 1.4, padFrom: 7.6, entrance: 12.2 }
 /** inside the heart-shaped bed: the point toward the entrance, so it reads the right way up as you walk in */
 export function inHeart(lx: number, lz: number) {
@@ -106,7 +143,7 @@ export function gardenKind(lx: number, lz: number) {
 }
 
 /** Benches (Stockholm-style park benches): where they stand and which way a sitter faces (+Z at yaw 0). */
-export interface BenchSpot { x: number; z: number; y: number; yaw: number }
+export interface BenchSpot { x: number; z: number; y: number; yaw: number; kind?: 'porch' | 'sofa' | 'bed'; approach?: { x: number; z: number } }
 export const BENCHES: BenchSpot[] = (() => {
   const out: BenchSpot[] = []
   const add = (x: number, z: number, lookX: number, lookZ: number) => out.push({ x, z, y: height(x, z), yaw: Math.atan2(lookX - x, lookZ - z) })
@@ -140,14 +177,23 @@ export const BENCHES: BenchSpot[] = (() => {
   // the top of the hill at the end of the long path: a bench with a view back over the whole meadow
   const hl = HILLS[1], k = 2.6 / Math.hypot(hl.x, hl.z)
   add(hl.x - hl.x * k, hl.z - hl.z * k, 0, 0)
+  // the cottage: a bench on the porch, a sofa facing the fire, the edge of the bed
+  const seat = (lx: number, lz: number, yawAdd: number, kind: 'porch' | 'sofa' | 'bed', app?: [number, number]) => {
+    const p = cottageWorld(lx, lz), a = app ? cottageWorld(app[0], app[1]) : undefined
+    out.push({ x: p.x, z: p.z, y: COTTAGE.y, yaw: COTTAGE.yaw + yawAdd, kind, approach: a })
+  }
+  seat(-1.4, 2.78, 0, 'porch')
+  seat(-1.2, 0.35, Math.PI, 'sofa', [0.1, -0.45])
+  seat(1.0, -1.05, -Math.PI / 2, 'bed', [0.5, 0.0])
   return out
 })()
 
 export const KEEP_CLEAR = [{ x: SWING.x, z: SWING.z, r: 7 }, { x: DOCK.x, z: DOCK.z, r: 6 }, { x: PASTURE.x, z: PASTURE.z, r: PASTURE.r + 2 },
-  { x: GARDEN.x, z: GARDEN.z, r: GARDEN.r + 1.5 }, ...BENCHES.map((b) => ({ x: b.x, z: b.z, r: 2.6 }))]
+  { x: GARDEN.x, z: GARDEN.z, r: GARDEN.r + 1.5 }, { x: COTTAGE.x, z: COTTAGE.z, r: 11 }, ...BENCHES.map((b) => ({ x: b.x, z: b.z, r: 2.6 }))]
 export const inKeepClear = (x: number, z: number) => KEEP_CLEAR.some((k) => (x - k.x) ** 2 + (z - k.z) ** 2 < k.r * k.r)
 /** no meadow grass here: the garden's gravel and beds, and the ground under each bench */
 export function noGrass(x: number, z: number) {
   if ((x - GARDEN.x) ** 2 + (z - GARDEN.z) ** 2 < 13 * 13) { const { lx, lz } = gardenLocal(x, z); if (gardenKind(lx, lz)) return true }
+  if ((x - COTTAGE.x) ** 2 + (z - COTTAGE.z) ** 2 < 6.4 * 6.4) return true // the house, its porch and the lawn round it are a clean carpet of ground
   return BENCHES.some((b) => (x - b.x) ** 2 + (z - b.z) ** 2 < 1.6 * 1.6)
 }

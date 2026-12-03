@@ -115,7 +115,16 @@ export function riverAt(x: number, z: number) {
   return best < REACH ? { d: best, lv, s } : null
 }
 
+/** a level pad the land is eased onto (the cottage); registered once by landmarks.ts */
+const PAD = { x: 0, z: 0, y: 0, r: 0, blend: 0 }
+export function setPad(x: number, z: number, y: number, r: number, blend: number) { PAD.x = x; PAD.z = z; PAD.y = y; PAD.r = r; PAD.blend = blend }
 export function height(x: number, z: number) {
+  const h = rawHeight(x, z)
+  if (!PAD.r) return h
+  const d = Math.hypot(x - PAD.x, z - PAD.z); if (d >= PAD.r + PAD.blend) return h
+  return d <= PAD.r ? PAD.y : mix(PAD.y, h, smoothstep(PAD.r, PAD.r + PAD.blend, d))
+}
+function rawHeight(x: number, z: number) {
   const h = hNoStream(x, z), r = riverAt(x, z)
   if (!r) return h
   const W = RIVER_W, ds = r.d

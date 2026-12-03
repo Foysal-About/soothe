@@ -38,7 +38,7 @@ export const MESSAGES = [
   'You made it to this moment. That counts.',
 ]
 
-const WALK = 1.15, RUN = 2.6, ACCEL = 2.6, DECEL = 4.5 // m/s and m/s²: a calm stroll and a light jog (relaxing world); the walk matches the stride of the walk clip
+const WALK = 1.15, RUN = 3.0, ACCEL = 2.6, DECEL = 4.5 // m/s and m/s²: a calm stroll and a light jog (relaxing world); the walk matches the stride of the walk clip
 const smooth = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
 const rnd = (a: number, b: number) => a + Math.random() * (b - a)
 const ease = (t: number) => t * t * (3 - 2 * t)
@@ -211,6 +211,21 @@ export class Controller {
   flowerTo(px: number, pz: number, onGive: () => void) {
     this.cancel(); const t = this.near(px, pz, 1.1)
     this.goTo(t.x, t.z, [{ k: 'face', yaw: Math.atan2(px - t.x, pz - t.z) }, { k: 'emote', n: 'offer', d: 3, fx: () => { onGive(); setTimeout(() => this.ev.heart?.(new THREE.Vector3(this.pos.x, this.pos.y + 2, this.pos.z)), 900) } }])
+  }
+  /** walk up to the dog, crouch to its level and stroke it; onPet fires once you are down */
+  petAt(px: number, pz: number, onPet: () => void) {
+    this.cancel(); const t = this.near(px, pz, 0.8)
+    this.goTo(t.x, t.z, [{ k: 'face', yaw: Math.atan2(px - t.x, pz - t.z) }, { k: 'post', p: 'crouch' }, { k: 'call', fn: onPet }, { k: 'wait', d: 3.2 }, { k: 'post', p: 'stand' }])
+  }
+  /** an overarm throw; fx fires as the ball leaves the hand */
+  throwFx(fx: () => void) {
+    if (this.seat) return
+    this.cancel(); if (this.posture !== 'stand') this.queue.push({ k: 'post', p: 'stand' })
+    this.queue.push({ k: 'emote', n: 'wave', d: 1.1, fx: () => setTimeout(fx, 450) })
+  }
+  /** sit on the hearth rug in front of the fire, on your side of it, looking into the flames */
+  sitAt(x: number, z: number, yaw: number, secs = 20) {
+    this.cancel(); this.goTo(x, z, [{ k: 'face', yaw }, { k: 'post', p: 'sit' }, { k: 'wait', d: 0.8 }, { k: 'emote', n: 'gaze', d: secs }])
   }
   /** a gift or a kiss arrived: a small happy reaction */
   delight() { if (this.seat || this.posture !== 'stand' || this.cur) return; this.queue.push({ k: 'emote', n: 'giggle', d: 1.6 }) }
