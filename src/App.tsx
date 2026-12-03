@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Game } from './three/game'
+import { AimPad } from './ui/AimPad'
 import { Joystick } from './ui/Joystick'
 import { Home } from './ui/Home'
 import { Login, type Panel } from './ui/Onboarding'
@@ -47,7 +48,7 @@ export default function App() {
   const [sw, setSw] = useState({ near: false, on: false, pal: false }) // contextual swing menu
   const [bt, setBt] = useState({ near: false, on: false, pal: false, rowing: false }) // contextual boat menu
   const [bn, setBn] = useState({ i: -1, on: false, pal: false }) // contextual bench menu
-  const [pup, setPup] = useState({ near: false, fire: false, busy: false }) // Paapie and the hearth
+  const [pup, setPup] = useState({ near: false, fire: false, busy: false, follow: false, hold: false }) // Paapie and the hearth
   const [panel, setPanel] = useState<Panel | 'pause' | 'leave' | null>(null)
   useAutoFullscreen(started)
   const [shot, setShot] = useState(false) // photo mode: the interface hides while the picture is taken
@@ -65,8 +66,8 @@ export default function App() {
       setBt((o) => (o.near === b.near && o.on === b.on && o.pal === b.pal && o.rowing === b.rowing ? o : b))
       const ci = g.benchNear(), c = { i: ci, on: g.ctl.onBench, pal: ci >= 0 && g.partnerOnBench(ci) }
       setBn((o) => (o.i === c.i && o.on === c.on && o.pal === c.pal ? o : c))
-      const u = { near: g.pupNear(), fire: g.fireNear(), busy: g.paapie.fetching }
-      setPup((o) => (o.near === u.near && o.fire === u.fire && o.busy === u.busy ? o : u))
+      const u = { near: g.pupNear(), fire: g.fireNear(), busy: g.paapie.fetching, follow: g.paapie.following, hold: g.holdingBall }
+      setPup((o) => (o.near === u.near && o.fire === u.fire && o.busy === u.busy && o.follow === u.follow && o.hold === u.hold ? o : u))
     }, 250)
     return () => clearInterval(id)
   }, [])
@@ -242,11 +243,24 @@ export default function App() {
         </div>
       )}
 
+      {ui && started && (
+        <div className="absolute right-3 top-1/2 z-10 flex -translate-y-1/2 flex-col gap-2 max-[560px]:top-[44%]" role="group" aria-label="Paapie">
+          <button className="chip flex items-center gap-2" onClick={act(() => game.current?.whistle())} aria-label={pup.follow ? 'Whistle: let Paapie roam' : 'Whistle for Paapie'}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><circle cx="8" cy="14" r="5" /><path d="M12 11l9-3v4l-5 1.5" /><path d="M8 11v-2" /></svg>
+            {pup.follow ? 'Let Paapie roam' : 'Whistle'}
+          </button>
+          <button className="chip flex items-center gap-2" onClick={act(() => game.current?.ballToHand())} disabled={pup.busy && !pup.hold} aria-label={pup.hold ? 'Put the ball away' : 'Take out the ball'}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden><circle cx="12" cy="12" r="9" /><path d="M4 9c5 2 11 2 16 0M4 15c5-2 11-2 16 0" /></svg>
+            {pup.hold ? 'Put ball away' : 'Ball'}
+          </button>
+        </div>
+      )}
+      {ui && started && pup.hold && <AimPad onAim={(x, y) => game.current?.setAim(x, y)} onEnd={(fire) => game.current?.endAim(fire)} />}
+
       {ui && !sw.on && !bt.on && !bn.on && (pup.near || pup.fire) && (
         <div className="absolute bottom-[26%] left-1/2 flex -translate-x-1/2 flex-wrap items-center justify-center gap-2" role="group" aria-label="Paapie and the fire">
           {pup.near && <>
             <button className="chip" onClick={act(() => game.current?.petPup())}>Pet Paapie</button>
-            <button className="chip" onClick={act(() => game.current?.fetchBall())} disabled={pup.busy}>Throw the ball</button>
           </>}
           {pup.fire && <button className="chip" onClick={act(() => game.current?.fireSit())}>Sit by the fire</button>}
         </div>

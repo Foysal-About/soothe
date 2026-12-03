@@ -6,7 +6,7 @@ import { Controller, type Events } from './controller'
 import { POSTURES } from '../character/pose'
 import { HORIZON, SUN_DIR, ZENITH, buildSky } from './sky'
 import { POND, RIVER_W, buildTerrain, height, riverAt, waterDepth, waterLevel } from './terrain'
-import { buildVegetation, windU, type Quality } from './vegetation'
+import { buildVegetation, windU, type Quality, type Solid } from './vegetation'
 import { buildWater } from './water'
 import { Swing } from './swing'
 import { Boat } from './boat'
@@ -15,6 +15,7 @@ import { Bench, buildGarden, buildTulipPatches } from './garden'
 import { BENCHES, COTTAGE, cottageWorld, inCottage } from './landmarks'
 import { Cottage } from './cottage'
 import { Paapie } from './paapie'
+import { Ball } from './ball'
 import { sound } from '../audio/sound'
 import { bakeMap } from './minimap'
 import { buildNature, loadNature } from './nature'
@@ -41,7 +42,12 @@ export class Game {
   readonly boat = new Boat()
   readonly flock = new Flock()
   readonly picnic = new Picnic()
-  readonly paapie = new Paapie()
+  paapie!: Paapie
+  readonly ball = new Ball()
+  private nightK = 0; private throwing = false
+  private aim = { on: false, x: 0, y: 0 }
+  private aimRing!: THREE.Mesh; private aimDots!: THREE.Points; private aimPos!: THREE.BufferAttribute
+  private petCtx = { me: new THREE.Vector3(), meYaw: 0, meMoving: false, mePosture: 'stand', other: null as THREE.Vector3 | null, ball: this.ball, spots: [] as THREE.Vector3[], trees: [] as Solid[], butterflies: [] as THREE.Vector3[], night: 0 }
   private cottage!: Cottage
   private hemi = new THREE.HemisphereLight('#cfe6ff', '#86a85a', 1.7)
   private atmo!: Atmosphere
@@ -116,7 +122,7 @@ export class Game {
 
     this.ambient = new Ambient(this.scene, mobile) // butterflies, falling leaves, pollen, hearts
     this.ctl.butterflies = this.ambient.butterflyPos
-    this.atmo = new Atmosphere({ scene: this.scene, sun: this.sun, hemi: this.hemi, sky: this.sky, water: this.water, grass: this.veg.grassTint, fogBase: FOG, mood: (n) => { this.ambient.setMood(n); this.picnic.setNight(n); this.cottage?.setNight(n) } }, mobile)
+    this.atmo = new Atmosphere({ scene: this.scene, sun: this.sun, hemi: this.hemi, sky: this.sky, water: this.water, grass: this.veg.grassTint, fogBase: FOG, mood: (n) => { this.ambient.setMood(n); this.picnic.setNight(n); this.cottage?.setNight(n); this.nightK = n } }, mobile)
     this.atmo.snap(getSettings().sky, getSettings().rain)
     // the camera stays out of the leaves, the trunks and the swing's tree (all fixed, so gathered once)
     this.cam = new OrbitCamera(this.camera, { canopies: [...this.veg.canopies, ...this.swing.canopySpheres()], trunks: [...this.veg.solids, this.swing.solid] })
@@ -124,7 +130,14 @@ export class Game {
     this.ctl.yaw = this.ctl.faceYaw = 2.1
     const garden = buildGarden(q); this.scene.add(garden.group, ...this.benches.map((b) => b.group))
     this.veg.flowerSpots.push(...garden.spots) // the butterflies find the garden
-    this.cottage = new Cottage(q); this.scene.add(this.cottage.group, this.paapie.group); this.veg.flowerSpots.push(...this.cottage.spots)
+    this.paapie = new Paapie(mobile ? 3 : 5); this.cottage = new Cottage(q); this.scene.add(this.cottage.group, this.paapie.group, this.ball.mesh)
+    { // the landing marker shown while aiming a throw: a ring where it will land and a dotted arc to it
+      this.aimRing = new THREE.Mesh(new THREE.RingGeometry(0.26, 0.34, 28).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#fff4d6', transparent: true, opacity: 0.85, depthWrite: false }))
+      const g = new THREE.BufferGeometry(); this.aimPos = new THREE.BufferAttribute(new Float32Array(26 * 3), 3); g.setAttribute('position', this.aimPos)
+      this.aimDots = new THREE.Points(g, new THREE.PointsMaterial({ color: '#fff4d6', size: 0.09, transparent: true, opacity: 0.8, depthWrite: false })); this.aimDots.frustumCulled = false
+      this.aimRing.visible = this.aimDots.visible = false; this.scene.add(this.aimRing, this.aimDots)
+    }
+     this.veg.flowerSpots.push(...this.cottage.spots)
     const tulips = buildTulipPatches(q, this.veg.solids); this.scene.add(tulips.group); this.veg.flowerSpots.push(...tulips.spots) // and the wild tulips
     this.ctl.solids = [...this.veg.solids, this.swing.solid, ...garden.solids, ...this.benches.flatMap((b) => b.solids), ...this.cottage.solids]; this.paapie.solids = this.ctl.solids; this.paapie.onHeart = (p) => this.ambient.spawnHeart(p); this.ctl.swing = this.swing; this.ctl.boat = this.boat; this.ctl.bigTrees = this.veg.bigTrees
     this.ctl.ev = { ...ev, splash: (x, z) => { this.water.ripple(x, z, 1.8); setTimeout(() => this.water.ripple(x, z, 1.2), 160) }, ripple: (x, z, s) => { this.water.ripple(x, z, s); ev.ripple?.(x, z, s) }, heart: (p) => { this.spawnHeart(p); ev.heart?.(p) } }
@@ -166,6 +179,7 @@ export class Game {
   /** back to the home screen without reloading: drop the partner connection, return to Momo, stop the keys */
   reset() {
     this.mp?.dispose(); this.mp = null; this.picnic.clear()
+    this.ball.hide(); this.aim.on = false; this.throwing = false; this.aimRing.visible = this.aimDots.visible = false; this.paapie.setAuthority(true)
     this.setRig(new Avatar()); this.teleport(0, 0, 2.1)
     this.ctl.quiet = false; this.mySlot = 0
     this.input.hold(true)
@@ -228,14 +242,43 @@ export class Game {
   fireNear() { const c = cottageWorld(-1.2, -0.95); return this.cottage.inside && Math.hypot(this.ctl.pos.x - c.x, this.ctl.pos.z - c.z) < 2.6 && !this.ctl.seat && this.ctl.posture === 'stand' }
   /** sit on the rug, each of you on your own side, looking at the fire */
   fireSit() { const c = cottageWorld(-1.2 + (this.mySlot ? 0.45 : -0.45), -1.0); this.ctl.sitAt(c.x, c.z, COTTAGE.yaw - Math.PI); this.mp?.sendNow() }
-  /** pet Paapie: crouch beside it, then it wiggles with joy (your partner's Paapie does too) */
+  /** pet Paapie: crouch beside it, then it wiggles with joy (the brain's screen runs it; your partner's sees it too) */
   petPup() { const p = this.paapie; this.ctl.petAt(p.pos.x, p.pos.z, () => { p.pet(); this.spawnHeart(p.headPos()); this.mp?.emit('pet') }) }
-  /** throw the ball a few steps ahead; both Paapies run for it */
-  fetchBall() {
-    const c = this.ctl; let x = c.pos.x + Math.sin(c.yaw) * 7, z = c.pos.z + Math.cos(c.yaw) * 7
-    for (let k = 0; k < 6 && (waterDepth(x, z) > 0.1 || inCottage(x, z)); k++) { x = c.pos.x + (x - c.pos.x) * 0.75; z = c.pos.z + (z - c.pos.z) * 0.75 }
-    const tx = x, tz = z
-    c.throwFx(() => { this.paapie.throwBall(this.tmp.set(c.pos.x + Math.sin(c.yaw) * 0.4, c.pos.y + 1.4, c.pos.z + Math.cos(c.yaw) * 0.4), tx, tz, c.pos); this.mp?.emit('fetch', { x: tx, z: tz }) })
+  /** the whistle: a finger to the lips, the sound, and Paapie hears it (this screen or the other, whichever runs it) */
+  whistle() { this.ctl.whistleFx(() => { sound.whistle(1); this.paapie.hear('me'); this.mp?.emit('whistle') }) }
+  /** the ball: take it from a pocket into the hand (or put it away again) */
+  ballToHand() {
+    const b = this.ball
+    if (this.holdingBall) { b.hide(); this.mp?.emit('ball', { x: 0 }); return }
+    if (this.throwing || b.state === 'mouth' || this.paapie.fetching) return
+    this.ctl.pickFx(() => { b.hold('me'); this.mp?.emit('ball', { x: 1 }) })
+  }
+  get holdingBall() { return this.ball.state === 'hand' && this.ball.owner === 'me' }
+  /** aiming: x right, y up (away from the camera), each -1..1 and the length is the throw distance */
+  setAim(x: number, y: number) { this.aim.on = true; this.aim.x = x; this.aim.y = y }
+  endAim(fire: boolean) {
+    const a = this.aim, len = Math.hypot(a.x, a.y); a.on = false; this.aimRing.visible = this.aimDots.visible = false
+    if (!fire || len < 0.18 || !this.holdingBall || this.throwing) return
+    const t = this.aimTarget(this.tmp2), tx = t.x, tz = t.z; this.throwing = true
+    this.ctl.throwAt(Math.atan2(tx - this.ctl.pos.x, tz - this.ctl.pos.z), () => {
+      this.throwing = false
+      if (!this.holdingBall) return
+      this.ball.throw(this.handPos(this.avatar, this.ctl.pos, this.ctl.yaw, this.tmp3), tx, tz, 'me'); this.mp?.emit('throw', { x: tx, z: tz })
+    })
+  }
+  private tmp2 = new THREE.Vector3(); private tmp3 = new THREE.Vector3()
+  /** where the thrown ball would land for the current aim (kept on dry ground, and out of the house) */
+  private aimTarget(out: THREE.Vector3) {
+    const c = this.ctl, cy = this.cam.camYaw, a = this.aim
+    let dx = Math.sin(cy) * a.y - Math.cos(cy) * a.x, dz = Math.cos(cy) * a.y + Math.sin(cy) * a.x; const dl = Math.hypot(dx, dz) || 1; dx /= dl; dz /= dl
+    let d = 3 + 11 * Math.min(1, Math.hypot(a.x, a.y))
+    for (let k = 0; k < 8; k++) { const x = c.pos.x + dx * d, z = c.pos.z + dz * d; if (waterDepth(x, z) < 0.1 && !inCottage(x, z) && Math.hypot(x, z) < 140) break; d *= 0.8 }
+    return out.set(c.pos.x + dx * d, 0, c.pos.z + dz * d)
+  }
+  /** the right hand of a body (a ball is held there); bodies without one get a spot in front of the chest */
+  private handPos(rig: Rig, p: THREE.Vector3, yaw: number, out: THREE.Vector3) {
+    if (rig.handWorld) return rig.handWorld(out)
+    return out.set(p.x + Math.sin(yaw) * 0.35, p.y + 0.85, p.z + Math.cos(yaw) * 0.35)
   }
   benchSit(i: number) { this.ctl.sitBench(this.benches[i], this.mySlot); this.mp?.sendNow() }
   /** is the partner sitting on this bench? */
@@ -292,8 +335,22 @@ export class Game {
     { // the cottage (door, hearth, roof) and Paapie, who follows you both
       const inn = this.cottage.update(dt, this.ctl.pos.x, this.ctl.pos.z, this.camera.position)
       if (inn === 'in') this.ctl.ev.message?.('Warm in here. The fire is crackling.')
-      const r = this.mp?.remote, other = r && r.status === 'online' ? r.pos : null
-      this.paapie.update(dt, Date.now() / 1000, this.ctl.pos, other, this.ctl.speed > 0.4, this.ctl.yaw, this.ctl.posture)
+      const r = this.mp?.remote, other = r && r.status === 'online' ? r.pos : null, pc = this.petCtx
+      this.paapie.setAuthority(!other || this.mySlot === 0) // one screen runs Paapie's brain; the other shows what it sends
+      pc.me = this.ctl.pos; pc.meYaw = this.ctl.yaw; pc.meMoving = this.ctl.speed > 0.4; pc.mePosture = this.ctl.posture; pc.other = other
+      pc.spots = this.veg.flowerSpots; pc.trees = this.veg.bigTrees; pc.butterflies = this.ambient.butterflyPos; pc.night = this.nightK
+      this.paapie.update(dt, Date.now() / 1000, pc)
+      // the ball: in a hand, in the air, on the grass, or in Paapie's mouth
+      const b = this.ball
+      if (b.state === 'hand' && b.owner === 'remote' && !other) b.hide()
+      const hand = b.state === 'hand' ? (b.owner === 'me' ? this.handPos(this.avatar, this.ctl.pos, this.ctl.yaw, this.tmp2) : (r && r.rig.handWorld ? r.rig.handWorld(this.tmp2) : this.tmp2.set(r!.pos.x, r!.pos.y + 1, r!.pos.z))) : null
+      b.update(dt, hand, b.state === 'mouth' ? this.paapie.mouthWorld(this.tmp3) : null)
+      if (this.aim.on && this.holdingBall && !this.throwing) { // landing ring and a dotted arc to it
+        const to = this.aimTarget(this.tmp3), from = this.handPos(this.avatar, this.ctl.pos, this.ctl.yaw, this.tmp2), gy = height(to.x, to.z), dist = Math.hypot(to.x - from.x, to.z - from.z)
+        const T = Math.min(1.5, Math.max(0.7, 0.55 + dist * 0.065)), vy = (gy + 0.07 - from.y + 0.5 * 9.8 * T * T) / T, arr = this.aimPos.array as Float32Array
+        for (let i = 0; i < 26; i++) { const u = i / 25, tt = u * T; arr[i * 3] = from.x + (to.x - from.x) * u; arr[i * 3 + 1] = from.y + vy * tt - 4.9 * tt * tt; arr[i * 3 + 2] = from.z + (to.z - from.z) * u }
+        this.aimPos.needsUpdate = true; this.aimRing.position.set(to.x, gy + 0.04, to.z); this.aimRing.visible = this.aimDots.visible = true
+      }
     }
     this.soundT -= dt
     if (this.soundT <= 0) { this.soundT = 0.25; sound.near(waterDist(this.ctl.pos.x, this.ctl.pos.z)) }

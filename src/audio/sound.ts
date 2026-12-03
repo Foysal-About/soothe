@@ -164,6 +164,21 @@ class Sound {
     }
   }
 
+  /** a two-note whistle (rising, then a small fall), a little airy; vol 0..1 */
+  whistle(vol = 1) {
+    const ctx = this.ctx; if (!ctx || this.scene !== 'world') return
+    const t0 = ctx.currentTime, dur = 0.85
+    const o = ctx.createOscillator(); o.type = 'sine'
+    o.frequency.setValueAtTime(1500, t0); o.frequency.exponentialRampToValueAtTime(2500, t0 + 0.28); o.frequency.setValueAtTime(2500, t0 + 0.3); o.frequency.exponentialRampToValueAtTime(2050, t0 + dur)
+    const vib = ctx.createOscillator(); vib.frequency.value = 7; const vg = ctx.createGain(); vg.gain.value = 40; vib.connect(vg); vg.connect(o.frequency)
+    const nb = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate), d = nb.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1
+    const ns = ctx.createBufferSource(); ns.buffer = nb; const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 2300; bp.Q.value = 6
+    const ng = ctx.createGain(); ng.gain.value = 0.06
+    const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.14 * vol, t0 + 0.05); g.gain.setValueAtTime(0.14 * vol, t0 + dur - 0.2); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur)
+    o.connect(g); ns.connect(bp); bp.connect(ng); ng.connect(g); g.connect(this.sfxBus)
+    o.start(t0); vib.start(t0); ns.start(t0); o.stop(t0 + dur + 0.05); vib.stop(t0 + dur + 0.05); ns.stop(t0 + dur + 0.05)
+  }
+
   /** a sheep somewhere nearby: quieter with distance, panned to where it is relative to the camera */
   baa(dist: number, pan: number) {
     if (!this.ctx || !this.baaBuf || dist > 45 || this.scene !== 'world') return
