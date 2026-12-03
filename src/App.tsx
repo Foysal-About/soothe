@@ -13,7 +13,7 @@ import type { Me, Presence } from './net/state'
 import { LoopNet, devMe } from './net/loopback'
 import { sound } from './audio/sound'
 import { Minimap } from './ui/Minimap'
-import { RotateCard, goLandscape } from './ui/Landscape'
+import { RotateCard, goLandscape, useAutoFullscreen } from './ui/Landscape'
 
 type Act = [icon: string, label: string, fn: () => void, keepOpen?: boolean]
 /** the Together panel: gestures that stay open for repeats, moves and shared moments that close it */
@@ -48,6 +48,7 @@ export default function App() {
   const [bt, setBt] = useState({ near: false, on: false, pal: false, rowing: false }) // contextual boat menu
   const [bn, setBn] = useState({ i: -1, on: false, pal: false }) // contextual bench menu
   const [panel, setPanel] = useState<Panel | 'pause' | 'leave' | null>(null)
+  useAutoFullscreen(started)
   const [shot, setShot] = useState(false) // photo mode: the interface hides while the picture is taken
   const [flash, setFlash] = useState(false)
   const [muted, setMuted] = useState(sound.muted)

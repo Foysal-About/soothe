@@ -8,10 +8,24 @@ const phone = () => matchMedia('(pointer: coarse)').matches && Math.min(screen.w
  */
 export async function goLandscape() {
   if (!phone()) return
-  try {
-    if (!document.fullscreenElement) await document.documentElement.requestFullscreen?.({ navigationUI: 'hide' })
-    await (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> }).lock?.('landscape')
-  } catch { /* not allowed here (iOS Safari, desktop): the card below covers it */ }
+  try { if (!fsOn()) await toggleFullscreen() } catch { /* not allowed here (iOS Safari, desktop) */ }
+  try { await (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> }).lock?.('landscape') } catch { /* needs fullscreen on Android; the card below covers the rest */ }
+}
+
+/**
+ * Phones: the request made at Play can be refused (it ran after a network call, or the browser wanted a fresh tap), so
+ * until fullscreen has worked once, the next touch in the game tries again. After that, leaving fullscreen is respected.
+ */
+export function useAutoFullscreen(playing: boolean) {
+  useEffect(() => {
+    if (!playing || !phone() || !canFullscreen()) return
+    let done = fsOn()
+    const seen = () => { if (fsOn()) done = true }
+    const tap = () => { if (!done && !fsOn()) void goLandscape() }
+    document.addEventListener('fullscreenchange', seen); document.addEventListener('webkitfullscreenchange', seen)
+    addEventListener('pointerup', tap, true)
+    return () => { document.removeEventListener('fullscreenchange', seen); document.removeEventListener('webkitfullscreenchange', seen); removeEventListener('pointerup', tap, true) }
+  }, [playing])
 }
 
 export function RotateCard() {
