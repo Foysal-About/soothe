@@ -15,6 +15,8 @@ export interface Rig {
   /** hip-to-ground length in metres; strides and seat heights are derived from it */
   legLen: number
   apply(f: AvatarFrame): void
+  /** world position of the right hand (a ball is held there); not every body has one */
+  handWorld?(out: THREE.Vector3): THREE.Vector3
   dispose?(): void
 }
 

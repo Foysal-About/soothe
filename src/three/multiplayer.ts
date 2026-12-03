@@ -10,6 +10,7 @@ import { height as groundY, waterDepth } from './terrain'
 import { SUN_YAW } from './sky'
 import { Picnic } from './picnic'
 import { setSettings } from '../settings'
+import { sound } from '../audio/sound'
 
 const DELAY = 110 // ms: render the partner slightly in the past so there are always two samples to blend
 const MAX_EXTRAP = 250
@@ -209,7 +210,7 @@ export class Multiplayer {
         if (m.status === 'online') this.onNote?.(`${this.name} is here`)
         break
       case 'partner': if (this.remote) this.remote.setMember(m.partner); else this.remote = new RemotePlayer(this.game, m.partner); this.onPartner?.(m.partner, this.status); break
-      case 's': this.remote?.push(m.s); break
+      case 's': this.remote?.push(m.s); if (m.s.pt) this.game.paapie.receive(m.s, performance.now() / 1000); break
       case 'e': this.onEvent(m.n, m.d); break
     }
   }
@@ -235,10 +236,14 @@ export class Multiplayer {
       setTimeout(() => { this.game.flyFlower(from, this.ownHead()); this.game.ctl.delight() }, 800)
       this.onNote?.(`${this.name} gave you a flower`)
     }
-    else if (n === 'fetch') { // their ball: it flies from them to the spot, and our Paapie brings it back to them
-      if (d.x !== undefined && d.z !== undefined) this.game.paapie.throwBall(new THREE.Vector3(r.pos.x, r.pos.y + 1.4, r.pos.z), d.x, d.z, r.pos)
-      this.onNote?.(`${this.name} threw the ball for Paapie`)
-    } else if (n === 'pet') { this.game.paapie.pet(2.6); this.game.spawnHeart(this.game.paapie.headPos()) }
+    else if (n === 'pet') { this.game.paapie.pet(2.6); this.game.spawnHeart(this.game.paapie.headPos()) }
+    else if (n === 'whistle') { // they whistled: we hear it, and Paapie (if this screen runs it) answers them
+      const far = Math.hypot(this.game.ctl.pos.x - r.pos.x, this.game.ctl.pos.z - r.pos.z)
+      if (far < 60) sound.whistle(Math.max(0.2, 1 - far / 60)); this.game.paapie.hear('remote'); this.onNote?.(`${this.name} whistled for Paapie`)
+    } else if (n === 'ball') { const b = this.game.ball; if (d.x) { if (b.state !== 'mouth') b.hold('remote') } else if (b.state === 'hand' && b.owner === 'remote') b.hide() }
+    else if (n === 'throw') { // their ball flies from their hand to the spot; Paapie brings it back to them
+      if (d.x !== undefined && d.z !== undefined) { const hand = r.rig.handWorld ? r.rig.handWorld(new THREE.Vector3()) : new THREE.Vector3(r.pos.x, r.pos.y + 1.4, r.pos.z); this.game.ball.throw(hand, d.x, d.z, 'remote') }
+    }
     else if (n === 'picnic') { if (d.x !== undefined && d.z !== undefined) { this.game.picnic.place(d.x, d.z); this.onNote?.(`${this.name} laid out a picnic. Tap Have a picnic to join.`) } }
   }
 
@@ -257,7 +262,7 @@ export class Multiplayer {
     const key = `${sg}|${bt}|${c.posture}|${c.emote?.n ?? ''}|${c.emoteSeq}|${c.breathing ? 1 : 0}`
     if (this.sendAcc >= 1 / 15 || key !== this.lastKey) { // 15 Hz, plus instantly on any posture/emote change
       this.sendAcc = 0; this.lastKey = key
-      this.net.send({ t: 's', s: { x: c.pos.x, y: c.pos.y, z: c.pos.z, yaw: c.yaw, sp: c.speed, run: c.run, po: c.posture, em: c.emote?.n ?? null, ed: c.emote?.d ?? 0, ei: c.emoteSeq, br: c.breathing ? 1 : 0, sg, sa: sg ? c.swing!.angle : 0, sv: sg ? c.swing!.vel : 0, bt, bp: b.p, bv: b.v, bd: b.dir } })
+      this.net.send({ t: 's', s: { x: c.pos.x, y: c.pos.y, z: c.pos.z, yaw: c.yaw, sp: c.speed, run: c.run, po: c.posture, em: c.emote?.n ?? null, ed: c.emote?.d ?? 0, ei: c.emoteSeq, br: c.breathing ? 1 : 0, sg, sa: sg ? c.swing!.angle : 0, sv: sg ? c.swing!.vel : 0, bt, bp: b.p, bv: b.v, bd: b.dir, ...this.game.paapie.payload(performance.now() / 1000) } })
     }
   }
 

@@ -217,11 +217,23 @@ export class Controller {
     this.cancel(); const t = this.near(px, pz, 0.8)
     this.goTo(t.x, t.z, [{ k: 'face', yaw: Math.atan2(px - t.x, pz - t.z) }, { k: 'post', p: 'crouch' }, { k: 'call', fn: onPet }, { k: 'wait', d: 3.2 }, { k: 'post', p: 'stand' }])
   }
-  /** an overarm throw; fx fires as the ball leaves the hand */
-  throwFx(fx: () => void) {
+  /** an overarm throw toward yaw; fx fires as the ball leaves the hand */
+  throwAt(yaw: number, fx: () => void) {
     if (this.seat) return
     this.cancel(); if (this.posture !== 'stand') this.queue.push({ k: 'post', p: 'stand' })
-    this.queue.push({ k: 'emote', n: 'wave', d: 1.1, fx: () => setTimeout(fx, 450) })
+    this.queue.push({ k: 'face', yaw }, { k: 'emote', n: 'throw', d: 1.1, fx: () => setTimeout(fx, 560) })
+  }
+  /** a whistle: finger to the lips; fx fires as the sound starts */
+  whistleFx(fx: () => void) {
+    if (this.seat) { fx(); return }
+    this.cancel(); if (this.posture !== 'stand') this.queue.push({ k: 'post', p: 'stand' })
+    this.queue.push({ k: 'emote', n: 'whistle', d: 1.6, fx: () => setTimeout(fx, 450) })
+  }
+  /** take a ball from a pocket; fx fires when it is in the hand */
+  pickFx(fx: () => void) {
+    if (this.seat) { fx(); return }
+    this.cancel(); if (this.posture !== 'stand') this.queue.push({ k: 'post', p: 'stand' })
+    this.queue.push({ k: 'emote', n: 'reach', d: 1.3, fx: () => setTimeout(fx, 500) })
   }
   /** sit on the hearth rug in front of the fire, on your side of it, looking into the flames */
   sitAt(x: number, z: number, yaw: number, secs = 20) {

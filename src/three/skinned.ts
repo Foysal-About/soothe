@@ -297,6 +297,9 @@ export class SkinnedHuman implements Rig {
     const head = this.bones.get('Head')!; head.getWorldPosition(this.headWorld); this.headWorld.y += 0.12
   }
 
+  /** the right hand, where a held ball goes */
+  handWorld(out: THREE.Vector3) { const h = this.bones.get('hand_r'); if (!h) return out.set(this.root.position.x, this.root.position.y + 1, this.root.position.z); h.getWorldPosition(out); return out.y += 0.03, out }
+
   /** procedural layers on top of the clips: gaze, lean, a wave, a hug, straight legs on the ground */
   private overlays(f: AvatarFrame, dt: number, post: string, seated: number) {
     const B = (n: string) => this.bones.get(n)!
@@ -336,6 +339,15 @@ export class SkinnedHuman implements Rig {
         const th = clamp((t / em!.d - 0.5) / 0.22, 0, 1) // hand to the mouth, then out toward them
         aim('upperarm_r', 'lowerarm_r', toWorld(0.35, 0.3, 0.8), k)
         aim('lowerarm_r', 'hand_r', toWorld(-0.15 + 0.35 * th, 0.9 - 0.55 * th, 0.45 + 0.55 * th), k)
+        break
+      }
+      case 'whistle':
+        aim('upperarm_r', 'lowerarm_r', toWorld(0.35, 0.3, 0.8), k); aim('lowerarm_r', 'hand_r', toWorld(-0.12, 0.95, 0.4), k)
+        break
+      case 'throw': { // arm back and up, then through toward where it is aimed (the body already faces it)
+        const w = clamp(t / (em!.d * 0.4), 0, 1), th = clamp((t / em!.d - 0.4) / 0.25, 0, 1), s = th * th * (3 - 2 * th)
+        aim('upperarm_r', 'lowerarm_r', toWorld(0.5 - 0.3 * s, 0.35 * (1 - s) + 0.4 * s, -0.7 * (1 - s) * w + 0.7 * s), k)
+        aim('lowerarm_r', 'hand_r', toWorld(0.4 - 0.3 * s, 0.9 * (1 - s) + 0.5 * s, -0.5 * (1 - s) * w + 0.9 * s), k)
         break
       }
       case 'offer':

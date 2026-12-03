@@ -78,6 +78,16 @@ export function applyEmote(p: Pose, name: string, t: number, d: number) {
       p.head += 5 * q; p.arc = lerp(p.arc, 1, q); p.smile = 1; p.blush = lerp(p.blush, 0.9, q); p.mouth = lerp(p.mouth, 0.25, q); p.lift += 2 * th * q
       break
     }
+    case 'whistle': { // a finger to the lips, head a little back, lips pursed
+      const q = ramp(t, d, 0.3)
+      p.head += -3 * q; p.mouth = lerp(p.mouth, 0.35, q); p.smile = lerp(p.smile, 0.4, q); p.lookY = lerp(p.lookY, 0.2, q)
+      break
+    }
+    case 'throw': { // wind up, then the arm comes through
+      const w = Math.min(1, t / (d * 0.4)), th = Math.max(0, Math.min(1, (t / d - 0.4) / 0.25))
+      p.torso += -4 * w + 9 * th; p.head += 2 * th; p.smile = lerp(p.smile, 0.7, w)
+      break
+    }
     case 'offer': { // an arm held out, holding something small
       const q = ramp(t, d, 0.5)
       p.shR = lerp(p.shR, -72, q); p.elR = lerp(p.elR, -30, q); p.torso += 4 * q; p.head += 5 * q
