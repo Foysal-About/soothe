@@ -62,7 +62,9 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
       <Slider label="Music" value={s.music} onChange={(music) => setSettings({ music })} />
       <Slider label="Sounds (birds, water, sheep)" value={s.sound} onChange={(sound) => setSettings({ sound })} />
       <Slider label="Camera sensitivity" value={s.look} min={LOOK_RANGE[0]} max={LOOK_RANGE[1]} onChange={(look) => setSettings({ look })} />
-      {canFullscreen() && <button className="chip" aria-pressed={full} onClick={() => void toggleFullscreen()}>{full ? 'Exit fullscreen' : 'Go fullscreen'}</button>}
+      {canFullscreen()
+        ? <button className="chip" aria-pressed={full} onClick={() => void toggleFullscreen()}>{full ? 'Exit fullscreen' : 'Go fullscreen'}</button>
+        : matchMedia('(pointer: coarse)').matches && <p className="rounded-2xl bg-[#eef5e4] px-4 py-2.5 text-xs text-moss/75">On iPhone, Safari cannot go fullscreen by itself. Tap Share, then Add to Home Screen, and open soothe from there to play fullscreen.</p>}
       <details className="rounded-2xl bg-[#eef5e4] px-4 py-3 text-sm text-moss">
         <summary className="cursor-pointer select-none font-semibold">Controls</summary>
         <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
