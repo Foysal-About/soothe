@@ -9,12 +9,13 @@ interface Props {
   onMe: (m: Me) => void
   ready: boolean
   error: string
-  onPlay: (m: Me | null) => void
+  onPlay: (m: Me | null, guest?: Role | 'momo') => void
   onAccount: () => void // sign out, or go to sign in for a guest
   onPanel: (p: Panel) => void
 }
 
 const NAME: Record<Role, string> = { bf: 'Him', gf: 'Her' }
+const GUEST: ['momo' | Role, string][] = [['momo', 'Momo'], ['bf', 'Him'], ['gf', 'Her']]
 
 /** The hub after sign-in: pick a character once, optionally join a partner, then Play. */
 export function Home({ me, onMe, ready, error, onPlay, onAccount, onPanel }: Props) {
@@ -23,6 +24,7 @@ export function Home({ me, onMe, ready, error, onPlay, onAccount, onPanel }: Pro
   const [role, setRole] = useState<Role>(w?.myRole ?? (partner?.role === 'bf' ? 'gf' : 'bf'))
   const [code, setCode] = useState(''); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false); const [copied, setCopied] = useState(false)
   const picked = w?.myRole ?? null
+  const [gc, setGc] = useState<'momo' | Role>('momo')
 
   // notice the partner joining or taking a role while this screen is open
   useEffect(() => { if (!me) return; const id = setInterval(() => api('me').then(onMe).catch(() => {}), 3000); return () => clearInterval(id) }, [me?.user.id, onMe]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -30,7 +32,7 @@ export function Home({ me, onMe, ready, error, onPlay, onAccount, onPanel }: Pro
 
   const run = async (fn: () => Promise<Me | void>) => { setErr(''); setBusy(true); try { await fn() } catch (x) { setErr((x as Error).message) } finally { setBusy(false) } }
   const play = () => run(async () => {
-    if (!me) return onPlay(null)
+    if (!me) return onPlay(null, gc)
     let m = me
     if (!m.world) m = await api('world/create', {})
     if (!m.world!.myRole) m = await api('world/role', { role, appearance: defaultLook(role) })
@@ -75,7 +77,12 @@ export function Home({ me, onMe, ready, error, onPlay, onAccount, onPanel }: Pro
                   <button className="chip shrink-0" disabled={busy || code.trim().length < 4}>Join room</button>
                 </form>
               </div>}
-          </> : <p className="text-center font-serif text-xl italic leading-snug text-moss">Momo is already here.</p>}
+          </> : <div>
+              <span className="mb-1.5 block text-sm font-semibold text-moss/80">Choose who to play as</span>
+              <div className="grid grid-cols-3 gap-2">
+                {GUEST.map(([r, n]) => <button key={r} aria-pressed={gc === r} onClick={() => setGc(r)} className="chip !min-h-14 !text-base">{n}</button>)}
+              </div>
+            </div>}
           <Err e={err} />
           {error
             ? <p role="alert" className="rounded-2xl bg-[#f8dcd6] px-4 py-3 text-sm text-[#7a2f25]">This browser can't show the 3D world: {error}</p>
