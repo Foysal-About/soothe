@@ -63,12 +63,12 @@ export class OrbitCamera {
   }
 
   /** follow the player at `pos`; a taller body (the GLB characters) gets a higher, longer boom */
-  update(dt: number, pos: THREE.Vector3, posture: Posture, bodyHeight: number) {
+  update(dt: number, pos: THREE.Vector3, posture: Posture, bodyHeight: number, fly = 0) {
     const cs = bodyHeight > 1.3 ? 1.4 : 1
     this.target.set(pos.x, pos.y + (posture === 'lie' ? 0.5 : 1.05) * cs, pos.z)
-    this.pivot.lerp(this.target, 1 - Math.exp(-dt * 9))
+    this.pivot.lerp(this.target, 1 - Math.exp(-dt * (9 - 4.5 * fly))) // in flight the camera trails a little, which reads as speed
     const cy = Math.cos(this.camPitch), right = this.right.set(-Math.cos(this.camYaw), 0, Math.sin(this.camYaw))
-    const d = this.dist * (posture === 'lie' ? 0.8 : 1) * (cs > 1 ? 1.25 : 1)
+    const d = this.dist * (posture === 'lie' ? 0.8 : 1) * (cs > 1 ? 1.25 : 1) * (1 + 0.3 * fly)
     const o = this.o.copy(this.pivot).addScaledVector(right, -0.45 * cs)
     const u = this.u.set(-Math.sin(this.camYaw) * cy, Math.sin(this.camPitch), -Math.cos(this.camYaw) * cy) // from the pivot back toward the camera
     const want = Math.max(1.0, Math.min(d, boomReach(o, u, d, this.col) - 0.3))

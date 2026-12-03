@@ -357,6 +357,16 @@ export class SkinnedHuman implements Rig {
         aim('upperarm_r', 'lowerarm_r', toWorld(0.3, -0.6, 0.75), k); aim('lowerarm_r', 'hand_r', toWorld(0.2, -0.7, 0.7), k)
         break
     }
+    // --- flight: arms swept out like wings, legs trailing behind the leaning body (the controller tilts the whole root forward)
+    if (f.fly && f.fly > 0.01) {
+      const fk = clamp(f.fly, 0, 1), flap = Math.sin(this.clock * 2.6) * 0.12
+      for (const [side, sx] of [['l', -1], ['r', 1]] as const) {
+        aim(`upperarm_${side}`, `lowerarm_${side}`, toWorld(sx * 0.78, 0.22 + flap, 0.55), fk)
+        aim(`lowerarm_${side}`, `hand_${side}`, toWorld(sx * 0.8, 0.2 + flap * 1.4, 0.5), fk)
+        aim(`thigh_${side}`, `calf_${side}`, toWorld(sx * 0.1, -0.5, -0.82), fk)
+        aim(`calf_${side}`, `foot_${side}`, toWorld(sx * 0.06, -0.3 - flap * 0.4, -0.94), fk)
+      }
+    }
     // --- gaze and lean (springs, so the head follows through)
     this.look.yaw = damp(this.look.yaw, f.lookYaw + f.p.lookX * 0.4, 6, dt); this.look.pitch = damp(this.look.pitch, f.lookPitch + f.p.lookY * -0.2, 6, dt)
     const turn = (n: string, ry: number, rx: number, rz: number) => {
