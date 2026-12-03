@@ -12,7 +12,9 @@ import { Swing } from './swing'
 import { Boat } from './boat'
 import { Flock } from './sheep'
 import { Bench, buildGarden, buildTulipPatches } from './garden'
-import { BENCHES } from './landmarks'
+import { BENCHES, COTTAGE, cottageWorld, inCottage } from './landmarks'
+import { Cottage } from './cottage'
+import { Paapie } from './paapie'
 import { sound } from '../audio/sound'
 import { bakeMap } from './minimap'
 import { buildNature, loadNature } from './nature'
@@ -39,13 +41,16 @@ export class Game {
   readonly boat = new Boat()
   readonly flock = new Flock()
   readonly picnic = new Picnic()
+  readonly paapie = new Paapie()
+  private cottage!: Cottage
   private hemi = new THREE.HemisphereLight('#cfe6ff', '#86a85a', 1.7)
   private atmo!: Atmosphere
   private rainT = 0; private coupleT = 6
   /** one line each, said as you sit down: the three garden alcoves, the pond, the river, the hilltop */
   readonly benches = BENCHES.map((b, i) => new Bench(b, [
     'The roses are out. Stay as long as you like.', 'A quiet corner, all in bloom.', 'Breathe in. Everything here is flowering.',
-    'Watch the water for a while.', 'Let the river do the moving.', 'The whole meadow, all at once. Take your time.'][i] ?? 'Sit a while. Nothing needs doing.'))
+    'Watch the water for a while.', 'Let the river do the moving.', 'The whole meadow, all at once. Take your time.',
+    'The porch light is on. Stay a while.', 'Warm, and the fire is right there.', 'Soft blankets, and nowhere to be.'][i] ?? 'Sit a while. Nothing needs doing.'))
   readonly input: Input
   readonly cam: OrbitCamera
   private soundT = 0
@@ -111,7 +116,7 @@ export class Game {
 
     this.ambient = new Ambient(this.scene, mobile) // butterflies, falling leaves, pollen, hearts
     this.ctl.butterflies = this.ambient.butterflyPos
-    this.atmo = new Atmosphere({ scene: this.scene, sun: this.sun, hemi: this.hemi, sky: this.sky, water: this.water, grass: this.veg.grassTint, fogBase: FOG, mood: (n) => { this.ambient.setMood(n); this.picnic.setNight(n) } }, mobile)
+    this.atmo = new Atmosphere({ scene: this.scene, sun: this.sun, hemi: this.hemi, sky: this.sky, water: this.water, grass: this.veg.grassTint, fogBase: FOG, mood: (n) => { this.ambient.setMood(n); this.picnic.setNight(n); this.cottage?.setNight(n) } }, mobile)
     this.atmo.snap(getSettings().sky, getSettings().rain)
     // the camera stays out of the leaves, the trunks and the swing's tree (all fixed, so gathered once)
     this.cam = new OrbitCamera(this.camera, { canopies: [...this.veg.canopies, ...this.swing.canopySpheres()], trunks: [...this.veg.solids, this.swing.solid] })
@@ -119,8 +124,9 @@ export class Game {
     this.ctl.yaw = this.ctl.faceYaw = 2.1
     const garden = buildGarden(q); this.scene.add(garden.group, ...this.benches.map((b) => b.group))
     this.veg.flowerSpots.push(...garden.spots) // the butterflies find the garden
+    this.cottage = new Cottage(q); this.scene.add(this.cottage.group, this.paapie.group); this.veg.flowerSpots.push(...this.cottage.spots)
     const tulips = buildTulipPatches(q, this.veg.solids); this.scene.add(tulips.group); this.veg.flowerSpots.push(...tulips.spots) // and the wild tulips
-    this.ctl.solids = [...this.veg.solids, this.swing.solid, ...garden.solids, ...this.benches.flatMap((b) => b.solids)]; this.ctl.swing = this.swing; this.ctl.boat = this.boat; this.ctl.bigTrees = this.veg.bigTrees
+    this.ctl.solids = [...this.veg.solids, this.swing.solid, ...garden.solids, ...this.benches.flatMap((b) => b.solids), ...this.cottage.solids]; this.paapie.solids = this.ctl.solids; this.paapie.onHeart = (p) => this.ambient.spawnHeart(p); this.ctl.swing = this.swing; this.ctl.boat = this.boat; this.ctl.bigTrees = this.veg.bigTrees
     this.ctl.ev = { ...ev, splash: (x, z) => { this.water.ripple(x, z, 1.8); setTimeout(() => this.water.ripple(x, z, 1.2), 160) }, ripple: (x, z, s) => { this.water.ripple(x, z, s); ev.ripple?.(x, z, s) }, heart: (p) => { this.spawnHeart(p); ev.heart?.(p) } }
 
     this.boat.onWake = (x, z, s) => this.water.ripple(x, z, s)
@@ -217,6 +223,20 @@ export class Game {
     })
     return best
   }
+  /** Paapie, and the hearth rug, within reach? (the contextual chips) */
+  pupNear() { return this.paapie.distTo(this.ctl.pos.x, this.ctl.pos.z) < 3.2 && !this.ctl.seat }
+  fireNear() { const c = cottageWorld(-1.2, -0.95); return this.cottage.inside && Math.hypot(this.ctl.pos.x - c.x, this.ctl.pos.z - c.z) < 2.6 && !this.ctl.seat && this.ctl.posture === 'stand' }
+  /** sit on the rug, each of you on your own side, looking at the fire */
+  fireSit() { const c = cottageWorld(-1.2 + (this.mySlot ? 0.45 : -0.45), -1.0); this.ctl.sitAt(c.x, c.z, COTTAGE.yaw - Math.PI); this.mp?.sendNow() }
+  /** pet Paapie: crouch beside it, then it wiggles with joy (your partner's Paapie does too) */
+  petPup() { const p = this.paapie; this.ctl.petAt(p.pos.x, p.pos.z, () => { p.pet(); this.spawnHeart(p.headPos()); this.mp?.emit('pet') }) }
+  /** throw the ball a few steps ahead; both Paapies run for it */
+  fetchBall() {
+    const c = this.ctl; let x = c.pos.x + Math.sin(c.yaw) * 7, z = c.pos.z + Math.cos(c.yaw) * 7
+    for (let k = 0; k < 6 && (waterDepth(x, z) > 0.1 || inCottage(x, z)); k++) { x = c.pos.x + (x - c.pos.x) * 0.75; z = c.pos.z + (z - c.pos.z) * 0.75 }
+    const tx = x, tz = z
+    c.throwFx(() => { this.paapie.throwBall(this.tmp.set(c.pos.x + Math.sin(c.yaw) * 0.4, c.pos.y + 1.4, c.pos.z + Math.cos(c.yaw) * 0.4), tx, tz, c.pos); this.mp?.emit('fetch', { x: tx, z: tz }) })
+  }
   benchSit(i: number) { this.ctl.sitBench(this.benches[i], this.mySlot); this.mp?.sendNow() }
   /** is the partner sitting on this bench? */
   partnerOnBench(i: number) { const r = this.mp?.remote; return !!r?.perched && this.benches[i].distTo(r.pos.x, r.pos.z) < 1.5 }
@@ -269,6 +289,12 @@ export class Game {
     this.boat.update(dt, t)
     const people = this.people; people.length = 0; people.push(this.ctl.pos); if (this.mp?.remote) people.push(this.mp.remote.pos)
     this.flock.update(Date.now() / 1000, dt, people)
+    { // the cottage (door, hearth, roof) and Paapie, who follows you both
+      const inn = this.cottage.update(dt, this.ctl.pos.x, this.ctl.pos.z, this.camera.position)
+      if (inn === 'in') this.ctl.ev.message?.('Warm in here. The fire is crackling.')
+      const r = this.mp?.remote, other = r && r.status === 'online' ? r.pos : null
+      this.paapie.update(dt, Date.now() / 1000, this.ctl.pos, other, this.ctl.speed > 0.4)
+    }
     this.soundT -= dt
     if (this.soundT <= 0) { this.soundT = 0.25; sound.near(waterDist(this.ctl.pos.x, this.ctl.pos.z)) }
 

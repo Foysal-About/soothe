@@ -151,6 +151,19 @@ class Sound {
     this.water.gain.setTargetAtTime(WATER * k * k, this.ctx.currentTime, 0.6)
   }
 
+  /** Paapie: a small synthesized yip ('yip': one, 'happy': two quick ones); quieter with distance */
+  pup(kind: 'yip' | 'happy', dist: number) {
+    const ctx = this.ctx; if (!ctx || this.scene !== 'world' || dist > 30) return
+    const vol = 0.07 * (1 - Math.max(0, dist - 3) / 27) ** 2, n = kind === 'happy' ? 2 : 1
+    for (let i = 0; i < n; i++) {
+      const t0 = ctx.currentTime + i * 0.16, f0 = 640 + Math.random() * 120
+      const o = ctx.createOscillator(); o.type = 'triangle'; o.frequency.setValueAtTime(f0, t0); o.frequency.exponentialRampToValueAtTime(f0 * 1.7, t0 + 0.07); o.frequency.exponentialRampToValueAtTime(f0 * 1.15, t0 + 0.17)
+      const lo = ctx.createBiquadFilter(); lo.type = 'lowpass'; lo.frequency.value = 2400
+      const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), t0 + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.2)
+      o.connect(lo); lo.connect(g); g.connect(this.sfxBus); o.start(t0); o.stop(t0 + 0.24)
+    }
+  }
+
   /** a sheep somewhere nearby: quieter with distance, panned to where it is relative to the camera */
   baa(dist: number, pan: number) {
     if (!this.ctx || !this.baaBuf || dist > 45 || this.scene !== 'world') return

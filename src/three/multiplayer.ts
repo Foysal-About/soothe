@@ -235,6 +235,10 @@ export class Multiplayer {
       setTimeout(() => { this.game.flyFlower(from, this.ownHead()); this.game.ctl.delight() }, 800)
       this.onNote?.(`${this.name} gave you a flower`)
     }
+    else if (n === 'fetch') { // their ball: it flies from them to the spot, and our Paapie brings it back to them
+      if (d.x !== undefined && d.z !== undefined) this.game.paapie.throwBall(new THREE.Vector3(r.pos.x, r.pos.y + 1.4, r.pos.z), d.x, d.z, r.pos)
+      this.onNote?.(`${this.name} threw the ball for Paapie`)
+    } else if (n === 'pet') { this.game.paapie.pet(2.6); this.game.spawnHeart(this.game.paapie.headPos()) }
     else if (n === 'picnic') { if (d.x !== undefined && d.z !== undefined) { this.game.picnic.place(d.x, d.z); this.onNote?.(`${this.name} laid out a picnic. Tap Have a picnic to join.`) } }
   }
 

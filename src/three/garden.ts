@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { Ride } from './boat'
+import { bedMesh, porchBenchMesh, sofaMesh } from './cottage'
 import { G, GARDEN, gardenKind, gardenLocal, gardenWorld, inHeart, inKeepClear, type BenchSpot } from './landmarks'
 import { rng } from './noise'
 import { PATHS, WORLD, height, pathDist, slope, waterLevel } from './terrain'
@@ -58,7 +59,7 @@ export class Bench implements Ride {
   constructor(spot: BenchSpot, hello: string) {
     this.spot = spot; this.hello = hello
     this.yaw = spot.yaw
-    this.group = benchMeshes()
+    this.group = spot.kind === 'porch' ? porchBenchMesh() : spot.kind === 'sofa' ? sofaMesh() : spot.kind === 'bed' ? bedMesh() : benchMeshes()
     const c = Math.cos(spot.yaw), s = Math.sin(spot.yaw), w = (lx: number, lz: number) => ({ x: spot.x + lx * c + lz * s, z: spot.z - lx * s + lz * c })
     // sit on the lower corner, so neither end floats on a gentle slope (the iron feet reach a little into the ground)
     let y = 1e9; for (const [lx, lz] of [[-HALF, 0.25], [HALF, 0.25], [-HALF, -0.3], [HALF, -0.3]]) { const p = w(lx, lz); y = Math.min(y, height(p.x, p.z)) }
@@ -68,7 +69,10 @@ export class Bench implements Ride {
   rootPos(slot: number, hipDrop: number, out: THREE.Vector3) { return this.group.localToWorld(out.set(SEAT_X[slot], SEAT_TOP + 0.085 - hipDrop, 0.04)) }
   standPoint(slot: number, out: THREE.Vector3) { this.group.localToWorld(out.set(SEAT_X[slot], 0, 0.85)); out.y = height(out.x, out.z); return out }
   /** a clear spot well in front, so nobody walks into the bench from behind */
-  approachPoint(slot: number, out: THREE.Vector3) { this.group.localToWorld(out.set(SEAT_X[slot] * 1.4, 0, 2.1)); out.y = height(out.x, out.z); return out }
+  approachPoint(slot: number, out: THREE.Vector3) {
+    const a = this.spot.approach; if (a) { out.set(a.x, 0, a.z); out.y = height(a.x, a.z); return out }
+    this.group.localToWorld(out.set(SEAT_X[slot] * 1.4, 0, 2.1)); out.y = height(out.x, out.z); return out
+  }
   distTo(x: number, z: number) { return Math.hypot(x - this.spot.x, z - this.spot.z) }
 }
 

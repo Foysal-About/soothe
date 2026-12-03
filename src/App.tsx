@@ -47,6 +47,7 @@ export default function App() {
   const [sw, setSw] = useState({ near: false, on: false, pal: false }) // contextual swing menu
   const [bt, setBt] = useState({ near: false, on: false, pal: false, rowing: false }) // contextual boat menu
   const [bn, setBn] = useState({ i: -1, on: false, pal: false }) // contextual bench menu
+  const [pup, setPup] = useState({ near: false, fire: false, busy: false }) // Paapie and the hearth
   const [panel, setPanel] = useState<Panel | 'pause' | 'leave' | null>(null)
   useAutoFullscreen(started)
   const [shot, setShot] = useState(false) // photo mode: the interface hides while the picture is taken
@@ -64,6 +65,8 @@ export default function App() {
       setBt((o) => (o.near === b.near && o.on === b.on && o.pal === b.pal && o.rowing === b.rowing ? o : b))
       const ci = g.benchNear(), c = { i: ci, on: g.ctl.onBench, pal: ci >= 0 && g.partnerOnBench(ci) }
       setBn((o) => (o.i === c.i && o.on === c.on && o.pal === c.pal ? o : c))
+      const u = { near: g.pupNear(), fire: g.fireNear(), busy: g.paapie.fetching }
+      setPup((o) => (o.near === u.near && o.fire === u.fire && o.busy === u.busy ? o : u))
     }, 250)
     return () => clearInterval(id)
   }, [])
@@ -236,6 +239,16 @@ export default function App() {
             <button className="chip" onClick={() => game.current?.ctl.leaveSeat()}>Stand up</button>
             {bn.pal && <span className="rounded-full bg-cream/90 px-3 py-1 text-xs font-semibold text-moss">Sitting together</span>}
           </> : <button className="chip" onClick={act(() => game.current?.benchSit(bn.i))}>{bn.pal ? `Sit with ${sit}` : 'Sit on the bench'}</button>}
+        </div>
+      )}
+
+      {ui && !sw.on && !bt.on && !bn.on && (pup.near || pup.fire) && (
+        <div className="absolute bottom-[26%] left-1/2 flex -translate-x-1/2 flex-wrap items-center justify-center gap-2" role="group" aria-label="Paapie and the fire">
+          {pup.near && <>
+            <button className="chip" onClick={act(() => game.current?.petPup())}>Pet Paapie</button>
+            <button className="chip" onClick={act(() => game.current?.fetchBall())} disabled={pup.busy}>Throw the ball</button>
+          </>}
+          {pup.fire && <button className="chip" onClick={act(() => game.current?.fireSit())}>Sit by the fire</button>}
         </div>
       )}
 

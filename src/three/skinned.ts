@@ -52,6 +52,7 @@ export class SkinnedHuman implements Rig {
   private tmpQ = new THREE.Quaternion(); private tmpV = new THREE.Vector3(); private tmpV2 = new THREE.Vector3(); private tmpQ2 = new THREE.Quaternion()
   private tmpQ3 = new THREE.Quaternion(); private tmpQ4 = new THREE.Quaternion(); private tmpQ5 = new THREE.Quaternion(); private tmpV3 = new THREE.Vector3(); private tmpE = new THREE.Euler()
   private pelvisSit = 0.5
+  private pelAvg = -1
   private styled = false                      // gf.glb: finished outfit, hair and skirt/hair spring bones (no procedural clothes)
   private walkName = 'Walk_Loop'; private walkStride = STRIDE.walk
   private jogName = 'Jog_Fwd_Loop'; private jogStride = STRIDE.jog; private blendLo = 1.9; private blendHi = 3.0
@@ -276,6 +277,13 @@ export class SkinnedHuman implements Rig {
     this.setClip('Swim_Idle_Loop', swI, this.clock); this.setClip('Swim_Fwd_Loop', swF, this.clock * clamp(s / STRIDE.swim, 0.5, 1.4) / cl('Swim_Fwd_Loop') * cl('Swim_Fwd_Loop'))
 
     this.mixer.update(0)
+    // a natural run: the clips bounce the hips far more than a person does, so keep only part of the vertical swing
+    const pel = this.bones.get('pelvis')
+    if (pel) {
+      this.pelAvg = this.pelAvg < 0 ? pel.position.y : this.pelAvg + (pel.position.y - this.pelAvg) * (1 - Math.exp(-dt * 2.5))
+      const damp = 0.65 * land * (wJog + wSpr)
+      pel.position.y = this.pelAvg + (pel.position.y - this.pelAvg) * (1 - damp)
+    }
     this.model.updateMatrixWorld(true)
     this.overlays(f, dt, post, seated)
     this.second?.update(dt)   // hair and skirt springs, after the pose is final

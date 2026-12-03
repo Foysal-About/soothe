@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { BENCHES, DOCK, GARDEN, PASTURE, SWING, gardenKind, gardenLocal } from './landmarks'
+import { BENCHES, COTTAGE, DOCK, GARDEN, PASTURE, SWING, gardenKind, gardenLocal } from './landmarks'
 import { WORLD, waterLevel } from './terrain'
 
 const GARDEN_TINT: Record<number, string> = { 1: '#e6d8b4', 2: '#e889a8', 3: '#d8344c', 4: '#3b6f36' }
@@ -40,6 +40,7 @@ export function bakeMap(geo: THREE.BufferGeometry, trees: { x: number; z: number
   for (const t of trees) { x.beginPath(); x.arc(px(t.x), px(t.z), Math.max(1.1, (t.r + 1.2) * scale), 0, 6.283); x.fill() }
   x.fillStyle = '#3f6e4b' // benches
   for (const b of BENCHES) { x.save(); x.translate(px(b.x), px(b.z)); x.rotate(-b.yaw); x.fillRect(-0.95 * scale, -0.3 * scale, 1.9 * scale, 0.6 * scale); x.restore() }
+  x.save(); x.translate(px(COTTAGE.x), px(COTTAGE.z)); x.rotate(-COTTAGE.yaw); x.fillStyle = '#8a5a3c'; x.fillRect(-2.8 * scale, -2.3 * scale, 5.6 * scale, 4.6 * scale); x.fillStyle = '#7d4b3d'; x.fillRect(-2.8 * scale, -0.2 * scale, 5.6 * scale, 0.4 * scale); x.restore() // the cottage
   // the edge of the walkable meadow
   x.strokeStyle = 'rgba(251,244,228,.35)'; x.lineWidth = 1.5; x.setLineDash([5, 5])
   x.beginPath(); x.arc(px(0), px(0), WORLD.walk * scale, 0, 6.283); x.stroke(); x.setLineDash([])
