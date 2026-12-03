@@ -201,6 +201,26 @@ export class Controller {
     this.cancel(); if (this.posture !== 'stand') this.queue.push({ k: 'post', p: 'stand' })
     this.queue.push({ k: 'face', yaw: Math.atan2(fx - this.pos.x, fz - this.pos.z) }, { k: 'emote', n: 'hug', d: 3.2, fx: () => this.ev.heart?.(new THREE.Vector3(this.pos.x, this.pos.y + 2, this.pos.z)) })
   }
+  /** blow a kiss; fx fires when it leaves the hand */
+  kiss(fx: () => void) {
+    this.cancel(); if (this.posture === 'lie') this.queue.push({ k: 'post', p: 'sit' })
+    this.queue.push({ k: 'emote', n: 'kiss', d: 2.4, fx: () => setTimeout(fx, 1250) })
+  }
+  /** walk up to them and hold a flower out; onGive fires as the arm comes out */
+  flowerTo(px: number, pz: number, onGive: () => void) {
+    this.cancel(); const t = this.near(px, pz, 1.1)
+    this.goTo(t.x, t.z, [{ k: 'face', yaw: Math.atan2(px - t.x, pz - t.z) }, { k: 'emote', n: 'offer', d: 3, fx: () => { onGive(); setTimeout(() => this.ev.heart?.(new THREE.Vector3(this.pos.x, this.pos.y + 2, this.pos.z)), 900) } }])
+  }
+  /** a gift or a kiss arrived: a small happy reaction */
+  delight() { if (this.seat || this.posture !== 'stand' || this.cur) return; this.queue.push({ k: 'emote', n: 'giggle', d: 1.6 }) }
+  /** sit down on the picnic blanket at x,z, facing its middle */
+  picnicAt(x: number, z: number, yaw: number) {
+    this.cancel(); this.goTo(x - Math.sin(yaw) * 0.5, z - Math.cos(yaw) * 0.5, [{ k: 'face', yaw }, { k: 'post', p: 'sit' }, { k: 'emote', n: 'gaze', d: 8 }, { k: 'call', fn: () => this.ev.message?.('Nowhere to be. Just this.') }])
+  }
+  /** lie back and look up */
+  stargaze() {
+    this.cancel(); this.queue.push({ k: 'post', p: 'sit' }, { k: 'post', p: 'lie' }, { k: 'emote', n: 'gaze', d: 40 }, { k: 'call', fn: () => this.ev.message?.('So many of them. Take your time.') })
+  }
   sunset(yaw: number) {
     this.cancel(); this.queue.push({ k: 'post', p: 'stand' }, { k: 'face', yaw }, { k: 'post', p: 'sit' }, { k: 'emote', n: 'gaze', d: 14 }, { k: 'call', fn: () => this.ev.message?.('The light is soft tonight.') })
   }

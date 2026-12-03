@@ -87,6 +87,12 @@ Soothe is a calm 3D open-world website for emotional wellness. The player walks 
 - `src/ui/Panels.tsx`: `Modal`, `SettingsPanel`, `AboutPanel`, `PauseMenu`, `LeaveConfirm`. `App.tsx` holds `panel`; Menu button (top right, beside Sound) or Esc opens the pause menu and calls `input.hold(true)`. `Screen` in `Onboarding.tsx` is the shared title layout (two columns on short landscape screens).
 - Home from the menu is `Game.reset()` (closes the partner connection, back to Momo), not a reload. `leave_world` only works before a role is chosen, so in-game "Leave room" disconnects and returns home; the room and its code remain.
 
+## Sky, weather, photos and couple moments
+
+- `src/three/atmosphere.ts`: `Atmosphere` blends a `LOOKS` preset (day, sunset, night) into the shared `HORIZON`/`ZENITH`/`SUN_DIR` colours (written in place), fog, sun, hemisphere light, grass tint (`veg.grassTint`), water (`water.sky()`, since `merge()` cloned its uniforms), stars/mountain/cloud tone (`sky.setLook`) and ambient mood (fireflies, resting butterflies). Rain is one `LineSegments` plus a noise bed in `sound.rain()`. Sky and rain live in `settings` (`sky`, `rain`), saved locally; nothing is stored in Supabase. Keep every look's sun x/z the same so `SUN_YAW` (watch the sunset) stays valid.
+- Couples events `sunset` and `stars` only ask the other screen to pick the same sky (`setSettings`); `kiss`, `flower` and `picnic` (x,z) are whitelisted events with matching `kiss`/`offer` emotes (`pose.ts`, `skinned.ts`). The picnic blanket (`picnic.ts`) is drawn locally on both screens, one at a time. No hand-holding yet.
+- Photo mode: `Game.photo()` renders one frame and reads the canvas back at once; `App.photo()` hides the interface for two frames and downloads a PNG (button or P).
+
 ## Known gaps and remaining work
 
 - Not tested on a real phone. Frame rate and touch feel are unmeasured. The look-drag has only been tested with synthetic pointer events.

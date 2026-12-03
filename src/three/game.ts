@@ -20,6 +20,8 @@ import { OrbitCamera } from './camera'
 import { Input } from './input'
 import { Ambient } from './ambient'
 import { getSettings, onSettings } from '../settings'
+import { Atmosphere } from './atmosphere'
+import { Picnic } from './picnic'
 
 const FOG = 0.0034
 /** metres from x,z to the nearest open water (pond or river), roughly; far away reads as 40 */
@@ -36,6 +38,10 @@ export class Game {
   readonly swing = new Swing()
   readonly boat = new Boat()
   readonly flock = new Flock()
+  readonly picnic = new Picnic()
+  private hemi = new THREE.HemisphereLight('#cfe6ff', '#86a85a', 1.7)
+  private atmo!: Atmosphere
+  private rainT = 0
   /** one line each, said as you sit down: the three garden alcoves, the pond, the river, the hilltop */
   readonly benches = BENCHES.map((b, i) => new Bench(b, [
     'The roses are out. Stay as long as you like.', 'A quiet corner, all in bloom.', 'Breathe in. Everything here is flowering.',
@@ -94,7 +100,7 @@ export class Game {
     this.water = buildWater(SUN_DIR, HORIZON, ZENITH, FOG); this.scene.add(this.water.group)
     this.scene.add(this.avatar.root, this.swing.group, this.boat.group, this.boat.dock, this.flock.group)
 
-    this.scene.add(new THREE.HemisphereLight('#cfe6ff', '#86a85a', 1.7))
+    this.scene.add(this.hemi, this.picnic.group)
     this.sun.position.copy(SUN_DIR).multiplyScalar(70)
     this.sun.castShadow = true
     this.sun.shadow.mapSize.set(mobile ? 1024 : 2048, mobile ? 1024 : 2048)
@@ -105,6 +111,8 @@ export class Game {
 
     this.ambient = new Ambient(this.scene, mobile) // butterflies, falling leaves, pollen, hearts
     this.ctl.butterflies = this.ambient.butterflyPos
+    this.atmo = new Atmosphere({ scene: this.scene, sun: this.sun, hemi: this.hemi, sky: this.sky, water: this.water, grass: this.veg.grassTint, fogBase: FOG, mood: (n) => this.ambient.setMood(n) }, mobile)
+    this.atmo.snap(getSettings().sky, getSettings().rain)
     // the camera stays out of the leaves, the trunks and the swing's tree (all fixed, so gathered once)
     this.cam = new OrbitCamera(this.camera, { canopies: [...this.veg.canopies, ...this.swing.canopySpheres()], trunks: [...this.veg.solids, this.swing.solid] })
 
@@ -122,7 +130,7 @@ export class Game {
     }
 
     this.input = new Input(canvas, { rotate: (dx, dy) => this.cam.rotate(dx, dy), zoom: (dy) => this.cam.zoom(dy), click: (e) => this.click(e), wave: () => this.ctl.wave() })
-    this.unsub = onSettings(() => { if (getSettings().quality !== this.qual) this.applyQuality() })
+    this.unsub = onSettings(() => { const s = getSettings(); if (s.quality !== this.qual) this.applyQuality(); this.atmo.set(s.sky, s.rain) })
     this.ro.observe(canvas)
     this.applyQuality()
     this.raf = requestAnimationFrame(this.loop)
@@ -151,7 +159,7 @@ export class Game {
 
   /** back to the home screen without reloading: drop the partner connection, return to Momo, stop the keys */
   reset() {
-    this.mp?.dispose(); this.mp = null
+    this.mp?.dispose(); this.mp = null; this.picnic.clear()
     this.setRig(new Avatar()); this.teleport(0, 0, 2.1)
     this.ctl.quiet = false; this.mySlot = 0
     this.input.hold(true)
@@ -183,6 +191,11 @@ export class Game {
     this.cam.snap(x, c.pos.y, z, yaw)
   }
   ripple(x: number, z: number, s = 1) { this.water.ripple(x, z, s) }
+  /** photo mode: draw one frame and read it back straight away (the canvas does not keep its picture between frames) */
+  photo(): Promise<Blob | null> {
+    this.renderer.render(this.scene, this.camera)
+    return new Promise((done) => this.canvas.toBlob(done, 'image/png'))
+  }
   /** what the contextual menu can offer right now */
   swingNear() { return this.ctl.pos.distanceTo(this.tmp.set(this.swing.group.position.x, this.ctl.pos.y, this.swing.group.position.z)) < 6 }
   swingMount() { this.ctl.mountSwing(this.mySlot); this.mp?.sendNow() }
@@ -207,6 +220,7 @@ export class Game {
   get rowing() { const r = this.mp?.remote; return this.ctl.inBoat && !(r?.inBoat && r.boatSlot < this.ctl.seat!.slot) }
   swingPush() { this.swing.push(); this.mp?.emit('push') }
   spawnHeart(p: THREE.Vector3) { this.ambient.spawnHeart(p) }
+  spawnFlower(p: THREE.Vector3) { this.ambient.spawnFlower(p) }
 
   /* ---------------- frame ---------------- */
   private loop = (now: number) => {
@@ -259,13 +273,18 @@ export class Game {
 
     this.veg.update(this.ctl.pos, this.camera.position)
     this.water.update(t)
+    this.atmo.update(dt, this.camera.position)
+    if (getSettings().rain && (this.rainT -= dt) <= 0) { // raindrops on the pond and river near you
+      this.rainT = 0.1; const a = Math.random() * 6.283, r = 2 + Math.random() * 11, x = this.ctl.pos.x + Math.cos(a) * r, z = this.ctl.pos.z + Math.sin(a) * r
+      if (waterDepth(x, z) > 0.05) this.water.ripple(x, z, 0.35)
+    }
     this.sky.update(t, dt, this.camera.position, windU.uWind.value)
     this.ambient.update(dt, t, this.ctl.pos, this.veg.flowerSpots, windU.uWind.value)
   }
 
   dispose() {
     this.disposed = true; cancelAnimationFrame(this.raf)
-    this.ro.disconnect(); this.input.dispose(); this.unsub()
+    this.ro.disconnect(); this.input.dispose(); this.unsub(); this.picnic.dispose()
     this.mp?.dispose(); this.mp = null
     // shortcut: scene geometry and textures are left to the GC, not disposed; fine while the App mounts one Game for the page's life
     this.renderer.dispose()

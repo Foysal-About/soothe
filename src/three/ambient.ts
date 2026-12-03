@@ -13,8 +13,9 @@ export class Ambient {
   private leaves: THREE.InstancedMesh
   private leafState: { x: number; y: number; z: number; a: number; s: number; p: number }[] = []
   private pollen: THREE.Points
-  private hearts: { s: THREE.Sprite; t: number }[] = []
-  private heartTex: THREE.Texture
+  private hearts: { s: THREE.Sprite; t: number; life: number }[] = []
+  private heartTex: THREE.Texture; private flowerTex: THREE.Texture
+  private pollenMat: THREE.PointsMaterial; private leafMat: THREE.MeshBasicMaterial
   private scene: THREE.Scene
   private nearSpots: THREE.Vector3[] = []
   private m4 = new THREE.Matrix4(); private q = new THREE.Quaternion(); private e = new THREE.Euler(); private one = new THREE.Vector3(1, 1, 1); private p = new THREE.Vector3()
@@ -34,24 +35,44 @@ export class Ambient {
     const pn = 260, pp = new Float32Array(pn * 3)
     for (let i = 0; i < pn; i++) { pp[i * 3] = (R() - 0.5) * 50; pp[i * 3 + 1] = R() * 6; pp[i * 3 + 2] = (R() - 0.5) * 50 }
     const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.BufferAttribute(pp, 3))
-    this.pollen = new THREE.Points(pg, new THREE.PointsMaterial({ color: '#fff3b0', size: 0.07, transparent: true, opacity: 0.85, depthWrite: false, fog: false }))
+    this.pollenMat = new THREE.PointsMaterial({ color: '#fff3b0', size: 0.07, transparent: true, opacity: 0.85, depthWrite: false, fog: false })
+    this.pollen = new THREE.Points(pg, this.pollenMat)
     this.pollen.frustumCulled = false; scene.add(this.pollen)
     // a few leaves drifting down on the wind
     const leafGeo = new THREE.PlaneGeometry(0.11, 0.07), LN = mobile ? 24 : 48
-    this.leaves = new THREE.InstancedMesh(leafGeo, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, color: '#ffffff' }), LN); this.leaves.frustumCulled = false
+    this.leafMat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, color: '#ffffff' }); this.leaves = new THREE.InstancedMesh(leafGeo, this.leafMat, LN); this.leaves.frustumCulled = false
     const lc = new THREE.Color(); for (let i = 0; i < LN; i++) { this.leaves.setColorAt(i, lc.set(['#d9a441', '#c9772f', '#8fb83d', '#e0b84f'][i % 4])); this.leafState.push({ x: (R() - 0.5) * 40, y: R() * 9, z: (R() - 0.5) * 40, a: R() * 6.28, s: 0.5 + R(), p: R() * 6.28 }) }
     scene.add(this.leaves)
     const hc = document.createElement('canvas'); hc.width = hc.height = 64
     const hx = hc.getContext('2d')!; hx.fillStyle = '#f56f92'; hx.beginPath(); hx.moveTo(32, 54); hx.bezierCurveTo(2, 32, 10, 6, 32, 20); hx.bezierCurveTo(54, 6, 62, 32, 32, 54); hx.fill()
     this.heartTex = new THREE.CanvasTexture(hc); this.heartTex.colorSpace = THREE.SRGBColorSpace
+    // a single red tulip, for "give a flower"
+    const fc = document.createElement('canvas'); fc.width = fc.height = 64
+    const fx = fc.getContext('2d')!
+    fx.strokeStyle = '#4f8a3a'; fx.lineWidth = 4; fx.lineCap = 'round'; fx.beginPath(); fx.moveTo(32, 60); fx.quadraticCurveTo(30, 42, 32, 30); fx.stroke()
+    fx.fillStyle = '#4f8a3a'; fx.beginPath(); fx.ellipse(40, 46, 9, 4, -0.6, 0, 6.283); fx.fill()
+    fx.fillStyle = '#e8475f'; fx.beginPath(); fx.moveTo(20, 12); fx.quadraticCurveTo(21, 34, 32, 34); fx.quadraticCurveTo(43, 34, 44, 12); fx.lineTo(38, 20); fx.lineTo(32, 8); fx.lineTo(26, 20); fx.closePath(); fx.fill()
+    this.flowerTex = new THREE.CanvasTexture(fc); this.flowerTex.colorSpace = THREE.SRGBColorSpace
+  }
+
+  /** night: butterflies rest, pollen glows like fireflies, leaves dim (0 day .. 1 night) */
+  setMood(night: number) {
+    this.butterflies.forEach((b) => { b.g.visible = night < 0.5 })
+    this.pollenMat.color.set('#fff3b0').lerp(new THREE.Color('#d8ff7a'), night); this.pollenMat.size = 0.07 + 0.07 * night
+    this.leafMat.color.setScalar(1 - 0.65 * night)
   }
 
   /** three little hearts float up from p */
   spawnHeart(p: THREE.Vector3) {
     for (let i = 0; i < 3; i++) {
       const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.heartTex, transparent: true, depthWrite: false, fog: false }))
-      s.scale.setScalar(0.3); s.position.set(p.x + (i - 1) * 0.35, p.y + i * 0.15, p.z); this.scene.add(s); this.hearts.push({ s, t: -i * 0.15 })
+      s.scale.setScalar(0.3); s.position.set(p.x + (i - 1) * 0.35, p.y + i * 0.15, p.z); this.scene.add(s); this.hearts.push({ s, t: -i * 0.15, life: HEART_LIFE })
     }
+  }
+  /** one tulip drifts up from p, slower and larger than a heart */
+  spawnFlower(p: THREE.Vector3) {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.flowerTex, transparent: true, depthWrite: false, fog: false }))
+    s.scale.setScalar(0.55); s.position.copy(p); this.scene.add(s); this.hearts.push({ s, t: 0, life: 3.2 })
   }
 
   /** t: shared wind clock, gust: current wind strength, flowers: spots the butterflies like */
@@ -90,8 +111,8 @@ export class Ambient {
     // hearts rise and fade, then go away
     let n = 0
     for (const h of this.hearts) {
-      h.t += dt; h.s.position.y += dt * 0.9; h.s.material.opacity = Math.max(0, Math.min(1, h.t < 0 ? 0 : 1 - h.t / HEART_LIFE))
-      if (h.t > HEART_LIFE) { this.scene.remove(h.s); h.s.material.dispose() } else this.hearts[n++] = h
+      h.t += dt; h.s.position.y += dt * 0.9; h.s.material.opacity = Math.max(0, Math.min(1, h.t < 0 ? 0 : 1 - h.t / h.life))
+      if (h.t > h.life) { this.scene.remove(h.s); h.s.material.dispose() } else this.hearts[n++] = h
     }
     this.hearts.length = n
   }

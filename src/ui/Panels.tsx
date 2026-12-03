@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react'
-import { DEFAULTS, LOOK_RANGE, setSettings, useSettings, type Quality } from '../settings'
+import { DEFAULTS, LOOK_RANGE, setSettings, useSettings, type Quality, type SkyKind } from '../settings'
 import { canFullscreen, toggleFullscreen, useFullscreen } from './Landscape'
 
 /** A centred card over a dim backdrop. Esc or a tap outside closes it; the card scrolls if the screen is short. */
@@ -35,9 +35,10 @@ const QUALITY: { id: Quality; name: string; hint: string }[] = [
   { id: 'low', name: 'Low', hint: 'Lower resolution, no shadows. Gentlest on a phone.' },
   { id: 'high', name: 'High', hint: 'Sharper picture and shadows.' },
 ]
+const SKIES: [SkyKind, string][] = [['day', 'Day'], ['sunset', 'Sunset'], ['night', 'Night']]
 const KEYS: [string, string][] = [
   ['Walk', 'W A S D or arrow keys'], ['Run', 'Hold Shift'], ['Look around', 'Move the mouse, or drag'], ['Zoom', 'Mouse wheel'],
-  ['Wave', 'E'], ['Map', 'M'], ['Menu', 'Esc'],
+  ['Wave', 'E'], ['Map', 'M'], ['Photo', 'P'], ['Menu', 'Esc'],
 ]
 
 export function SettingsPanel({ onClose }: { onClose: () => void }) {
@@ -50,6 +51,13 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
           {QUALITY.map((q) => <button key={q.id} role="radio" aria-checked={s.quality === q.id} aria-pressed={s.quality === q.id} className="chip" onClick={() => setSettings({ quality: q.id })}>{q.name}</button>)}
         </div>
         <p className="text-xs text-moss/60">{QUALITY.find((q) => q.id === s.quality)!.hint}</p>
+      </fieldset>
+      <fieldset className="grid gap-2">
+        <legend className="mb-1 text-sm font-semibold text-moss/80">Sky</legend>
+        <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Sky">
+          {SKIES.map(([id, name]) => <button key={id} role="radio" aria-checked={s.sky === id} aria-pressed={s.sky === id} className="chip" onClick={() => setSettings({ sky: id })}>{name}</button>)}
+        </div>
+        <button className="chip" aria-pressed={s.rain} onClick={() => setSettings({ rain: !s.rain })}>{s.rain ? 'Gentle rain: on' : 'Gentle rain: off'}</button>
       </fieldset>
       <Slider label="Music" value={s.music} onChange={(music) => setSettings({ music })} />
       <Slider label="Sounds (birds, water, sheep)" value={s.sound} onChange={(sound) => setSettings({ sound })} />

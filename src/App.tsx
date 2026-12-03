@@ -40,6 +40,8 @@ export default function App() {
   const [bt, setBt] = useState({ near: false, on: false, pal: false, rowing: false }) // contextual boat menu
   const [bn, setBn] = useState({ i: -1, on: false, pal: false }) // contextual bench menu
   const [panel, setPanel] = useState<Panel | 'pause' | 'leave' | null>(null)
+  const [shot, setShot] = useState(false) // photo mode: the interface hides while the picture is taken
+  const [flash, setFlash] = useState(false)
   const [muted, setMuted] = useState(sound.muted)
   useEffect(() => { sound.onChange = setMuted }, [])
   // fetch the couple's characters as soon as someone signs in (while they are on the home screen); Momo-only visits never need them
@@ -107,7 +109,6 @@ export default function App() {
     sound.setScene('world')
     void goLandscape() // phones: fullscreen + sideways where the browser allows (Play is a tap, so it may)
     if (m?.world?.myRole) enter(g, m)
-    g.ctl.greet()
   }
   const devBegun = useRef(false)
   useEffect(() => { if (dev && ready && !started && !devBegun.current) { devBegun.current = true; begin(me) } }) // dev shortcut: skip the welcome screen
@@ -129,11 +130,30 @@ export default function App() {
     setStarted(false); setCoupled(false); setPartner(null); setTogether(false); setLink('connecting'); setQuiet(false); setMsg(null); setBreath(null); setPanel(null)
   }
   const mp = () => game.current?.mp
+  /** photo mode: hide the interface, save one frame to the downloads folder, bring the interface back */
+  const photo = async () => {
+    const g = game.current; if (!g || shot) return
+    setShot(true)
+    await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))) // let the hidden interface paint
+    const blob = await g.photo().catch(() => null)
+    if (blob) {
+      const a = document.createElement('a'), d = new Date(), p = (n: number) => String(n).padStart(2, '0')
+      a.href = URL.createObjectURL(blob); a.download = `soothe-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.png`
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000)
+      setFlash(true); setTimeout(() => setFlash(false), 350)
+    }
+    setShot(false); say(blob ? 'Saved to your downloads.' : "That one didn't come out. Try again?")
+  }
+  const photoRef = useRef(photo); photoRef.current = photo
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if ((e.key === 'p' || e.key === 'P') && state.current.started && !panelRef.current && !(e.target as HTMLElement)?.closest?.('input,textarea')) void photoRef.current() }
+    addEventListener('keydown', k); return () => removeEventListener('keydown', k)
+  }, [])
   const getGame = useCallback(() => game.current, [])
   const sit = partner?.name ?? 'them'
   const act = (fn: () => void) => () => { setQuiet(false); fn() }
   const breathing = !!breath
-  const ui = started && !quiet
+  const ui = started && !quiet && !shot
 
   return (
     <div className="fixed inset-0 overflow-hidden bg-[#cfe3ee]">
@@ -211,27 +231,33 @@ export default function App() {
       )}
 
       {coupled && ui && together && (
-        <div className="together absolute bottom-[14.5rem] right-3 flex flex-col items-end gap-2 sm:bottom-24 sm:right-6" role="group" aria-label="Together">
+        <div className="together absolute bottom-[14.5rem] right-3 grid grid-cols-2 items-stretch gap-2 sm:bottom-24 sm:right-6 [@media(max-height:500px)]:grid-cols-3" role="group" aria-label="Together">
           <button className="chip" onClick={() => mp()?.wave()}>Wave at {sit}</button>
           <button className="chip" onClick={() => mp()?.heart()}>Send a heart</button>
           <button className="chip" onClick={act(() => mp()?.hug())}>Give a hug</button>
           <button className="chip" onClick={act(() => mp()?.goTo())}>Walk to {sit}</button>
           <button className="chip" onClick={act(() => mp()?.sitBeside())}>Sit beside {sit}</button>
+          <button className="chip" onClick={() => mp()?.kiss()}>Blow a kiss</button>
+          <button className="chip" onClick={act(() => mp()?.flower())}>Give a flower</button>
+          <button className="chip" onClick={act(() => mp()?.picnic())}>Have a picnic</button>
           <button className="chip" onClick={act(() => mp()?.sunset())}>Watch the sunset</button>
+          <button className="chip" onClick={act(() => mp()?.stargaze())}>Look at the stars</button>
         </div>
       )}
 
       {ui && (
         <p className="pointer-events-none absolute right-5 top-[15.6rem] hidden [@media(max-height:500px)]:!hidden max-w-[22ch] text-right font-serif text-sm italic text-cream/90 [text-shadow:0_1px_8px_rgba(47,74,54,.7)] sm:block">
-          {locked ? 'WASD to walk · Shift to run · M for the map · Esc to free the mouse' : 'Click to look around · WASD to walk · M for the map'}
+          {locked ? 'WASD to walk · Shift to run · M map · P photo · Esc to free the mouse' : 'Click to look around · WASD to walk · M map · P photo'}
         </p>
       )}
       {quiet && <p className="pointer-events-none absolute inset-x-0 bottom-5 text-center font-serif text-sm italic text-cream/90 [text-shadow:0_1px_8px_rgba(47,74,54,.7)]">Tap anywhere to come back</p>}
 
       <Minimap game={getGame} visible={ui} />
+      {flash && <div className="pointer-events-none absolute inset-0 z-50 bg-white/80 transition-opacity duration-300" />}
       <RotateCard />
-      <div className={`absolute right-3 z-30 flex gap-2 sm:right-5 ${ui ? 'top-[9.4rem] sm:top-[12.6rem] [@media(max-height:500px)]:top-2 [@media(max-height:500px)]:right-[7.4rem]' : 'top-3 sm:top-4'}`} style={{ marginTop: 'env(safe-area-inset-top)' }}>
+      <div className={`absolute right-3 z-30 flex gap-2 transition-opacity sm:right-5 ${shot ? 'pointer-events-none opacity-0' : ''} ${ui ? 'top-[9.4rem] sm:top-[12.6rem] [@media(max-height:500px)]:top-2 [@media(max-height:500px)]:right-[7.4rem]' : 'top-3 sm:top-4'}`} style={{ marginTop: 'env(safe-area-inset-top)' }}>
         <button aria-label={muted ? 'Turn sound on' : 'Turn sound off'} aria-pressed={!muted} className="chip !min-h-10 !px-3.5 !text-sm" onClick={() => sound.toggle()}>{muted ? '♪ Sound off' : '♪ Sound on'}</button>
+        {started && <button aria-label="Take a photo" title="Photo (P)" className="chip !min-h-10 !px-3.5 !text-sm" onClick={() => void photo()}>📷 Photo</button>}
         {started && <button aria-label="Menu" className="chip !min-h-10 !px-3.5 !text-sm" onClick={() => open('pause')}>☰ Menu</button>}
       </div>
       {panel === 'pause' && <PauseMenu coupled={coupled} code={me?.world?.code} onResume={resume} onSettings={() => setPanel('settings')} onHome={() => (coupled ? setPanel('leave') : goHome())} />}

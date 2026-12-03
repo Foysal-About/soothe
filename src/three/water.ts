@@ -4,7 +4,7 @@ import { rng } from './noise'
 import { POND, RIVER, RIVER_W, height, pondLevel, waterDepth, waterLevel } from './terrain'
 
 const N_RIPPLES = 8
-export interface Water { group: THREE.Group; ripple(x: number, z: number, strength?: number): void; update(t: number): void }
+export interface Water { group: THREE.Group; ripple(x: number, z: number, strength?: number): void; update(t: number): void; sky(sun: THREE.Vector3, horizon: THREE.Color, zenith: THREE.Color, light: number): void }
 
 export function buildWater(sun: THREE.Vector3, horizon: THREE.Color, zenith: THREE.Color, fogDensity: number): Water {
   const ripples = Array.from({ length: N_RIPPLES }, () => new THREE.Vector4(0, 0, -100, 0))
@@ -13,7 +13,7 @@ export function buildWater(sun: THREE.Vector3, horizon: THREE.Color, zenith: THR
     uTime: { value: 0 }, uRipples: { value: ripples }, uSun: { value: sun },
     uHorizon: { value: horizon }, uZenith: { value: zenith },
     uShallow: { value: new THREE.Color('#7fd8cf') }, uDeep: { value: new THREE.Color('#1f6a98') },
-    uPond: { value: new THREE.Vector3(POND.x, POND.z, POND.r) },
+    uPond: { value: new THREE.Vector3(POND.x, POND.z, POND.r) }, uLight: { value: 1 },
   }])
   uniforms.uRipples.value = ripples // merge() copies; keep the live array
   // PART 1 draws only the pond, PART 2 only the river: the two meshes overlap near the outlet, and drawing that water twice would darken it
@@ -31,7 +31,7 @@ export function buildWater(sun: THREE.Vector3, horizon: THREE.Color, zenith: THR
         #include <fog_vertex>
       }`,
     fragmentShader: /* glsl */ `
-      uniform float uTime; uniform vec4 uRipples[${N_RIPPLES}]; uniform vec3 uSun, uHorizon, uZenith, uShallow, uDeep, uPond;
+      uniform float uTime; uniform vec4 uRipples[${N_RIPPLES}]; uniform vec3 uSun, uHorizon, uZenith, uShallow, uDeep, uPond; uniform float uLight;
       varying vec3 vW; varying float vDepth;
       #include <fog_pars_fragment>
       void main() {
@@ -62,7 +62,7 @@ export function buildWater(sun: THREE.Vector3, horizon: THREE.Color, zenith: THR
         vec3 body = mix(uShallow, uDeep, dm);
         vec3 col = mix(body, sky, fres) + vec3(1.0, 0.9, 0.7) * spec;
         float foam = smoothstep(0.18, 0.0, vDepth) * (0.5 + 0.5 * sin(q.x * 3.0 + q.y * 2.4 + uTime * 1.5));
-        col = mix(col, vec3(1.0), foam * 0.5);
+        col = mix(col, vec3(1.0), foam * 0.5) * uLight;
         gl_FragColor = vec4(col, smoothstep(0.0, 0.08, vDepth) * mix(0.68, 0.95, dm));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -108,6 +108,7 @@ export function buildWater(sun: THREE.Vector3, horizon: THREE.Color, zenith: THR
     group,
     ripple(x, z, strength = 1) { ripples[next].set(x, z, uniforms.uTime.value, strength); next = (next + 1) % N_RIPPLES },
     update(t) { uniforms.uTime.value = t },
+    sky(s, h, z, light) { uniforms.uSun.value.copy(s); uniforms.uHorizon.value.copy(h); uniforms.uZenith.value.copy(z); uniforms.uLight.value = light }, // merge() cloned the uniform values, so the atmosphere writes through here
   }
 }
 

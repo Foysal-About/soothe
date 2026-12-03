@@ -29,6 +29,7 @@ class Sound {
   private queue: typeof WORLD = []; private gapTimer = 0
   private water: GainNode | null = null
   private baaBuf: AudioBuffer | null = null
+  private rainG: GainNode | null = null; private rainLevel = 0
 
   constructor() {
     const unlock = () => { this.start(); removeEventListener('pointerdown', unlock, true); removeEventListener('keydown', unlock, true) }
@@ -55,7 +56,7 @@ class Sound {
     this.music.el.addEventListener('ended', () => { this.playing = null; this.nextLater() })
     // play both inside the gesture (silent: gains are 0), then pause whichever this screen doesn't need yet
     for (const t of [this.music, this.birds]) void t.el.play().then(() => { if (t === this.birds ? this.scene === 'home' : !this.playing) t.el.pause() }).catch(() => {})
-    this.water = this.makeWater(ctx)
+    this.water = this.makeWater(ctx); this.rainG = this.makeRain(ctx); this.rain(this.rainLevel)
     fetch(BASE + 'sheep-baa.m4a').then((r) => r.arrayBuffer()).then((b) => ctx.decodeAudioData(b)).then((b) => { this.baaBuf = b }).catch(() => {})
     this.setScene(this.scene, true)
   }
@@ -125,6 +126,22 @@ class Sound {
     src.connect(hi); hi.connect(lo); lo.connect(out); src.connect(babble); babble.connect(out)
     out.connect(this.sfxBus); src.start()
     return out
+  }
+
+  /** gentle rain: looping white noise, band-limited, level 0..1 */
+  private makeRain(ctx: AudioContext) {
+    const len = ctx.sampleRate * 3, buf = ctx.createBuffer(1, len, ctx.sampleRate), d = buf.getChannelData(0)
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1
+    const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true
+    const hi = ctx.createBiquadFilter(); hi.type = 'highpass'; hi.frequency.value = 900
+    const lo = ctx.createBiquadFilter(); lo.type = 'lowpass'; lo.frequency.value = 6500
+    const out = ctx.createGain(); out.gain.value = 0
+    src.connect(hi); hi.connect(lo); lo.connect(out); out.connect(this.sfxBus); src.start()
+    return out
+  }
+  rain(level: number) {
+    this.rainLevel = level
+    if (this.rainG && this.ctx) this.rainG.gain.setTargetAtTime(level * 0.09, this.ctx.currentTime, 1.2)
   }
 
   /** called a few times a second by the game: metres to the nearest open water */

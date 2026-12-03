@@ -324,6 +324,15 @@ export class SkinnedHuman implements Rig {
         aim('upperarm_l', 'lowerarm_l', toWorld(-0.55, 0.0, 0.8), k); aim('upperarm_r', 'lowerarm_r', toWorld(0.55, 0.0, 0.8), k)
         aim('lowerarm_l', 'hand_l', toWorld(0.7, 0.1, 0.7), k); aim('lowerarm_r', 'hand_r', toWorld(-0.7, 0.1, 0.7), k)
         break
+      case 'kiss': {
+        const th = clamp((t / em!.d - 0.5) / 0.22, 0, 1) // hand to the mouth, then out toward them
+        aim('upperarm_r', 'lowerarm_r', toWorld(0.35, 0.3, 0.8), k)
+        aim('lowerarm_r', 'hand_r', toWorld(-0.15 + 0.35 * th, 0.9 - 0.55 * th, 0.45 + 0.55 * th), k)
+        break
+      }
+      case 'offer':
+        aim('upperarm_r', 'lowerarm_r', toWorld(0.3, 0.1, 0.95), k); aim('lowerarm_r', 'hand_r', toWorld(0.1, 0.25, 1), k)
+        break
       case 'reach':
         aim('upperarm_r', 'lowerarm_r', toWorld(0.3, -0.6, 0.75), k); aim('lowerarm_r', 'hand_r', toWorld(0.2, -0.7, 0.7), k)
         break

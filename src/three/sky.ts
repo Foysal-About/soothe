@@ -2,6 +2,8 @@ import * as THREE from 'three'
 import { fbm, rng } from './noise'
 
 export const SUN_DIR = new THREE.Vector3(-0.55, 0.42, 0.62).normalize()
+/** the yaw that faces the day sun; every sky keeps the sun/moon on this side so "watch the sunset" always faces the same way */
+export const SUN_YAW = Math.atan2(SUN_DIR.x, SUN_DIR.z)
 export const HORIZON = new THREE.Color('#e9f0e2')
 export const ZENITH = new THREE.Color('#4d9be0')
 
@@ -11,16 +13,16 @@ export function buildSky() {
     new THREE.SphereGeometry(900, 32, 16),
     new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false,
-      uniforms: { uSun: { value: SUN_DIR }, uZ: { value: ZENITH }, uH: { value: HORIZON }, uMid: { value: new THREE.Color('#9fd3f2') } },
+      uniforms: { uSun: { value: SUN_DIR }, uZ: { value: ZENITH }, uH: { value: HORIZON }, uMid: { value: new THREE.Color('#9fd3f2') }, uGlow: { value: new THREE.Color('#ffcc80') } },
       vertexShader: 'varying vec3 vD; void main(){ vD = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
       fragmentShader: /* glsl */ `
-        uniform vec3 uSun, uZ, uH, uMid; varying vec3 vD;
+        uniform vec3 uSun, uZ, uH, uMid, uGlow; varying vec3 vD;
         void main(){
           vec3 d = normalize(vD); float y = d.y;
           vec3 c = mix(uH, uMid, smoothstep(0.0, 0.22, y));
           c = mix(c, uZ, smoothstep(0.18, 0.85, y));
           float s = max(dot(d, normalize(uSun)), 0.0);
-          c += vec3(1.0, 0.8, 0.5) * (pow(s, 6.0) * 0.28 + pow(s, 600.0) * 3.0);
+          c += uGlow * (pow(s, 6.0) * 0.28 + pow(s, 600.0) * 3.0);
           c = mix(c, uH, smoothstep(0.02, -0.08, y));
           gl_FragColor = vec4(c, 1.0);
           #include <tonemapping_fragment>
@@ -29,6 +31,13 @@ export function buildSky() {
     }),
   )
   dome.renderOrder = -10; group.add(dome)
+
+  // stars: fixed points on the upper sky, faded in at night by `stars.material.opacity`
+  const sr = rng(77), sp: number[] = []
+  for (let i = 0; i < 650; i++) { const a = sr() * 6.2832, e = Math.asin(0.04 + 0.96 * sr()), r = 860; sp.push(Math.cos(a) * Math.cos(e) * r, Math.sin(e) * r, Math.sin(a) * Math.cos(e) * r) }
+  const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3))
+  const stars = new THREE.Points(sg, new THREE.PointsMaterial({ color: '#f4f6ff', size: 2.2, sizeAttenuation: false, transparent: true, opacity: 0, depthWrite: false, depthTest: false, fog: false }))
+  stars.renderOrder = -9; stars.frustumCulled = false; stars.visible = false; group.add(stars)
 
   // layered mountain ranges far beyond the walkable land: lighter and bluer the further they are
   const ranges: THREE.Mesh[] = []
@@ -63,7 +72,7 @@ export function buildSky() {
     for (let j = 0; j < 6; j++) {
       const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, opacity: 0.8, depthWrite: false, fog: false, color: j < 2 ? '#e8e6f0' : '#fffaf0' }))
       sp.position.set(cx + (R() - 0.5) * sz * 1.4, cy + (R() - 0.3) * 12 + (j < 2 ? -6 : 0), cz + (R() - 0.5) * sz * 0.5)
-      sp.scale.set(sz * (0.7 + R() * 0.6), sz * 0.42, 1); group.add(sp); clouds.push({ s: sp, v: 1.4 + (k % 4) * 0.35 })
+      sp.scale.set(sz * (0.7 + R() * 0.6), sz * 0.42, 1); sp.userData.base = sp.material.color.clone(); group.add(sp); clouds.push({ s: sp, v: 1.4 + (k % 4) * 0.35 })
     }
   }
 
@@ -79,8 +88,17 @@ export function buildSky() {
 
   return {
     group,
+    /** the dome's colours (the shared HORIZON/ZENITH are written in place by the atmosphere) */
+    dome: dome.material as THREE.ShaderMaterial,
+    /** night: stars on, birds away; tone multiplies the mountains and clouds */
+    setLook(starsOpacity: number, tone: THREE.Color) {
+      stars.visible = starsOpacity > 0.01; stars.material.opacity = starsOpacity
+      for (const b of birds) b.b.visible = starsOpacity < 0.3
+      for (const m of ranges) (m.material as THREE.MeshBasicMaterial).color.copy(tone)
+      for (const c of clouds) (c.s.material as THREE.SpriteMaterial).color.copy(c.s.userData.base).multiply(tone)
+    },
     update(t: number, dt: number, cam: THREE.Vector3, wind: number) {
-      dome.position.copy(cam)
+      dome.position.copy(cam); stars.position.copy(cam)
       for (const m of ranges) m.position.set(cam.x * 0.98, 0, cam.z * 0.98)
       for (const c of clouds) {
         c.s.position.x += c.v * dt * (0.6 + wind)

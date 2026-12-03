@@ -7,7 +7,9 @@ import { defaultLook, type Rig } from '../character/rig'
 import { makeRig } from './skinned'
 import { gait } from '../character/gait'
 import { height as groundY, waterDepth } from './terrain'
-import { SUN_DIR } from './sky'
+import { SUN_YAW } from './sky'
+import { Picnic } from './picnic'
+import { setSettings } from '../settings'
 
 const DELAY = 110 // ms: render the partner slightly in the past so there are always two samples to blend
 const MAX_EXTRAP = 250
@@ -220,7 +222,14 @@ export class Multiplayer {
     else if (n === 'hug') { this.game.spawnHeart(hp); if (Math.hypot(this.game.ctl.pos.x - r.pos.x, this.game.ctl.pos.z - r.pos.z) < 7) this.game.ctl.hugBack(d.x ?? r.pos.x, d.z ?? r.pos.z); this.onNote?.(`${this.name} gave you a hug`) }
     else if (n === 'breathe') { this.game.ctl.startBreath(); this.onNote?.(`Breathing with ${this.name}`) }
     else if (n === 'push') { const me = this.game.ctl.onSwing ? this.game.ctl.seat : null; if (me && (!r.seated || me.slot < r.seatSlot)) this.game.swing.push(0.9); this.onNote?.(`${this.name} gave the swing a push`) }
-    else if (n === 'sunset') this.onNote?.(`${this.name} is watching the sunset`)
+    else if (n === 'sunset') { setSettings({ sky: 'sunset' }); this.onNote?.(`${this.name} is watching the sunset`) }
+    else if (n === 'stars') { setSettings({ sky: 'night' }); this.onNote?.(`${this.name} is looking at the stars`) }
+    else if (n === 'kiss') { // the kiss lands on us if we are near
+      this.game.spawnHeart(hp)
+      if (Math.hypot(this.game.ctl.pos.x - r.pos.x, this.game.ctl.pos.z - r.pos.z) < 14) setTimeout(() => { this.game.spawnHeart(this.ownHead()); this.game.ctl.delight() }, 900)
+      this.onNote?.(`${this.name} blew you a kiss`)
+    } else if (n === 'flower') { this.game.spawnFlower(this.ownHead()); this.game.ctl.delight(); this.onNote?.(`${this.name} gave you a flower`) }
+    else if (n === 'picnic') { if (d.x !== undefined && d.z !== undefined) { this.game.picnic.place(d.x, d.z); this.onNote?.(`${this.name} laid out a picnic. Walk over when you like.`) } }
   }
 
   get remoteSeated() { return !!this.remote?.seated }
@@ -254,7 +263,22 @@ export class Multiplayer {
   goTo() { const p = this.partnerPos(); if (p) this.game.ctl.goToPartner(p.x, p.z) }
   sitBeside() { const r = this.remote; if (r) this.game.ctl.sitBeside(r.pos.x, r.pos.z, r.yaw) }
   breathe() { const c = this.game.ctl; const was = c.breathing; c.breathe(); if (!was) this.emit('breathe') }
-  sunset() { this.game.ctl.sunset(Math.atan2(SUN_DIR.x, SUN_DIR.z)); this.emit('sunset') }
+  /** the sky is local, so the event only asks the other screen to pick the same one */
+  sunset() { setSettings({ sky: 'sunset' }); this.game.ctl.sunset(SUN_YAW); this.emit('sunset') }
+  stargaze() { setSettings({ sky: 'night' }); this.game.ctl.stargaze(); this.emit('stars') }
+  private ownHead() { const c = this.game.ctl; return new THREE.Vector3(c.pos.x, c.pos.y + 2, c.pos.z) }
+  kiss() { this.game.ctl.kiss(() => { this.game.spawnHeart(this.ownHead()); this.emit('kiss') }) }
+  flower() {
+    const p = this.partnerPos(); if (!p) return
+    if (this.status !== 'online') { this.onNote?.(`${this.name} isn't here right now. Maybe later.`); return }
+    this.game.ctl.flowerTo(p.x, p.z, () => { this.game.spawnFlower(new THREE.Vector3(this.game.ctl.pos.x, this.game.ctl.pos.y + 1.4, this.game.ctl.pos.z)); this.emit('flower') })
+  }
+  /** lay a blanket a little in front of you, sit on it, and tell the other screen where */
+  picnic() {
+    const c = this.game.ctl, x = c.pos.x + Math.sin(c.yaw) * 2.2, z = c.pos.z + Math.cos(c.yaw) * 2.2
+    if (!Picnic.ok(x, z)) { this.onNote?.('Find a flat, dry spot for the picnic.'); return }
+    this.game.picnic.place(x, z); c.picnicAt(x, z, c.yaw); this.emit('picnic', { x, z })
+  }
 
   dispose() { this.remote?.dispose(); this.net.close() }
 }
