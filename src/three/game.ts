@@ -156,7 +156,7 @@ export class Game {
   /* ---------------- input ---------------- */
   private bind() {
     const c = this.canvas
-    addEventListener('resize', this.resize)
+    this.ro.observe(c)
     addEventListener('keydown', this.kd); addEventListener('keyup', this.ku); addEventListener('blur', this.blur)
     c.addEventListener('pointerdown', this.pd); c.addEventListener('pointermove', this.pm); c.addEventListener('pointerup', this.pu); c.addEventListener('pointercancel', this.pu)
     document.addEventListener('pointerlockchange', this.plc)
@@ -201,11 +201,15 @@ export class Game {
   resize = () => {
     const w = this.canvas.clientWidth || innerWidth, h = this.canvas.clientHeight || innerHeight
     this.renderer.setSize(w, h, false)
-    this.camera.aspect = w / h
-    this.camera.fov = w / h < 0.8 ? 70 : 58
+    const a = w / h
+    this.camera.aspect = a
+    // phones: 70° across the long side in both orientations, so turning the phone keeps the same zoom and framing
+    this.camera.fov = this.lowQuality ? (a < 1 ? 70 : 2 * Math.atan(Math.tan(35 * Math.PI / 180) / a) * 180 / Math.PI) : a < 0.8 ? 70 : 58
     this.camera.updateProjectionMatrix()
-    this.dist = Math.max(this.dist, w / h < 0.8 ? 6.4 : 5.4)
+    this.dist = Math.max(this.dist, this.lowQuality || a < 0.8 ? 6.4 : 5.4)
+    this.frames = 0; this.frameT = 0 // a rotation or fullscreen hitch must not count toward the resolution drop
   }
+  private ro = new ResizeObserver(() => this.resize()) // fires after the rotated layout settles, unlike window 'resize'
 
   /** swap the player's body (e.g. Momo -> the chosen BF/GF character) */
   setRig(rig: Rig) {
@@ -383,7 +387,7 @@ export class Game {
 
   dispose() {
     this.disposed = true; cancelAnimationFrame(this.raf)
-    removeEventListener('resize', this.resize); removeEventListener('keydown', this.kd); removeEventListener('keyup', this.ku); removeEventListener('blur', this.blur)
+    this.ro.disconnect(); removeEventListener('keydown', this.kd); removeEventListener('keyup', this.ku); removeEventListener('blur', this.blur)
     document.removeEventListener('pointerlockchange', this.plc)
     this.renderer.dispose()
   }
