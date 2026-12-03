@@ -179,6 +179,47 @@ class Sound {
     o.start(t0); vib.start(t0); ns.start(t0); o.stop(t0 + dur + 0.05); vib.stop(t0 + dur + 0.05); ns.stop(t0 + dur + 0.05)
   }
 
+
+  /* ---- the car: a low, smooth engine, road and wind noise, a two-tone horn, a thump when it hits something ---- */
+  private eng: { o: OscillatorNode[]; g: GainNode; f: BiquadFilterNode; n: GainNode; nf: BiquadFilterNode } | null = null
+  private makeEngine(ctx: AudioContext) {
+    const g = ctx.createGain(); g.gain.value = 0; const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 400; f.Q.value = 0.7
+    const o = [ctx.createOscillator(), ctx.createOscillator(), ctx.createOscillator()]
+    o[0].type = 'sawtooth'; o[1].type = 'triangle'; o[2].type = 'square'
+    const mix = o.map((x, i) => { const m = ctx.createGain(); m.gain.value = [0.5, 0.7, 0.12][i]; x.connect(m); m.connect(f); x.start(); return m })
+    void mix; f.connect(g); g.connect(this.sfxBus)
+    const nb = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate), d = nb.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1
+    const ns = ctx.createBufferSource(); ns.buffer = nb; ns.loop = true
+    const nf = ctx.createBiquadFilter(); nf.type = 'bandpass'; nf.frequency.value = 700; nf.Q.value = 0.5; const n = ctx.createGain(); n.gain.value = 0
+    ns.connect(nf); nf.connect(n); n.connect(this.sfxBus); ns.start()
+    return { o, g, f, n, nf }
+  }
+  /** level 0..1 (0 = engine off or out of earshot), rpm 0..1, throttle load 0..1, speed in m/s; called every frame while a car is about */
+  engine(level: number, rpm: number, load: number, speed: number) {
+    const ctx = this.ctx; if (!ctx || this.scene !== 'world') return
+    if (!this.eng) { if (level < 0.01) return; this.eng = this.makeEngine(ctx) }
+    const e = this.eng, t = ctx.currentTime
+    // a six-speed feel: engine speed climbs in each gear, then drops as the next one is picked
+    const gear = Math.min(5, Math.floor(speed / 4.6)), within = Math.min(1, (speed - gear * 4.6) / 4.6), r = speed < 0.4 ? 0.1 + load * 0.2 : 0.2 + within * 0.5 + load * 0.15 + rpm * 0.1
+    const f0 = 34 + r * 70
+    e.o[0].frequency.setTargetAtTime(f0, t, 0.06); e.o[1].frequency.setTargetAtTime(f0 * 0.5, t, 0.06); e.o[2].frequency.setTargetAtTime(f0 * 1.5, t, 0.06)
+    e.f.frequency.setTargetAtTime(240 + load * 520 + r * 380, t, 0.08)
+    e.g.gain.setTargetAtTime(level * (0.05 + load * 0.045), t, 0.12)
+    e.n.gain.setTargetAtTime(level * Math.min(1, speed / 24) * 0.075, t, 0.15); e.nf.frequency.setTargetAtTime(500 + speed * 38, t, 0.2)
+  }
+  horn(vol = 1) {
+    const ctx = this.ctx; if (!ctx || this.scene !== 'world') return
+    const t0 = ctx.currentTime, g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.09 * vol, t0 + 0.03); g.gain.setValueAtTime(0.09 * vol, t0 + 0.4); g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.55)
+    const lo = ctx.createBiquadFilter(); lo.type = 'lowpass'; lo.frequency.value = 1800; lo.connect(g); g.connect(this.sfxBus)
+    for (const f of [415, 523]) { const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f; o.connect(lo); o.start(t0); o.stop(t0 + 0.6) }
+  }
+  thump(strength: number) {
+    const ctx = this.ctx; if (!ctx || this.scene !== 'world') return
+    const t0 = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'sine'; o.frequency.setValueAtTime(120, t0); o.frequency.exponentialRampToValueAtTime(45, t0 + 0.25)
+    g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.18 * Math.max(0.2, strength), t0 + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.3)
+    o.connect(g); g.connect(this.sfxBus); o.start(t0); o.stop(t0 + 0.35)
+  }
+
   /** a sheep somewhere nearby: quieter with distance, panned to where it is relative to the camera */
   baa(dist: number, pan: number) {
     if (!this.ctx || !this.baaBuf || dist > 45 || this.scene !== 'world') return

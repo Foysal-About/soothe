@@ -30,7 +30,7 @@ export function Minimap({ game, visible }: { game: () => Game | null; visible: b
         const dpr = Math.min(2, devicePixelRatio), W = c.offsetWidth
         if (c.width !== Math.round(W * dpr)) { c.width = c.height = Math.round(W * dpr) }
         const x = c.getContext('2d')!; x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, W, W)
-        const span = whole ? MAP_SPAN : VIEW, ppm = W / span, cx = whole ? 0 : v.x, cz = whole ? 0 : v.z
+        const span = whole ? MAP_SPAN : v.driving ? VIEW * 2.2 : VIEW, ppm = W / span, cx = whole ? 0 : v.x, cz = whole ? 0 : v.z
         const sx = (wx: number) => W / 2 + (wx - cx) * ppm, sy = (wz: number) => W / 2 + (wz - cz) * ppm
         x.imageSmoothingEnabled = true
         const ip = img.width / MAP_SPAN
@@ -44,6 +44,9 @@ export function Minimap({ game, visible }: { game: () => Game | null; visible: b
         }
         x.fillStyle = '#ffffff'
         for (const s of v.sheep) { x.beginPath(); x.arc(sx(s.x), sy(s.z), whole ? 2.2 : 2, 0, 6.283); x.fill() }
+        x.save(); x.translate(sx(v.car.x), sy(v.car.z)); x.rotate(Math.PI - v.car.yaw) // the car
+        x.fillStyle = '#26282e'; x.strokeStyle = '#fbf4e4'; x.lineWidth = 1.5; const cw = Math.max(5, 2.2 * ppm), cl = Math.max(9, 5.2 * ppm)
+        x.beginPath(); x.roundRect(-cw / 2, -cl / 2, cw, cl, 2); x.fill(); x.stroke(); x.restore()
         x.save(); x.translate(sx(v.boat.x), sy(v.boat.z)); x.rotate(Math.PI - v.boat.yaw)
         x.fillStyle = '#8a5f3c'; x.beginPath(); x.ellipse(0, 0, 2.6, 6, 0, 0, 6.283); x.fill(); x.restore()
         if (v.partner) {

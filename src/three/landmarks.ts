@@ -1,4 +1,4 @@
-import { HILLS, POND, RIVER, RIVER_LEVEL, RIVER_W, height, pathDist, setPad, slope, waterDepth, waterLevel } from './terrain'
+import { HILLS, LAKES, POND, RIVER, RIVER_LEVEL, RIVER_W, ROADS, FIELDS, addWalk, height, pathDist, roadDist, setPad, slope, waterDepth, waterLevel } from './terrain'
 
 /** Hand-placed spots that must be identical on every device. They depend only on the analytic terrain. */
 function findSwingSpot() {
@@ -191,9 +191,53 @@ export const BENCHES: BenchSpot[] = (() => {
 export const KEEP_CLEAR = [{ x: SWING.x, z: SWING.z, r: 7 }, { x: DOCK.x, z: DOCK.z, r: 6 }, { x: PASTURE.x, z: PASTURE.z, r: PASTURE.r + 2 },
   { x: GARDEN.x, z: GARDEN.z, r: GARDEN.r + 1.5 }, { x: COTTAGE.x, z: COTTAGE.z, r: 11 }, ...BENCHES.map((b) => ({ x: b.x, z: b.z, r: 2.6 }))]
 export const inKeepClear = (x: number, z: number) => KEEP_CLEAR.some((k) => (x - k.x) ** 2 + (z - k.z) ** 2 < k.r * k.r)
+
+/* ------------------------------------------------------------------ the countryside ------------------------------------------------------------------ */
+
+/** lookouts on the far hills and picnic spots by the lakes and in the flower fields; each has one bench (two seats) and a path from the road */
+export interface Scenic { kind: 'lookout' | 'picnic'; name: string; x: number; z: number; y: number; yaw: number; icon: string }
+export const SCENIC: Scenic[] = []
+const nearRoad = (x: number, z: number) => { let b: [number, number] = ROADS[1][0], d = 1e9; for (const p of ROADS[1]) { const e = Math.hypot(p[0] - x, p[1] - z); if (e < d) { d = e; b = p } } return b }
+function addScenic(kind: Scenic['kind'], name: string, x: number, z: number, yaw: number, icon: string) {
+  const y = height(x, z); SCENIC.push({ kind, name, x, z, y, yaw, icon }); BENCHES.push({ x, z, y, yaw })
+  const r = nearRoad(x, z), mx = (r[0] + x) / 2 + (z - r[1]) * 0.12, mz = (r[1] + z) / 2 - (x - r[0]) * 0.12
+  addWalk([[r[0], r[1]], [mx, mz], [x - Math.sin(yaw) * 1.5, z - Math.cos(yaw) * 1.5]])
+}
+{
+  const top = (hx: number, hz: number) => { let b = { x: hx, z: hz, y: -1e9 }; for (let dx = -9; dx <= 9; dx += 1) for (let dz = -9; dz <= 9; dz += 1) { const y = height(hx + dx, hz + dz); if (y > b.y) b = { x: hx + dx, z: hz + dz, y } } return b }
+  const lookouts: [number, string][] = [[4, 'Sunset Lookout'], [5, 'Sunrise Lookout'], [7, 'Starlit Lookout']]
+  for (const [hi, name] of lookouts) { const t = top(HILLS[hi].x, HILLS[hi].z); addScenic('lookout', name, t.x, t.z, Math.atan2(-t.x, -t.z), '▲') }
+  // lake shores: dry, gentle, a short walk from the road, the bench looking out over the water
+  LAKES.forEach((L, li) => {
+    let best = { x: 0, z: 0, s: 1e9 }
+    for (let a = 0; a < Math.PI * 2; a += 0.05) for (let d = L.r * 1.45; d < L.r * 2.1; d += 1.5) {
+      const x = L.x + Math.cos(a) * d, z = L.z + Math.sin(a) * d, w = waterLevel(x, z)
+      if ((w > -1e5 && height(x, z) < w + 0.5) || waterLevel(x + Math.cos(a) * -2, z + Math.sin(a) * -2) < -1e5) continue
+      const rd = roadDist(x, z); if (rd < 14) continue
+      const sc = slope(x, z) * 14 + Math.abs(rd - 34) * 0.05
+      if (sc < best.s) best = { x, z, s: sc }
+    }
+    addScenic('picnic', li ? 'Mirror Lake picnic' : 'Willow Lake picnic', best.x, best.z, Math.atan2(L.x - best.x, L.z - best.z), '☘')
+  })
+  // the flower fields: the flattest spot near the middle
+  ;[[0, 'Clover Field picnic'], [1, 'Bluebell Field picnic']].forEach(([fi, name]) => {
+    const F = FIELDS[fi as number]; let best = { x: F.x, z: F.z, s: 1e9 }
+    for (let dx = -F.r * 0.5; dx <= F.r * 0.5; dx += 3) for (let dz = -F.r * 0.5; dz <= F.r * 0.5; dz += 3) {
+      const x = F.x + dx, z = F.z + dz; if (waterLevel(x, z) > -1e5 || roadDist(x, z) < 12) continue
+      const sc = slope(x, z) * 10 + Math.hypot(dx, dz) * 0.01; if (sc < best.s) best = { x, z, s: sc }
+    }
+    const r = nearRoad(best.x, best.z); addScenic('picnic', name as string, best.x, best.z, Math.atan2(F.x - r[0], F.z - r[1]), '✿')
+  })
+}
+/** where the car is parked at the start: on the spur road, a few strides from the spawn (the game moves it clear of trees and rocks) */
+export const CAR_SPOT = (() => { const r = ROADS[0], a = r[1], b = r[4]; return { x: a[0], z: a[1], yaw: Math.atan2(b[0] - a[0], b[1] - a[1]) } })()
+/** the old keep-clear zones (the meadow's trees were placed against exactly these) plus the countryside's scenic spots */
+export const inKeepClearAll = (x: number, z: number) => inKeepClear(x, z) || SCENIC.some((s) => (x - s.x) ** 2 + (z - s.z) ** 2 < (s.kind === 'lookout' ? 5 : 8) ** 2)
+
 /** no meadow grass here: the garden's gravel and beds, and the ground under each bench */
 export function noGrass(x: number, z: number) {
   if ((x - GARDEN.x) ** 2 + (z - GARDEN.z) ** 2 < 13 * 13) { const { lx, lz } = gardenLocal(x, z); if (gardenKind(lx, lz)) return true }
-  if ((x - COTTAGE.x) ** 2 + (z - COTTAGE.z) ** 2 < 6.4 * 6.4) return true // the house, its porch and the lawn round it are a clean carpet of ground
+  if ((x - COTTAGE.x) ** 2 + (z - COTTAGE.z) ** 2 < 6.4 * 6.4) return true
+  for (const s of SCENIC) if ((x - s.x) ** 2 + (z - s.z) ** 2 < (s.kind === 'lookout' ? 4.2 : 3.2) ** 2) return true // the lookout deck and the picnic blanket // the house, its porch and the lawn round it are a clean carpet of ground
   return BENCHES.some((b) => (x - b.x) ** 2 + (z - b.z) ** 2 < 1.6 * 1.6)
 }

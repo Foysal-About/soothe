@@ -9,6 +9,8 @@ export interface InputHandlers {
   wave(): void
   /** F: wings on or off */
   fly?(): void
+  /** H: the car's horn */
+  horn?(): void
 }
 
 export class Input {
@@ -52,7 +54,7 @@ export class Input {
   private kd = (e: KeyboardEvent) => {
     if (!this.active || (e.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable]')) return
     const k = (e.key ?? '').toLowerCase() // Chrome autofill sends key events without a key
-    if (MOVE_KEYS.includes(k)) { e.preventDefault(); this.keys.add(k) } else if (k === 'e') this.h.wave(); else if (k === 'f' && !e.repeat) this.h.fly?.()
+    if (MOVE_KEYS.includes(k)) { e.preventDefault(); this.keys.add(k) } else if (k === 'e') this.h.wave(); else if (k === 'f' && !e.repeat) this.h.fly?.(); else if (k === 'h' && !e.repeat) this.h.horn?.()
   }
   private ku = (e: KeyboardEvent) => { this.keys.delete((e.key ?? '').toLowerCase()) }
   private blur = () => this.keys.clear()

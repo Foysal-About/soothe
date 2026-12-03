@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { rng, fbm } from './noise'
-import { WORLD, height, pathDist, slope, waterLevel } from './terrain'
+import { CORE, deckAt, height, pathDist, roadDist, slope, waterLevel } from './terrain'
 import { inKeepClear } from './landmarks'
 import { windify, type Quality, type Solid, type Spot, type Vegetation } from './vegetation'
 
@@ -77,8 +77,8 @@ export function buildNature(veg: Vegetation, A: NatureAssets, q: Quality, mobile
   const scatter = (n: number, test: (x: number, z: number) => boolean): Spot[] => {
     const out: Spot[] = []
     for (let i = 0; i < n * 14 && out.length < n; i++) {
-      const a = R() * Math.PI * 2, d = Math.sqrt(R()) * WORLD.walk, x = Math.cos(a) * d, z = Math.sin(a) * d
-      if (inKeepClear(x, z) || pathDist(x, z) < 1.6 || slope(x, z) > 0.5 || waterLevel(x, z) > height(x, z) - 0.2 && waterLevel(x, z) > -1e5) continue
+      const a = R() * Math.PI * 2, d = Math.sqrt(R()) * CORE, x = Math.cos(a) * d, z = Math.sin(a) * d
+      if (inKeepClear(x, z) || pathDist(x, z) < 1.6 || roadDist(x, z) < 4 || deckAt(x, z) !== -Infinity || slope(x, z) > 0.5 || waterLevel(x, z) > height(x, z) - 0.2 && waterLevel(x, z) > -1e5) continue
       if (!test(x, z) || solids.some((s) => (s.x - x) ** 2 + (s.z - z) ** 2 < (s.r + 0.3) ** 2)) continue
       out.push({ x, y: height(x, z), z, sc: 0.7 + R() * 0.8, rot: R() * 6.28, kind: 0, proxies: [] })
     }
