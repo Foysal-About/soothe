@@ -117,13 +117,7 @@ body {
 .game-logo {
   -webkit-text-stroke: 7px #2f4a36; paint-order: stroke fill;
   text-shadow: 0 7px 0 #1d3023, 0 14px 24px rgba(10,30,18,.5);
-  animation: logo-bob 3.6s ease-in-out infinite;
 }
-.game-bob { animation: logo-bob 3.6s ease-in-out infinite reverse; }
-@keyframes logo-bob { 0%, 100% { transform: translateY(0) rotate(-1deg) } 50% { transform: translateY(-8px) rotate(1deg) } }
-.fly { position: absolute; width: 8px; height: 8px; border-radius: 50%; background: #e8ff7a; box-shadow: 0 0 12px 4px rgba(232,255,122,.7); animation: fly-up var(--d, 9s) ease-in-out infinite; animation-delay: var(--delay, 0s); opacity: 0; pointer-events: none; }
-@keyframes fly-up { 0% { transform: translate(0, 0); opacity: 0 } 25% { opacity: 1 } 100% { transform: translate(var(--dx, 30px), -45vh); opacity: 0 } }
-@media (prefers-reduced-motion: reduce) { .game-logo, .game-bob, .fly { animation: none !important } }
 
 /* phone held upright: a phone outline slowly tipping onto its side */
 @keyframes rotate-hint { 0%, 25% { transform: rotate(0deg) } 55%, 100% { transform: rotate(-90deg) } }
@@ -135,4 +129,12 @@ body {
   .chip { min-height: 34px; padding: 0 .75rem; font-size: .78rem; }
   .nav-chips { padding-left: 11rem; padding-right: 6.5rem; gap: .4rem; justify-content: flex-start; }
   .together { flex-direction: row; flex-wrap: wrap; justify-content: flex-end; max-width: 62vw; bottom: 6.2rem; }
+}
+
+/* short screens (a phone on its side): a smaller logo and a tighter card so title screens fit without scrolling */
+@media (max-height: 500px) {
+  .game-logo { font-size: 3.4rem; -webkit-text-stroke: 5px #2f4a36; text-shadow: 0 4px 0 #1d3023; }
+  .brand { margin-bottom: 0; }
+  .onb { padding: 1rem; gap: .6rem; border-radius: 24px; }
+  .cta { min-height: 48px; }
 }

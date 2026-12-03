@@ -10,6 +10,7 @@ const WORLD = [
   { src: 'synthwave-4k.m4a', gain: 0.65 },
 ]
 const MUSIC = 0.5, AMBIENCE = 1.7, WATER = 0.16, BAA = 0.5
+import { getSettings, onSettings } from '../settings'
 const KEY = 'soothe-muted'
 
 type Track = { el: HTMLAudioElement; g: GainNode }
@@ -19,6 +20,7 @@ class Sound {
   onChange?: (muted: boolean) => void
   private ctx: AudioContext | null = null
   private master!: GainNode
+  private musicBus!: GainNode; private sfxBus!: GainNode // the Music and Sounds sliders
   // one element for all music, one for the birds: iOS lets an element play later only if a tap started it once
   private music: Track | null = null
   private birds: Track | null = null
@@ -31,6 +33,7 @@ class Sound {
   constructor() {
     const unlock = () => { this.start(); removeEventListener('pointerdown', unlock, true); removeEventListener('keydown', unlock, true) }
     addEventListener('pointerdown', unlock, true); addEventListener('keydown', unlock, true)
+    onSettings(() => this.volumes())
     document.addEventListener('visibilitychange', () => { if (!this.ctx) return; if (document.hidden) void this.ctx.suspend(); else void this.ctx.resume() })
   }
 
@@ -41,19 +44,26 @@ class Sound {
     if (!AC) return
     const ctx = this.ctx = new AC(); this.startedAt = performance.now()
     this.master = ctx.createGain(); this.master.gain.value = this.muted ? 0 : 1; this.master.connect(ctx.destination)
+    this.musicBus = ctx.createGain(); this.musicBus.connect(this.master); this.sfxBus = ctx.createGain(); this.sfxBus.connect(this.master); this.volumes()
     void ctx.resume()
-    const el = (src: string): Track => {
+    const el = (src: string, bus: GainNode): Track => {
       const e = new Audio(BASE + src); e.loop = true; e.preload = 'auto'; e.crossOrigin = 'anonymous'
-      const g = ctx.createGain(); g.gain.value = 0; ctx.createMediaElementSource(e).connect(g); g.connect(this.master)
+      const g = ctx.createGain(); g.gain.value = 0; ctx.createMediaElementSource(e).connect(g); g.connect(bus)
       return { el: e, g }
     }
-    this.music = el(HOME.src); this.birds = el('birds-wind.m4a')
+    this.music = el(HOME.src, this.musicBus); this.birds = el('birds-wind.m4a', this.sfxBus)
     this.music.el.addEventListener('ended', () => { this.playing = null; this.nextLater() })
     // play both inside the gesture (silent: gains are 0), then pause whichever this screen doesn't need yet
     for (const t of [this.music, this.birds]) void t.el.play().then(() => { if (t === this.birds ? this.scene === 'home' : !this.playing) t.el.pause() }).catch(() => {})
     this.water = this.makeWater(ctx)
     fetch(BASE + 'sheep-baa.m4a').then((r) => r.arrayBuffer()).then((b) => ctx.decodeAudioData(b)).then((b) => { this.baaBuf = b }).catch(() => {})
     this.setScene(this.scene, true)
+  }
+
+  private volumes() {
+    if (!this.ctx) return
+    const t = this.ctx.currentTime, { music, sound } = getSettings()
+    this.musicBus.gain.setTargetAtTime(music, t, 0.05); this.sfxBus.gain.setTargetAtTime(sound, t, 0.05)
   }
 
   private fade(g: GainNode, to: number, secs: number) {
@@ -113,7 +123,7 @@ class Sound {
     lfo.connect(lfoAmt); lfoAmt.connect(babble.frequency); lfo.start()
     const out = ctx.createGain(); out.gain.value = 0
     src.connect(hi); hi.connect(lo); lo.connect(out); src.connect(babble); babble.connect(out)
-    out.connect(this.master); src.start()
+    out.connect(this.sfxBus); src.start()
     return out
   }
 
@@ -130,7 +140,7 @@ class Sound {
     const s = this.ctx.createBufferSource(); s.buffer = this.baaBuf; s.playbackRate.value = 0.88 + Math.random() * 0.25
     const g = this.ctx.createGain(); g.gain.value = BAA * (1 - Math.max(0, (dist - 4) / 41)) ** 2
     const p = this.ctx.createStereoPanner(); p.pan.value = Math.max(-0.8, Math.min(0.8, pan))
-    s.connect(g); g.connect(p); p.connect(this.master); s.start()
+    s.connect(g); g.connect(p); p.connect(this.sfxBus); s.start()
   }
 
   toggle() {

@@ -81,6 +81,12 @@ Soothe is a calm 3D open-world website for emotional wellness. The player walks 
 - `benchNear` only offers a bench you stand in front of, so the chip never shows through the hedge behind an alcove bench. Garden meshes are frustum-culled (bounding spheres computed after placement); the garden is about 190k triangles at desktop density.
 - Seat height 0.45 suits the GLB characters (gf `legLen` 1.08 puts feet on the ground); Momo's feet dangle.
 
+## Menus and settings
+
+- `src/settings.ts`: quality (auto/low/high), music and sound volume, camera sensitivity; saved in localStorage (`soothe-settings`), cleaned on load. `useSettings()` in React; `Game`, `Sound` and `OrbitCamera.rotate` read it. Quality changes resolution and sun shadows live; plant counts are fixed at build. The auto resolution drop only runs in `auto`.
+- `src/ui/Panels.tsx`: `Modal`, `SettingsPanel`, `AboutPanel`, `PauseMenu`, `LeaveConfirm`. `App.tsx` holds `panel`; Menu button (top right, beside Sound) or Esc opens the pause menu and calls `input.hold(true)`. `Screen` in `Onboarding.tsx` is the shared title layout (two columns on short landscape screens).
+- Home from the menu is `Game.reset()` (closes the partner connection, back to Momo), not a reload. `leave_world` only works before a role is chosen, so in-game "Leave room" disconnects and returns home; the room and its code remain.
+
 ## Known gaps and remaining work
 
 - Not tested on a real phone. Frame rate and touch feel are unmeasured. The look-drag has only been tested with synthetic pointer events.
@@ -89,7 +95,7 @@ Soothe is a calm 3D open-world website for emotional wellness. The player walks 
 - No day/night cycle and no weather. The boat, sheep, minimap and landscape lock have not been tried on a real phone.
 - Grass is pre-baked for the walkable circle (radius 138 m). Cell building at load takes a moment on slow devices.
 - Dev-time code only: `window.game` is gated on `import.meta.env.DEV`.
-- Draw cost, measured with `renderer.info` on desktop at the spawn (shadows on, main + shadow pass, averaged over four view directions): about 1.15M triangles and 485 draw calls per frame (before chunking: 1.9M and 350). The low-poly tree, bush, rock, reed and flower stand-ins in `vegetation.ts` are split into 64 m grid chunks (`chunk`, `CELL`) so off-screen cells are culled; 96 m cells saved less (1.4M). `Spot.proxies` point at the chunk mesh and its local index. The near-ring GLB plants cost about 171k triangles and 46 calls, grass about 76k and 12. bf.glb has 45 separate meshes (about 68 calls with shadows) and the nine sheep about 54; merging meshes by material in the sandbox build would cut those.
+- Draw cost, measured with `renderer.info` on desktop at the spawn (shadows on, main + shadow pass, averaged over four view directions): about 1.15M triangles and 485 draw calls per frame (before chunking: 1.9M and 350). The low-poly tree, bush, rock, reed and flower stand-ins in `vegetation.ts` are split into 64 m grid chunks (`chunk`, `CELL`) so off-screen cells are culled; 96 m cells saved less (1.4M). With the phone quality settings (short side under 600 px): 1.08M to 0.60M triangles, 277 to 382 calls; leaving flowers unchunked saved only about 20 calls and cost 280k triangles. Frame time on a real phone is unmeasured. `Spot.proxies` point at the chunk mesh and its local index. The near-ring GLB plants cost about 171k triangles and 46 calls, grass about 76k and 12. bf.glb has 45 separate meshes (about 68 calls with shadows) and the nine sheep about 54; merging meshes by material in the sandbox build would cut those.
 - `Net` changes (lazy supabase-js, channel opened after the client loads) were checked only against a production build pointed at an unreachable Supabase URL.
 - The GitHub repo has not been created or pushed. `gh` is not installed, and the classifier blocked reading the stored token. The git author is already set to Foysal-About. Create an empty `soothe` repo on github.com and run `git remote add origin https://github.com/Foysal-About/soothe.git && git push -u origin main`.
 

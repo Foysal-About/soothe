@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../net/client'
 import type { Me } from '../net/state'
 import { defaultLook, type Role } from '../character/rig'
-import { Brand, Card, Err, Fireflies, SCRIM, field } from './Onboarding'
+import { Card, Err, Screen, field, type Panel } from './Onboarding'
 
 interface Props {
   me: Me | null // null = guest
@@ -11,12 +11,13 @@ interface Props {
   error: string
   onPlay: (m: Me | null) => void
   onAccount: () => void // sign out, or go to sign in for a guest
+  onPanel: (p: Panel) => void
 }
 
 const NAME: Record<Role, string> = { bf: 'Him', gf: 'Her' }
 
 /** The hub after sign-in: pick a character once, optionally join a partner, then Play. */
-export function Home({ me, onMe, ready, error, onPlay, onAccount }: Props) {
+export function Home({ me, onMe, ready, error, onPlay, onAccount, onPanel }: Props) {
   const w = me?.world ?? null
   const partner = w?.members.find((m) => m.userId !== me!.user.id) ?? null
   const [role, setRole] = useState<Role>(w?.myRole ?? (partner?.role === 'bf' ? 'gf' : 'bf'))
@@ -45,10 +46,7 @@ export function Home({ me, onMe, ready, error, onPlay, onAccount }: Props) {
   const share = () => { if (!w) return; const text = `Come to my soothe world. Sign in at ${location.origin} and join with code ${w.code}`; if (navigator.share) navigator.share({ title: 'soothe', text }).catch(() => {}); else copy() }
 
   return (
-    <div className={`absolute inset-0 grid place-items-center overflow-y-auto px-4 py-6 ${SCRIM}`}>
-      <Fireflies />
-      <div className="relative w-full max-w-sm">
-        <Brand tag={me ? `Hi, ${me.user.display}` : 'Guest visit'} />
+    <Screen tag={me ? `Hi, ${me.user.display}` : 'Guest visit'} onPanel={onPanel}>
         <Card>
           {me ? <>
             <div>
@@ -66,15 +64,15 @@ export function Home({ me, onMe, ready, error, onPlay, onAccount }: Props) {
               ? <p className="rounded-2xl bg-[#eef5e4] px-4 py-2.5 text-center text-sm font-semibold text-moss">Playing with {partner.display}</p>
               : <div className="grid gap-2 rounded-2xl border-2 border-dashed border-moss/25 bg-[#eef5e4] p-3">
                 {w ? <div className="flex items-center justify-between gap-2">
-                  <span><span className="block text-[11px] font-semibold uppercase tracking-wider text-moss/60">Your code · send it to your partner</span><span className="text-lg font-bold tracking-[.14em] text-moss">{w.code}</span></span>
+                  <span><span className="block text-[11px] font-semibold uppercase tracking-wider text-moss/60">Your room code · send it to your partner</span><span className="text-lg font-bold tracking-[.14em] text-moss">{w.code}</span></span>
                   <span className="flex shrink-0 gap-1.5">
                     <button className="chip !min-h-9 !px-3 !text-sm" onClick={copy}>{copied ? 'Copied' : 'Copy'}</button>
                     <button className="chip !min-h-9 !px-3 !text-sm" onClick={share}>Share</button>
                   </span>
-                </div> : <button className="chip w-full" disabled={busy} onClick={() => run(async () => onMe(await api('world/create', {})))}>Get a code to share</button>}
+                </div> : <button className="chip w-full" disabled={busy} onClick={() => run(async () => onMe(await api('world/create', {})))}>Create a room</button>}
                 <form onSubmit={(e) => { e.preventDefault(); join() }} className="flex gap-2">
-                  <input aria-label="Partner's code" className={`${field} !py-2 text-center font-bold uppercase tracking-[.12em]`} value={code} onChange={(e) => setCode(e.target.value)} placeholder="Partner's code" autoCapitalize="characters" autoComplete="off" />
-                  <button className="chip shrink-0" disabled={busy || code.trim().length < 4}>Join</button>
+                  <input aria-label="Room code" className={`${field} !py-2 text-center font-bold uppercase tracking-[.12em]`} value={code} onChange={(e) => setCode(e.target.value)} placeholder="Room code" autoCapitalize="characters" autoComplete="off" />
+                  <button className="chip shrink-0" disabled={busy || code.trim().length < 4}>Join room</button>
                 </form>
               </div>}
           </> : <p className="text-center font-serif text-xl italic leading-snug text-moss">Momo is already here.</p>}
@@ -85,7 +83,6 @@ export function Home({ me, onMe, ready, error, onPlay, onAccount }: Props) {
           <p className="text-center text-xs text-moss/60">WASD or joystick to walk · Shift to run · E to wave · M for the map</p>
           <button className="text-sm font-semibold text-moss/70 underline underline-offset-4 hover:text-moss" onClick={onAccount}>{me ? 'Sign out' : 'Sign in'}</button>
         </Card>
-      </div>
-    </div>
+    </Screen>
   )
 }

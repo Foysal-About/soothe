@@ -27,6 +27,9 @@ export class Input {
     canvas.addEventListener('wheel', this.wheel, { passive: true })
   }
 
+  /** a menu is open: stop everything the keys and stick were doing, and ignore them until resumed */
+  hold(on: boolean) { this.active = !on; if (on) { this.keys.clear(); this.stick.x = this.stick.y = 0; this.looks.clear() } }
+
   /** movement intent this frame: x right, y forward (each -1..1, length at most 1), and whether to run */
   read() {
     const k = this.keys, a = this.axes

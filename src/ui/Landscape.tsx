@@ -32,3 +32,20 @@ export function RotateCard() {
     </div>
   )
 }
+
+type FsDoc = Document & { webkitFullscreenElement?: Element; webkitExitFullscreen?: () => Promise<void> }
+type FsEl = HTMLElement & { webkitRequestFullscreen?: () => Promise<void> }
+/** iPhone Safari has no fullscreen for pages, so the control is hidden there rather than doing nothing */
+export const canFullscreen = () => !!(document.documentElement.requestFullscreen || (document.documentElement as FsEl).webkitRequestFullscreen)
+const fsOn = () => !!(document.fullscreenElement || (document as FsDoc).webkitFullscreenElement)
+export async function toggleFullscreen() {
+  try {
+    if (fsOn()) await (document.exitFullscreen?.() ?? (document as FsDoc).webkitExitFullscreen?.())
+    else { const el = document.documentElement as FsEl; await (el.requestFullscreen?.({ navigationUI: 'hide' }) ?? el.webkitRequestFullscreen?.()) }
+  } catch { /* refused by the browser */ }
+}
+export function useFullscreen() {
+  const [on, setOn] = useState(fsOn)
+  useEffect(() => { const f = () => setOn(fsOn()); document.addEventListener('fullscreenchange', f); document.addEventListener('webkitfullscreenchange', f); return () => { document.removeEventListener('fullscreenchange', f); document.removeEventListener('webkitfullscreenchange', f) } }, [])
+  return on
+}

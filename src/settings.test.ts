@@ -1,0 +1,8 @@
+import { describe, expect, it } from 'vitest'
+import { DEFAULTS, clean } from './settings'
+
+describe('settings clean', () => {
+  it('falls back to defaults for junk', () => { expect(clean(null)).toEqual(DEFAULTS); expect(clean('x')).toEqual(DEFAULTS); expect(clean({ music: 'loud', quality: 'ultra' })).toEqual(DEFAULTS) })
+  it('clamps ranges', () => { const s = clean({ music: 5, sound: -1, look: 99, quality: 'low' }); expect(s).toEqual({ quality: 'low', music: 1, sound: 0, look: 2.2 }) })
+  it('keeps valid values', () => { expect(clean({ music: 0.3, sound: 0.6, look: 1.5, quality: 'high' })).toEqual({ quality: 'high', music: 0.3, sound: 0.6, look: 1.5 }) })
+})
