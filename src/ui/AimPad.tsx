@@ -12,12 +12,12 @@ export function AimPad({ onAim, onEnd }: { onAim: (x: number, y: number) => void
   }
   const drag = (e: React.PointerEvent) => { e.stopPropagation(); const v = calc(e); setKnob(v); onAim(v.x, v.y) }
   return (
-    <div className="pointer-events-auto absolute bottom-5 right-5 z-20 flex flex-col items-center gap-1.5 select-none">
+    <div className="pointer-events-auto absolute bottom-5 right-5 [@media(max-height:500px)]:bottom-2 z-20 flex flex-col items-center gap-1.5 select-none">
       <div
         ref={ref}
         role="application"
         aria-label="Aim the throw: drag, then let go"
-        className="relative h-36 w-36 touch-none rounded-full border-2 border-cream/80 bg-cream/35 shadow-lg backdrop-blur-sm max-[560px]:h-28 max-[560px]:w-28"
+        className="relative h-36 w-36 touch-none rounded-full border-2 border-cream/80 bg-cream/35 shadow-lg backdrop-blur-sm max-[560px]:h-28 max-[560px]:w-28 [@media(max-height:500px)]:h-28 [@media(max-height:500px)]:w-28"
         onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); drag(e) }}
         onPointerMove={(e) => { if (knob) drag(e) }}
         onPointerUp={(e) => { e.stopPropagation(); setKnob(null); onEnd(true) }}

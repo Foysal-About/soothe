@@ -13,10 +13,10 @@ export function Modal({ title, onClose, children, z = 50 }: { title: string; onC
   return (
     <div className="gm dim fixed inset-0 flex items-stretch" style={{ zIndex: z, padding: 'max(.75rem, env(safe-area-inset-top)) max(.75rem, env(safe-area-inset-right)) max(.75rem, env(safe-area-inset-bottom)) max(clamp(1.25rem, 5vw, 4rem), env(safe-area-inset-left))' }} onClick={onClose}>
       <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}
-        className="my-auto grid max-h-full w-full max-w-md gap-4 overflow-y-auto overscroll-contain py-2 pr-1 text-left outline-none">
+        className="my-auto grid max-h-full w-full max-w-md gap-4 overflow-y-auto overscroll-contain py-2 pr-1 text-left outline-none [@media(max-height:500px)]:max-w-3xl [@media(max-height:500px)]:grid-cols-2 [@media(max-height:500px)]:gap-x-8 [@media(max-height:500px)]:gap-y-2.5">
         <h2 className="pause-title">{title}</h2>
         {children}
-        <div className="flex items-center gap-6 pt-1 text-sm text-white/85 max-[560px]:hidden"><span className="flex items-center gap-2"><kbd className="keycap">Esc</kbd>Back</span></div>
+        <div className="hidden items-center gap-6 pt-1 text-sm text-white/85 min-[561px]:flex [@media(max-height:500px)]:hidden"><span className="flex items-center gap-2"><kbd className="keycap">Esc</kbd>Back</span></div>
       </div>
     </div>
   )
@@ -66,14 +66,14 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
       {canFullscreen()
         ? <button className="chip" aria-pressed={full} onClick={() => void toggleFullscreen()}>{full ? 'Exit fullscreen' : 'Go fullscreen'}</button>
         : matchMedia('(pointer: coarse)').matches && <p className="rounded-2xl bg-[#eef5e4] px-4 py-2.5 text-xs text-moss/75">On iPhone, Safari cannot go fullscreen by itself. Tap Share, then Add to Home Screen, and open soothe from there to play fullscreen.</p>}
-      <details className="rounded-2xl bg-[#eef5e4] px-4 py-3 text-sm text-moss">
+      <details className="[@media(max-height:500px)]:col-span-2 rounded-2xl bg-[#eef5e4] px-4 py-3 text-sm text-moss">
         <summary className="cursor-pointer select-none font-semibold">Controls</summary>
         <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
           {KEYS.map(([k, v]) => <div key={k} className="contents"><dt className="font-semibold">{k}</dt><dd className="text-moss/80">{v}</dd></div>)}
           <div className="contents"><dt className="font-semibold">On a phone</dt><dd className="text-moss/80">Joystick to walk (push fully to run), drag anywhere else to look.</dd></div>
         </dl>
       </details>
-      <div className="sticky bottom-0 grid grid-cols-2 gap-2 pb-2 pt-3">
+      <div className="sticky bottom-0 grid grid-cols-2 gap-2 pb-2 pt-3 [@media(max-height:500px)]:col-span-2">
         <button className="chip" onClick={() => setSettings(DEFAULTS)}>Reset</button>
         <button className="cta !min-h-12 !text-base" onClick={onClose}>Done</button>
       </div>
@@ -116,7 +116,7 @@ export function PauseMenu({ coupled, code, onResume, onSettings, onHome }: { cou
   return (
     <div className="pause fixed inset-0 z-50 flex flex-col justify-end text-white" role="dialog" aria-modal="true" aria-label="Paused"
       style={{ padding: 'max(1.5rem, env(safe-area-inset-top)) max(1.5rem, env(safe-area-inset-right)) max(1.25rem, env(safe-area-inset-bottom)) max(clamp(1.5rem, 5vw, 4rem), env(safe-area-inset-left))' }}>
-      <div className="mb-[8vh] max-[560px]:mb-2">
+      <div className="mb-[8vh] max-[560px]:mb-2 [@media(max-height:500px)]:mb-3">
         <h2 className="pause-title">Paused</h2>
         <p className="mb-3 mt-1 max-w-xs text-sm text-white/60">{coupled ? `Your partner will see you standing quietly.${code ? ` Room code ${code}.` : ''}` : 'The meadow will wait for you.'}</p>
         <ul className="grid gap-0.5">
