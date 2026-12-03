@@ -19,7 +19,7 @@ Camera and movement take their cue from third-person games (over-the-shoulder fo
 - **Real 3D (three.js)**: ~440 m of terrain with rolling hills, a pond on a plateau, a river that leaves it and winds west, paths, and mountain ranges around the walkable land. Terrain is a set of height and water functions (`src/three/terrain.ts`), so collision, grass, water depth, shading and the minimap all agree.
 - **Living vegetation**: GPU-animated grass that bends away from you, instanced trees, bushes, ferns and flowers (real models near you, low-poly stand-ins far away), one shared wind clock with moving gusts.
 - **Water**: custom shader with waves, sky reflection, sun glint, depth tint, shore foam and ripples. Wade in, swim, or row the boat.
-- **Places**: a tree swing for two, a rowing boat with a jetty, a walled flower garden with benches, a sheep pasture, benches by the pond, the river and the hilltop.
+- **Places**: a lotus pond, wild tulips along the paths, a tree swing for two, a rowing boat with a jetty, a walled flower garden with benches, a sheep pasture, benches by the pond, the river and the hilltop.
 - **Characters**: Momo is procedural (primitives and a foot-planted gait). The couple are rigged GLB characters driven by animation clips with stride-matched blending, plus procedural gaze, waves and hugs.
 - **Together**: two people share one private world. Partner movement is interpolated, the swing and the boat stay in sync, and you can wave, hug, send hearts, sit together or breathe together.
 - **Sound**: gentle music, birds and water that gets louder near the river, all muted with one tap.
@@ -27,7 +27,7 @@ Camera and movement take their cue from third-person games (over-the-shoulder fo
 
 ## Stack
 
-React 19 + TypeScript (strict), Vite, Tailwind CSS v4, three.js, Supabase (optional), Vitest. No physics engine: collision is analytic (slopes, circle colliders, water depth). The app is about 300 KB of gzipped JavaScript. Models are glTF with WebP textures: a couple's session downloads about 17 MB (plants 5.6 MB, animations 7.6 MB, the two characters 4.1 MB), and the characters download only after sign-in.
+React 19 + TypeScript (strict), Vite, Tailwind CSS v4, three.js, Supabase (optional), Vitest. No physics engine: collision is analytic (slopes, circle colliders, water depth). The app is about 300 KB of gzipped JavaScript. Models are glTF with WebP textures: a couple's session downloads about 12 MB (plants 5.6 MB, animations 1.9 MB, the two characters 4.1 MB), and the characters download only after sign-in.
 
 ## Run it
 
