@@ -90,8 +90,9 @@ Soothe is a calm 3D open-world website for emotional wellness. The player walks 
 ## Sky, weather, photos and couple moments
 
 - `src/three/atmosphere.ts`: `Atmosphere` blends a `LOOKS` preset (day, sunset, night) into the shared `HORIZON`/`ZENITH`/`SUN_DIR` colours (written in place), fog, sun, hemisphere light, grass tint (`veg.grassTint`), water (`water.sky()`, since `merge()` cloned its uniforms), stars/mountain/cloud tone (`sky.setLook`) and ambient mood (fireflies, resting butterflies). Rain is one `LineSegments` plus a noise bed in `sound.rain()`. Sky and rain live in `settings` (`sky`, `rain`), saved locally; nothing is stored in Supabase. Keep every look's sun x/z the same so `SUN_YAW` (watch the sunset) stays valid.
-- Couples events `sunset` and `stars` only ask the other screen to pick the same sky (`setSettings`); `kiss`, `flower` and `picnic` (x,z) are whitelisted events with matching `kiss`/`offer` emotes (`pose.ts`, `skinned.ts`). The picnic blanket (`picnic.ts`) is drawn locally on both screens, one at a time. No hand-holding yet.
-- Photo mode: `Game.photo()` renders one frame and reads the canvas back at once; `App.photo()` hides the interface for two frames and downloads a PNG (button or P).
+- Couples events `sunset` and `stars` only ask the other screen to pick the same sky (`setSettings`); `kiss`, `flower` and `picnic` (x,z) are whitelisted events with matching `kiss`/`offer` emotes (`pose.ts`, `skinned.ts`). The picnic (`picnic.ts`: blanket that follows the terrain, cushions, basket, lantern that lights at night) is drawn locally on both screens, one at a time; `seat(slot)` gives each partner a side, and the grass flattens under it via `windU.uPicnic`. Kisses and flowers fly as `Ambient.spawnFly` sprites. The sky has a sunset horizon band, moon halo and occasional shooting stars; water shows stars at night. No hand-holding yet.
+- Grass uniforms: `UniformsUtils.merge` clones values, so `buildVegetation` relinks the shared `windU` ones onto the grass material after creating it. Do the same for any new shared uniform.
+- Photo mode: `Game.photo()` renders one frame and reads the canvas back at once; `Game.photo()` stands back to frame both of you when your partner is within 25 m; `App.photo()` hides the interface for two frames and downloads a PNG (button or P).
 
 ## Known gaps and remaining work
 

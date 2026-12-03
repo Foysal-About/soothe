@@ -5,7 +5,7 @@ import type { Multiplayer } from './multiplayer'
 import { Controller, type Events } from './controller'
 import { POSTURES } from '../character/pose'
 import { HORIZON, SUN_DIR, ZENITH, buildSky } from './sky'
-import { POND, RIVER_W, buildTerrain, height, riverAt, waterDepth } from './terrain'
+import { POND, RIVER_W, buildTerrain, height, riverAt, waterDepth, waterLevel } from './terrain'
 import { buildVegetation, windU, type Quality } from './vegetation'
 import { buildWater } from './water'
 import { Swing } from './swing'
@@ -41,7 +41,7 @@ export class Game {
   readonly picnic = new Picnic()
   private hemi = new THREE.HemisphereLight('#cfe6ff', '#86a85a', 1.7)
   private atmo!: Atmosphere
-  private rainT = 0
+  private rainT = 0; private coupleT = 6
   /** one line each, said as you sit down: the three garden alcoves, the pond, the river, the hilltop */
   readonly benches = BENCHES.map((b, i) => new Bench(b, [
     'The roses are out. Stay as long as you like.', 'A quiet corner, all in bloom.', 'Breathe in. Everything here is flowering.',
@@ -111,7 +111,7 @@ export class Game {
 
     this.ambient = new Ambient(this.scene, mobile) // butterflies, falling leaves, pollen, hearts
     this.ctl.butterflies = this.ambient.butterflyPos
-    this.atmo = new Atmosphere({ scene: this.scene, sun: this.sun, hemi: this.hemi, sky: this.sky, water: this.water, grass: this.veg.grassTint, fogBase: FOG, mood: (n) => this.ambient.setMood(n) }, mobile)
+    this.atmo = new Atmosphere({ scene: this.scene, sun: this.sun, hemi: this.hemi, sky: this.sky, water: this.water, grass: this.veg.grassTint, fogBase: FOG, mood: (n) => { this.ambient.setMood(n); this.picnic.setNight(n) } }, mobile)
     this.atmo.snap(getSettings().sky, getSettings().rain)
     // the camera stays out of the leaves, the trunks and the swing's tree (all fixed, so gathered once)
     this.cam = new OrbitCamera(this.camera, { canopies: [...this.veg.canopies, ...this.swing.canopySpheres()], trunks: [...this.veg.solids, this.swing.solid] })
@@ -193,6 +193,13 @@ export class Game {
   ripple(x: number, z: number, s = 1) { this.water.ripple(x, z, s) }
   /** photo mode: draw one frame and read it back straight away (the canvas does not keep its picture between frames) */
   photo(): Promise<Blob | null> {
+    const r = this.mp?.remote, c = this.ctl.pos
+    if (r && r.rig.root.visible && Math.hypot(r.pos.x - c.x, r.pos.z - c.z) < 25) { // two of you: stand back and frame both
+      const sep = Math.hypot(r.pos.x - c.x, r.pos.z - c.z), mx = (c.x + r.pos.x) / 2, mz = (c.z + r.pos.z) / 2, my = (c.y + r.pos.y) / 2 + 1.1
+      const d = Math.max(3.6, sep * 1.1 + 2.8), cy = Math.cos(this.cam.camPitch), cp = this.camera.position
+      cp.set(mx - Math.sin(this.cam.camYaw) * cy * d, my + Math.sin(this.cam.camPitch) * d, mz - Math.cos(this.cam.camYaw) * cy * d)
+      cp.y = Math.max(cp.y, Math.max(height(cp.x, cp.z), waterLevel(cp.x, cp.z)) + 0.5); this.camera.lookAt(mx, my, mz) // the next frame puts the normal camera back
+    }
     this.renderer.render(this.scene, this.camera)
     return new Promise((done) => this.canvas.toBlob(done, 'image/png'))
   }
@@ -221,6 +228,10 @@ export class Game {
   swingPush() { this.swing.push(); this.mp?.emit('push') }
   spawnHeart(p: THREE.Vector3) { this.ambient.spawnHeart(p) }
   spawnFlower(p: THREE.Vector3) { this.ambient.spawnFlower(p) }
+  flyHeart(a: THREE.Vector3, b: THREE.Vector3) { this.ambient.spawnFly('heart', a, b) }
+  flyFlower(a: THREE.Vector3, b: THREE.Vector3) { this.ambient.spawnFly('flower', a, b, 1.6) }
+  /** tilt the camera up toward the sky (stargazing) */
+  lookUp() { this.cam.pitch = -0.12 }
 
   /* ---------------- frame ---------------- */
   private loop = (now: number) => {
@@ -274,6 +285,11 @@ export class Game {
     this.veg.update(this.ctl.pos, this.camera.position)
     this.water.update(t)
     this.atmo.update(dt, this.camera.position)
+    if ((this.coupleT -= dt) <= 0) { // a quiet heart now and then while you share the blanket
+      this.coupleT = 9; const r = this.mp?.remote, k = this.picnic
+      if (k.visible && r && r.status === 'online' && this.ctl.posture === 'sit' && Math.hypot(this.ctl.pos.x - k.x, this.ctl.pos.z - k.z) < 1.8 && Math.hypot(r.pos.x - k.x, r.pos.z - k.z) < 1.8)
+        this.ambient.spawnHeart(this.tmp.set((this.ctl.pos.x + r.pos.x) / 2, this.ctl.pos.y + 1.5, (this.ctl.pos.z + r.pos.z) / 2))
+    }
     if (getSettings().rain && (this.rainT -= dt) <= 0) { // raindrops on the pond and river near you
       this.rainT = 0.1; const a = Math.random() * 6.283, r = 2 + Math.random() * 11, x = this.ctl.pos.x + Math.cos(a) * r, z = this.ctl.pos.z + Math.sin(a) * r
       if (waterDepth(x, z) > 0.05) this.water.ripple(x, z, 0.35)

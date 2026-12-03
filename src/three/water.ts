@@ -4,7 +4,7 @@ import { rng } from './noise'
 import { POND, RIVER, RIVER_W, height, pondLevel, waterDepth, waterLevel } from './terrain'
 
 const N_RIPPLES = 8
-export interface Water { group: THREE.Group; ripple(x: number, z: number, strength?: number): void; update(t: number): void; sky(sun: THREE.Vector3, horizon: THREE.Color, zenith: THREE.Color, light: number): void }
+export interface Water { group: THREE.Group; ripple(x: number, z: number, strength?: number): void; update(t: number): void; sky(sun: THREE.Vector3, horizon: THREE.Color, zenith: THREE.Color, light: number, night: number, glow: THREE.Color): void }
 
 export function buildWater(sun: THREE.Vector3, horizon: THREE.Color, zenith: THREE.Color, fogDensity: number): Water {
   const ripples = Array.from({ length: N_RIPPLES }, () => new THREE.Vector4(0, 0, -100, 0))
@@ -13,7 +13,7 @@ export function buildWater(sun: THREE.Vector3, horizon: THREE.Color, zenith: THR
     uTime: { value: 0 }, uRipples: { value: ripples }, uSun: { value: sun },
     uHorizon: { value: horizon }, uZenith: { value: zenith },
     uShallow: { value: new THREE.Color('#7fd8cf') }, uDeep: { value: new THREE.Color('#1f6a98') },
-    uPond: { value: new THREE.Vector3(POND.x, POND.z, POND.r) }, uLight: { value: 1 },
+    uPond: { value: new THREE.Vector3(POND.x, POND.z, POND.r) }, uLight: { value: 1 }, uNight: { value: 0 }, uGlow: { value: new THREE.Color('#ffe6b3') },
   }])
   uniforms.uRipples.value = ripples // merge() copies; keep the live array
   // PART 1 draws only the pond, PART 2 only the river: the two meshes overlap near the outlet, and drawing that water twice would darken it
@@ -31,7 +31,7 @@ export function buildWater(sun: THREE.Vector3, horizon: THREE.Color, zenith: THR
         #include <fog_vertex>
       }`,
     fragmentShader: /* glsl */ `
-      uniform float uTime; uniform vec4 uRipples[${N_RIPPLES}]; uniform vec3 uSun, uHorizon, uZenith, uShallow, uDeep, uPond; uniform float uLight;
+      uniform float uTime; uniform vec4 uRipples[${N_RIPPLES}]; uniform vec3 uSun, uHorizon, uZenith, uShallow, uDeep, uPond, uGlow; uniform float uLight, uNight;
       varying vec3 vW; varying float vDepth;
       #include <fog_pars_fragment>
       void main() {
@@ -57,10 +57,12 @@ export function buildWater(sun: THREE.Vector3, horizon: THREE.Color, zenith: THR
         vec3 sky = mix(uHorizon, uZenith, pow(clamp(R.y, 0.0, 1.0), 0.5));
         float cl = smoothstep(0.35, 0.8, sin(R.x * 5.0 / (R.y + 0.35) + uTime * 0.04) * sin(R.z * 4.0 / (R.y + 0.35) - uTime * 0.03) * 0.5 + 0.5);
         sky = mix(sky, vec3(1.0, 0.97, 0.92), cl * 0.35 * smoothstep(0.0, 0.3, R.y));
+        vec2 sc = floor(R.xz * 38.0 / (R.y + 0.3)); // stars in the water at night
+        sky += vec3(step(0.995, fract(sin(dot(sc, vec2(12.9898, 78.233))) * 43758.5453))) * uNight * smoothstep(0.1, 0.4, R.y) * (0.6 + 0.4 * sin(uTime * 2.0 + sc.x));
         float spec = pow(max(dot(R, normalize(uSun)), 0.0), 220.0) * 2.2;
         float dm = smoothstep(0.0, 1.7, vDepth);
         vec3 body = mix(uShallow, uDeep, dm);
-        vec3 col = mix(body, sky, fres) + vec3(1.0, 0.9, 0.7) * spec;
+        vec3 col = mix(body, sky, fres) + uGlow * spec;
         float foam = smoothstep(0.18, 0.0, vDepth) * (0.5 + 0.5 * sin(q.x * 3.0 + q.y * 2.4 + uTime * 1.5));
         col = mix(col, vec3(1.0), foam * 0.5) * uLight;
         gl_FragColor = vec4(col, smoothstep(0.0, 0.08, vDepth) * mix(0.68, 0.95, dm));
@@ -108,7 +110,7 @@ export function buildWater(sun: THREE.Vector3, horizon: THREE.Color, zenith: THR
     group,
     ripple(x, z, strength = 1) { ripples[next].set(x, z, uniforms.uTime.value, strength); next = (next + 1) % N_RIPPLES },
     update(t) { uniforms.uTime.value = t },
-    sky(s, h, z, light) { uniforms.uSun.value.copy(s); uniforms.uHorizon.value.copy(h); uniforms.uZenith.value.copy(z); uniforms.uLight.value = light }, // merge() cloned the uniform values, so the atmosphere writes through here
+    sky(s, h, z, light, night, glow) { uniforms.uSun.value.copy(s); uniforms.uHorizon.value.copy(h); uniforms.uZenith.value.copy(z); uniforms.uLight.value = light; uniforms.uNight.value = night; uniforms.uGlow.value.copy(glow) }, // merge() cloned the uniform values, so the atmosphere writes through here
   }
 }
 

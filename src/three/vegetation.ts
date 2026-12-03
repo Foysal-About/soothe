@@ -14,6 +14,7 @@ export const windU = {
   uPlayer: { value: new THREE.Vector3(1e5, 0, 1e5) },
   uCam: { value: new THREE.Vector3() },
   uFar: { value: 70 },
+  uPicnic: { value: new THREE.Vector3(1e5, 1e5, 0) }, // x, z of the picnic blanket and 1 while it is laid: grass lies flat under it
 }
 
 export function windify<T extends THREE.Material>(m: T, amp: number, top: number): T {
@@ -218,7 +219,7 @@ export function buildVegetation(q: Quality): Vegetation {
       uB1: { value: col('#3a7d36') }, uB2: { value: col('#4a9640') }, uT1: { value: col('#9bd651') }, uT2: { value: col('#cfe86a') }, uTint: { value: new THREE.Vector3(1.04, 1.0, 0.9) },
     }]),
     vertexShader: /* glsl */ `
-      uniform float uTime, uWind, uFar; uniform vec3 uPlayer, uCam, uB1, uB2, uT1, uT2;
+      uniform float uTime, uWind, uFar; uniform vec3 uPlayer, uCam, uB1, uB2, uT1, uT2, uPicnic;
       attribute vec3 aPos; attribute vec4 aRand;
       varying vec3 vColor;
       #include <fog_pars_vertex>
@@ -241,6 +242,8 @@ export function buildVegetation(q: Quality): Vegetation {
         float push = 1.0 - smoothstep(0.0, 1.4, dl);
         p.xz += d / max(dl, 0.001) * push * t * t * 0.55 * h;
         p.y *= 1.0 - push * 0.35 * t;
+        vec2 bd = abs(wp - uPicnic.xy); float lay = (1.0 - smoothstep(1.2, 1.7, bd.x)) * (1.0 - smoothstep(0.85, 1.3, bd.y)) * uPicnic.z;
+        p.y *= 1.0 - lay * 0.95;
         vec3 world = vec3(wp.x, aPos.y, wp.y) + p;
         vec3 base = mix(uB1, uB2, aRand.w), tip = mix(uT1, uT2, fract(aRand.w * 7.3));
         vColor = mix(base, tip, t * t * 0.9 + 0.1 * t) * (0.7 + 0.3 * t);
@@ -258,6 +261,8 @@ export function buildVegetation(q: Quality): Vegetation {
         #include <fog_fragment>
       }`,
   })
+  // merge() clones every uniform, so the shared wind, player and picnic values must be linked back in or the grass never sees them
+  Object.assign(gm.uniforms, { uTime: windU.uTime, uWind: windU.uWind, uPlayer: windU.uPlayer, uCam: windU.uCam, uFar: windU.uFar, uPicnic: windU.uPicnic })
   const CELL = 36, cells = new Map<string, THREE.Mesh>()
   const dens = 2.4 * q.grass
   for (let cx = -Math.ceil(WORLD.walk / CELL); cx < Math.ceil(WORLD.walk / CELL); cx++) {

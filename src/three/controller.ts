@@ -202,8 +202,9 @@ export class Controller {
     this.queue.push({ k: 'face', yaw: Math.atan2(fx - this.pos.x, fz - this.pos.z) }, { k: 'emote', n: 'hug', d: 3.2, fx: () => this.ev.heart?.(new THREE.Vector3(this.pos.x, this.pos.y + 2, this.pos.z)) })
   }
   /** blow a kiss; fx fires when it leaves the hand */
-  kiss(fx: () => void) {
+  kiss(fx: () => void, toward?: { x: number; z: number }) {
     this.cancel(); if (this.posture === 'lie') this.queue.push({ k: 'post', p: 'sit' })
+    if (toward && this.posture !== 'sit') this.queue.push({ k: 'face', yaw: Math.atan2(toward.x - this.pos.x, toward.z - this.pos.z) }) // turn to them first
     this.queue.push({ k: 'emote', n: 'kiss', d: 2.4, fx: () => setTimeout(fx, 1250) })
   }
   /** walk up to them and hold a flower out; onGive fires as the arm comes out */
@@ -215,11 +216,11 @@ export class Controller {
   delight() { if (this.seat || this.posture !== 'stand' || this.cur) return; this.queue.push({ k: 'emote', n: 'giggle', d: 1.6 }) }
   /** sit down on the picnic blanket at x,z, facing its middle */
   picnicAt(x: number, z: number, yaw: number) {
-    this.cancel(); this.goTo(x - Math.sin(yaw) * 0.5, z - Math.cos(yaw) * 0.5, [{ k: 'face', yaw }, { k: 'post', p: 'sit' }, { k: 'emote', n: 'gaze', d: 8 }, { k: 'call', fn: () => this.ev.message?.('Nowhere to be. Just this.') }])
+    this.cancel(); this.goTo(x, z, [{ k: 'face', yaw }, { k: 'post', p: 'sit' }, { k: 'wait', d: 0.7 }, { k: 'emote', n: 'giggle', d: 1.4 }, { k: 'emote', n: 'gaze', d: 10 }, { k: 'call', fn: () => this.ev.message?.('Nowhere to be. Just this.') }])
   }
   /** lie back and look up */
   stargaze() {
-    this.cancel(); this.queue.push({ k: 'post', p: 'sit' }, { k: 'post', p: 'lie' }, { k: 'emote', n: 'gaze', d: 40 }, { k: 'call', fn: () => this.ev.message?.('So many of them. Take your time.') })
+    this.cancel(); this.queue.push({ k: 'post', p: 'sit' }, { k: 'wait', d: 0.8 }, { k: 'post', p: 'lie' }, { k: 'wait', d: 0.6 }, { k: 'emote', n: 'gaze', d: 40 }, { k: 'call', fn: () => this.ev.message?.('So many of them. Take your time.') })
   }
   sunset(yaw: number) {
     this.cancel(); this.queue.push({ k: 'post', p: 'stand' }, { k: 'face', yaw }, { k: 'post', p: 'sit' }, { k: 'emote', n: 'gaze', d: 14 }, { k: 'call', fn: () => this.ev.message?.('The light is soft tonight.') })

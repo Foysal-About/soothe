@@ -13,7 +13,7 @@ export class Ambient {
   private leaves: THREE.InstancedMesh
   private leafState: { x: number; y: number; z: number; a: number; s: number; p: number }[] = []
   private pollen: THREE.Points
-  private hearts: { s: THREE.Sprite; t: number; life: number }[] = []
+  private hearts: { s: THREE.Sprite; t: number; life: number; fly?: { a: THREE.Vector3; b: THREE.Vector3 } }[] = []
   private heartTex: THREE.Texture; private flowerTex: THREE.Texture
   private pollenMat: THREE.PointsMaterial; private leafMat: THREE.MeshBasicMaterial
   private scene: THREE.Scene
@@ -69,6 +69,12 @@ export class Ambient {
       s.scale.setScalar(0.3); s.position.set(p.x + (i - 1) * 0.35, p.y + i * 0.15, p.z); this.scene.add(s); this.hearts.push({ s, t: -i * 0.15, life: HEART_LIFE })
     }
   }
+  /** a heart or a tulip travels from a to b in a gentle arc (a kiss, a gift) */
+  spawnFly(kind: 'heart' | 'flower', a: THREE.Vector3, b: THREE.Vector3, secs = 1.3) {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: kind === 'heart' ? this.heartTex : this.flowerTex, transparent: true, depthWrite: false, fog: false }))
+    s.scale.setScalar(kind === 'heart' ? 0.38 : 0.5); s.position.copy(a); this.scene.add(s)
+    this.hearts.push({ s, t: 0, life: secs, fly: { a: a.clone(), b: b.clone() } })
+  }
   /** one tulip drifts up from p, slower and larger than a heart */
   spawnFlower(p: THREE.Vector3) {
     const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.flowerTex, transparent: true, depthWrite: false, fog: false }))
@@ -111,7 +117,12 @@ export class Ambient {
     // hearts rise and fade, then go away
     let n = 0
     for (const h of this.hearts) {
-      h.t += dt; h.s.position.y += dt * 0.9; h.s.material.opacity = Math.max(0, Math.min(1, h.t < 0 ? 0 : 1 - h.t / h.life))
+      h.t += dt
+      if (h.fly) { // eased flight along an arc, fading in the last fifth
+        const u = Math.max(0, Math.min(1, h.t / h.life)), e = u * u * (3 - 2 * u)
+        h.s.position.lerpVectors(h.fly.a, h.fly.b, e); h.s.position.y += Math.sin(Math.PI * u) * 0.6
+        h.s.material.opacity = u < 0.8 ? 1 : Math.max(0, (1 - u) / 0.2)
+      } else { h.s.position.y += dt * 0.9; h.s.material.opacity = Math.max(0, Math.min(1, h.t < 0 ? 0 : 1 - h.t / h.life)) }
       if (h.t > h.life) { this.scene.remove(h.s); h.s.material.dispose() } else this.hearts[n++] = h
     }
     this.hearts.length = n
