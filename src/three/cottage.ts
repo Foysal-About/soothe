@@ -102,6 +102,7 @@ export class Cottage {
   private glows: { s: THREE.Sprite; base: number }[] = []; private lit: THREE.MeshBasicMaterial[] = []
   private night = 0; private t = 0
   private fade = 0
+  private lamp!: THREE.PointLight
 
   constructor(q: Quality) {
     const G = this.group; G.position.set(COTTAGE.x, COTTAGE.y, COTTAGE.z); G.rotation.y = COTTAGE.yaw
@@ -163,6 +164,15 @@ export class Cottage {
       for (const sx of [-1, 1]) wg.add(at(new THREE.Mesh(uv(box(w / 2 - 0.02, h + 0.08, 0.04), 1, 2), lam({ color: '#6f9a86' })), sx * (w / 2 + w / 4 + 0.12), 0, 0.03))
       wg.add(at(new THREE.Mesh(box(w + 0.1, 0.13, 0.2), lam({ color: '#8a6544' })), 0, -h / 2 - 0.17, 0.12))
       for (let i = 0; i < 7; i++) { const b = new THREE.Mesh(new THREE.SphereGeometry(0.06 + R() * 0.03, 6, 5), lam({ color: ['#f06d8a', '#ffd166', '#fff3e6', '#b58cf0', '#ff9a6b'][i % 5] })); wg.add(at(b, -w / 2 + 0.08 + i * ((w - 0.16) / 6), -h / 2 - 0.06, 0.15)) }
+      // curtains on the inside: a rod, a valance and two gathered panels, tied back
+      const cur = lam({ color: '#e7b3ac' }), tie = lam({ color: '#c98b78' })
+      for (const sx of [-1, 1]) {
+        wg.add(at(new THREE.Mesh(box(0.34, h + 0.5, 0.05), cur), sx * (w / 2 + 0.02), -0.05, -0.36))
+        wg.add(at(new THREE.Mesh(box(0.4, 0.06, 0.07), tie), sx * (w / 2 + 0.02), -0.12, -0.36))
+        wg.add(at(new THREE.Mesh(box(0.26, h + 0.5, 0.04), lam({ color: '#f4e4d0' })), sx * (w / 2 - 0.2), -0.05, -0.34)) // a lighter inner fold
+      }
+      wg.add(at(new THREE.Mesh(box(w + 0.6, 0.15, 0.07), cur), 0, h / 2 + 0.22, -0.37))
+      wg.add(at(new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, w + 0.7, 6).rotateZ(Math.PI / 2), lam({ color: '#6b4a30' })), 0, h / 2 + 0.31, -0.37))
       if (side === 'z+') { wg.position.set(c, y, WZ + TH / 2 + 0.01) }
       else if (side === 'z-') { wg.position.set(c, y, -WZ - TH / 2 - 0.01); wg.rotation.y = Math.PI }
       else if (side === 'x+') { wg.position.set(WX + TH / 2 + 0.01, y, c); wg.rotation.y = Math.PI / 2 }
@@ -215,6 +225,42 @@ export class Cottage {
     const glow = (x: number, y: number, z: number, size: number, base: number) => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex(), blending: THREE.AdditiveBlending, depthWrite: false, opacity: base })); s.scale.set(size, size, 1); G.add(at(s, x, y, z)); this.glows.push({ s, base }) }
     glow(-2.25, 0.95, 0.45, 1.3, 0.55); glow(0, 2.3, 0.9, 3.6, 0.2)
 
+    // --- more of a home: a bookshelf, a mantel dressed with candles and flowers, a bedside lamp, a tea table, a coat rack, small rugs
+    {
+      const books: [THREE.BufferGeometry, string][] = [[box(0.34, 1.95, 0.05, 0, 0.98, -0.5), '#7a5436'], [box(0.34, 1.95, 0.05, 0, 0.98, 0.5), '#7a5436'], [box(0.04, 1.95, 1.05, -0.15, 0.98, 0), '#6b4a30']]
+      for (let i = 0; i < 5; i++) books.push([box(0.32, 0.04, 1.05, 0, 0.04 + i * 0.47, 0), '#7a5436'])
+      const bc = ['#b5524a', '#d9a441', '#4f7f6a', '#3f5f8a', '#c98b78', '#8d6aa8', '#e8dcc3']
+      for (let r = 0; r < 4; r++) { let z = -0.46; while (z < 0.4) { const w = 0.05 + R() * 0.05, h = 0.26 + R() * 0.14; books.push([box(0.22, h, w, 0.0, 0.06 + r * 0.47 + h / 2, z + w / 2), bc[Math.floor(R() * bc.length)]]); z += w + 0.004; if (R() < 0.12) z += 0.14 } }
+      const shelf = new THREE.Mesh(merged(books), lam({ vertexColors: true })); shelf.castShadow = true; shelf.receiveShadow = true
+      G.add(at(shelf, -WX + TH / 2 + 0.17, 0, 1.55)); shelf.rotation.y = 0
+      pot(-2.45, 1.55, 1.97)
+    }
+    { // mantel: two candles, a vase of flowers, a small frame
+      const mantelY = 1.45, mz = -WZ + 0.5
+      for (const dx of [-0.6, 0.3]) { part(new THREE.CylinderGeometry(0.03, 0.03, 0.2, 8), lam({ color: '#f6ecd6' }), FP.x + dx, mantelY + 0.1, mz, false); glow(FP.x + dx, mantelY + 0.26, mz, 0.5, 0.5) }
+      part(new THREE.CylinderGeometry(0.07, 0.05, 0.18, 8), lam({ color: '#9db8c9' }), FP.x - 0.18, mantelY + 0.09, mz, false)
+      for (let i = 0; i < 6; i++) { const b = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 5), lam({ color: ['#f06d8a', '#ffd166', '#fff3e6', '#b58cf0'][i % 4] })); G.add(at(b, FP.x - 0.18 + (i - 2.5) * 0.04, mantelY + 0.24 + (i % 3) * 0.04, mz)) }
+      part(box(0.22, 0.28, 0.03), lam({ color: '#c9a45c' }), FP.x + 0.58, mantelY + 0.16, mz - 0.05, false)
+    }
+    { // bedside table with a lamp that gives the bed a warm light
+      part(box(0.42, 0.5, 0.42), lam({ color: '#8a6544' }), WX - 0.5, 0.25, 0.4)
+      const sh = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.15, 0.2, 10, 1, true), new THREE.MeshBasicMaterial({ color: '#ffd9a0', side: THREE.DoubleSide })); this.lit.push(sh.material as THREE.MeshBasicMaterial); G.add(at(sh, WX - 0.5, 0.72, 0.4))
+      glow(WX - 0.5, 0.75, 0.4, 1.0, 0.5)
+      this.lamp = new THREE.PointLight('#ffb870', 0, 5.5, 1.6); G.add(at(this.lamp, -2.15, 1.15, 0.5))
+    }
+    { // a round tea table with a pot, two cups and a candle, and two stools
+      part(new THREE.CylinderGeometry(0.4, 0.4, 0.04, 14), lam({ color: '#b88a5c' }), 2.05, 0.62, 1.3); part(new THREE.CylinderGeometry(0.05, 0.08, 0.6, 8), lam({ color: '#7a5436' }), 2.05, 0.3, 1.3)
+      part(new THREE.SphereGeometry(0.09, 8, 6), lam({ color: '#e9dfcf' }), 2.0, 0.73, 1.25, false); part(new THREE.CylinderGeometry(0.035, 0.035, 0.08, 7), lam({ color: '#e9dfcf' }), 2.2, 0.68, 1.4, false); part(new THREE.CylinderGeometry(0.035, 0.035, 0.08, 7), lam({ color: '#e9dfcf' }), 1.9, 0.68, 1.45, false)
+      part(new THREE.CylinderGeometry(0.02, 0.02, 0.09, 6), lam({ color: '#f6ecd6' }), 2.12, 0.69, 1.2, false); glow(2.12, 0.8, 1.2, 0.4, 0.45)
+      for (const [x, z] of [[2.05, 0.85], [1.45, 1.3]]) { part(new THREE.CylinderGeometry(0.17, 0.15, 0.04, 10), lam({ color: '#c58f8a' }), x, 0.4, z); part(new THREE.CylinderGeometry(0.03, 0.04, 0.4, 6), lam({ color: '#7a5436' }), x, 0.2, z) }
+    }
+    { // coat rack by the door: a board with pegs, a hat and a scarf
+      part(box(0.9, 0.12, 0.04), lam({ color: '#7a5436' }), 2.2, 1.75, WZ - 0.2, false)
+      for (const x of [1.95, 2.2, 2.45]) part(new THREE.SphereGeometry(0.035, 6, 5), lam({ color: '#d8b04a' }), x, 1.75, WZ - 0.24, false)
+      part(new THREE.CylinderGeometry(0.16, 0.2, 0.1, 10), lam({ color: '#c4a46a' }), 2.2, 1.62, WZ - 0.3, false); part(box(0.12, 0.55, 0.05), lam({ color: '#b5524a' }), 2.45, 1.44, WZ - 0.26, false)
+    }
+    for (const [x, z, r, c] of [[0.55, -1.1, 0.62, '#a9c3a6'], [-0.2, 1.7, 0.5, '#e6c28a']] as const) { const m = new THREE.Mesh(new THREE.CircleGeometry(r, 20).rotateX(-Math.PI / 2), lam({ color: c })); m.receiveShadow = true; G.add(at(m, x, 0.022, z)); m.scale.z = 1.4 }
+
     // --- porch: two posts, a rail, lanterns hanging from the eave, and a welcome mat
     for (const sx of [-1, 1]) part(box(0.14, 2.5, 0.14), white, sx * 2.65, 1.25, WZ + 1.55)
     for (const [x0, x1] of [[-2.62, 0.2], [1.8, 2.62]]) part(box(x1 - x0, 0.06, 0.06), white, (x0 + x1) / 2, 0.95, WZ + 1.55, false)
@@ -246,6 +292,7 @@ export class Cottage {
     }
     if (stones.length) { const m = new THREE.Mesh(mergeGeometries(stones)!, lam({ color: '#b9b2a4' })); m.receiveShadow = true; G.add(m) }
     this.flowerGarden(q, R)
+    this.yard(plen, R, part, lantern, glow)
 
     // --- collision: wall circles all round the house (a gap at the door), the posts, the fireplace, the bed
     const W = (lx: number, lz: number, r: number) => this.solids.push({ ...cottageWorld(lx, lz), r })
@@ -253,14 +300,17 @@ export class Cottage {
     for (let z = -WZ + 0.45; z < WZ - 0.1; z += 0.45) { W(-WX, z, 0.3); W(WX, z, 0.3) }
     W(-2.65, WZ + 1.55, 0.14); W(2.65, WZ + 1.55, 0.14)
     for (const dx of [-0.45, 0, 0.45]) W(-1.2 + dx, -WZ + 0.55, 0.3)
-    W(2.1, -1.05, 0.5); W(2.1, -1.55, 0.5); W(2.1, -0.55, 0.5); W(-2.25, 0.45, 0.28)
+    W(2.05, 1.3, 0.4); W(-2.48, 1.55, 0.3); W(-2.48, 1.05, 0.3); W(-2.48, 2.0, 0.2); W(2.1, -1.05, 0.5); W(2.1, -1.55, 0.5); W(2.1, -0.55, 0.5); W(-2.25, 0.45, 0.28)
     G.updateMatrixWorld(true)
   }
 
   private flowerGarden(q: Quality, R: () => number) {
     const stems: THREE.Matrix4[] = [], blooms: { m: THREE.Matrix4; c: THREE.Color }[] = []
     const cols = ['#f2688a', '#ffd166', '#fff3e6', '#b58cf0', '#ff9a6b', '#8ec5ff', '#f7a8c4'].map((c) => new THREE.Color(c))
-    const beds: { lx: number; lz: number; rx: number; rz: number; n: number }[] = [
+    const zF = Math.max(7, Math.min(COTTAGE.pathLen - 1.2, 11)), mid = (3.8 + zF) / 2, half = (zF - 3.8) / 2 - 0.3
+    const beds: { lx: number; lz: number; rx: number; rz: number; n: number; tall?: number }[] = [
+      { lx: -4.75, lz: mid, rx: 0.5, rz: half, n: 70, tall: 1.5 }, { lx: 5.55, lz: mid, rx: 0.5, rz: half, n: 70, tall: 1.5 },
+      { lx: -2.9, lz: zF - 0.8, rx: 1.9, rz: 0.4, n: 40, tall: 1.2 }, { lx: 4.5, lz: zF - 0.8, rx: 1.6, rz: 0.4, n: 36, tall: 1.2 },
       { lx: -2.6, lz: 5.5, rx: 1.7, rz: 1.1, n: 70 }, { lx: 3.8, lz: 5.4, rx: 1.4, rz: 1.1, n: 55 }, { lx: -3.4, lz: 9.2, rx: 1.3, rz: 1.0, n: 40 },
       { lx: 3.4, lz: 9.4, rx: 1.2, rz: 0.9, n: 36 }, { lx: -3.55, lz: 1.8, rx: 0.6, rz: 1.7, n: 36 }, { lx: 3.55, lz: 0.2, rx: 0.6, rz: 1.8, n: 36 },
     ]
@@ -269,11 +319,11 @@ export class Cottage {
     for (const b of beds) {
       const n = Math.round(b.n * Math.max(0.5, q.flowers)), main = cols[Math.floor(R() * cols.length)], alt = cols[Math.floor(R() * cols.length)]
       const c0 = cottageWorld(b.lx, b.lz)
-      if (pathDist(c0.x, c0.z) < b.rz + 0.6) continue
+      if (pathDist(c0.x, c0.z) < Math.min(b.rz, 1.2) + 0.6) continue
       const sg = new THREE.CylinderGeometry(b.rx, b.rx * 1.04, 0.1, 18).scale(1, 1, b.rz / b.rx); sg.translate(b.lx, height(c0.x, c0.z) - COTTAGE.y + 0.02, b.lz); soil.push(sg)
       for (let i = 0; i < n; i++) {
         const a = R() * 6.283, r = Math.sqrt(R()), lx = b.lx + Math.cos(a) * r * b.rx * 0.92, lz = b.lz + Math.sin(a) * r * b.rz * 0.92
-        const w = cottageWorld(lx, lz), gy = height(w.x, w.z) - COTTAGE.y, hgt = 0.28 + R() * 0.3
+        const w = cottageWorld(lx, lz), gy = height(w.x, w.z) - COTTAGE.y, hgt = (0.28 + R() * 0.3) * (b.tall ?? 1)
         s.set(1, hgt / 0.4, 1); m.compose(new THREE.Vector3(lx, gy + 0.04, lz), qn.identity(), s); stems.push(m.clone())
         s.set(1, 1, 1); m.compose(new THREE.Vector3(lx, gy + 0.04 + hgt, lz), qn.identity(), s)
         blooms.push({ m: m.clone(), c: (R() < 0.6 ? main : alt).clone().offsetHSL(0, 0, (R() - 0.5) * 0.12) })
@@ -287,6 +337,51 @@ export class Cottage {
     this.group.add(stemI, bl)
     for (const bed of beds) { const w = cottageWorld(bed.lx, bed.lz); this.spots.push(new THREE.Vector3(w.x, height(w.x, w.z) + 0.4, w.z)) }
   }
+  /** the front yard: a picket fence with a rose arch at the gate, a mailbox, a bird bath, hanging baskets and pots on the porch */
+  private yard(plen: number, R: () => number, part: (g: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, sh?: boolean) => THREE.Mesh, lantern: (x: number, y: number, z: number, hang: number) => void, glow: (x: number, y: number, z: number, size: number, base: number) => void) {
+    const G = this.group, zF = Math.max(7, Math.min(plen - 1.2, 11)), X0 = -5.45, X1 = 6.25
+    const gate = { a: 0.15, b: 1.85 }
+    const gy = (lx: number, lz: number) => { const w = cottageWorld(lx, lz); return height(w.x, w.z) - COTTAGE.y }
+    const pk: THREE.Matrix4[] = [], rails: THREE.BufferGeometry[] = []
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(1, 1, 1)
+    const line = (x0: number, z0: number, x1: number, z1: number) => {
+      const L = Math.hypot(x1 - x0, z1 - z0), n = Math.floor(L / 0.2), yaw = Math.atan2(x1 - x0, z1 - z0)
+      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw + Math.PI / 2)
+      for (let i = 0; i <= n; i++) { const u = i / n, x = x0 + (x1 - x0) * u, z = z0 + (z1 - z0) * u; sc.set(1, 0.9 + R() * 0.2, 1); m4.compose(new THREE.Vector3(x, gy(x, z), z), q, sc); pk.push(m4.clone()) }
+      for (let k = 0; k * 1.2 < L; k++) { const l = Math.min(1.2, L - k * 1.2), u = (k * 1.2 + l / 2) / L, x = x0 + (x1 - x0) * u, z = z0 + (z1 - z0) * u
+        for (const hy of [0.22, 0.5]) { const r = new THREE.BoxGeometry(0.03, 0.04, l + 0.02); r.rotateY(yaw); r.translate(x, gy(x, z) + hy, z); rails.push(r) } }
+    }
+    line(X0, 3.4, X0, zF); line(X1, 3.4, X1, zF); line(X0, zF, gate.a - 0.1, zF); line(gate.b + 0.1, zF, X1, zF)
+    const pickets = new THREE.InstancedMesh(new THREE.BoxGeometry(0.07, 0.72, 0.022).translate(0, 0.36, 0), lam({ color: '#f6efe3' }), pk.length)
+    pk.forEach((m, i) => pickets.setMatrixAt(i, m)); pickets.castShadow = true; G.add(pickets)
+    const rm = new THREE.Mesh(mergeGeometries(rails)!, lam({ color: '#ece3d2' })); rm.castShadow = true; G.add(rm)
+    // the gate arch: two posts and a bar, with roses climbing over it
+    for (const x of [gate.a - 0.1, gate.b + 0.1]) part(new THREE.BoxGeometry(0.12, 2.3, 0.12), lam({ color: '#7a5436' }), x, gy(x, zF) + 1.15, zF)
+    part(new THREE.BoxGeometry(gate.b - gate.a + 0.5, 0.1, 0.14), lam({ color: '#7a5436' }), (gate.a + gate.b) / 2, gy(1, zF) + 2.3, zF)
+    for (let i = 0; i < 46; i++) {
+      const t = R(), onPost = i % 3 !== 0, x = onPost ? (R() < 0.5 ? gate.a - 0.1 : gate.b + 0.1) + (R() - 0.5) * 0.14 : gate.a + t * (gate.b - gate.a), y = onPost ? 0.5 + R() * 1.8 : 2.28 + (R() - 0.5) * 0.12
+      const b = new THREE.Mesh(new THREE.SphereGeometry(0.05 + R() * 0.045, 6, 5), lam({ color: i % 4 ? ['#d94a6a', '#f08aa5', '#fff1dc', '#e8576a'][i % 4] : '#4f8a45' })); G.add(at(b, x, gy(1, zF) + y, zF + (R() - 0.5) * 0.18))
+    }
+    lantern(gate.a - 0.1, gy(1, zF) + 2.0, zF + 0.12, 0); lantern(gate.b + 0.1, gy(1, zF) + 2.0, zF + 0.12, 0)
+    // a mailbox outside the gate
+    part(new THREE.BoxGeometry(0.07, 1.0, 0.07), lam({ color: '#6b4a30' }), 2.6, gy(2.6, zF + 0.5) + 0.5, zF + 0.5)
+    part(new THREE.BoxGeometry(0.3, 0.2, 0.4), lam({ color: '#6f9a86' }), 2.6, gy(2.6, zF + 0.5) + 1.08, zF + 0.5); part(new THREE.BoxGeometry(0.03, 0.14, 0.05), lam({ color: '#d94a4a' }), 2.77, gy(2.6, zF + 0.5) + 1.2, zF + 0.55, false)
+    // a bird bath on the lawn
+    const bx = -1.4, bz = 7.4, by = gy(bx, bz)
+    part(new THREE.CylinderGeometry(0.1, 0.16, 0.7, 8), lam({ color: '#b9b2a4' }), bx, by + 0.35, bz); part(new THREE.CylinderGeometry(0.32, 0.1, 0.14, 12), lam({ color: '#b9b2a4' }), bx, by + 0.76, bz)
+    part(new THREE.CircleGeometry(0.27, 12).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#9ec9e0' }), bx, by + 0.835, bz, false)
+    // hanging baskets on the porch posts, pots along the porch edge
+    for (const sx of [-1, 1]) {
+      part(new THREE.SphereGeometry(0.17, 8, 6, 0, 6.283, Math.PI / 2, Math.PI / 2), lam({ color: '#8a6544' }), sx * 2.65, 1.75, WZ + 1.55 + 0.2, false)
+      for (let i = 0; i < 6; i++) { const f = new THREE.Mesh(new THREE.SphereGeometry(0.07, 6, 5), lam({ color: ['#f06d8a', '#ffd166', '#b58cf0'][i % 3] })); G.add(at(f, sx * 2.65 + Math.cos(i * 1.05) * 0.14, 1.78 + (i % 2) * 0.04, WZ + 1.75 + Math.sin(i * 1.05) * 0.14)) }
+    }
+    for (const [x, z] of [[2.35, WZ + 1.4], [-2.45, WZ + 0.55], [0.4, WZ + 1.45]] as const) {
+      part(new THREE.CylinderGeometry(0.17, 0.12, 0.28, 8), lam({ color: '#b66a4c' }), x, 0.14, z)
+      for (let i = 0; i < 7; i++) { const f = new THREE.Mesh(new THREE.SphereGeometry(0.075, 6, 5), lam({ color: ['#ff9a6b', '#f06d8a', '#fff3e6', '#ffd166'][i % 4] })); G.add(at(f, x + Math.cos(i * 0.9) * 0.1, 0.36 + (i % 3) * 0.05, z + Math.sin(i * 0.9) * 0.1)) }
+    }
+    glow(DOOR.x, 2.2, WZ + 0.5, 1.6, 0.18) // a warm spill of light on the porch at dusk
+  }
+
   /** where butterflies drop in */
   readonly spots: THREE.Vector3[] = []
 
@@ -309,6 +404,7 @@ export class Cottage {
     // the hearth
     const near = Math.max(0, 1 - Math.hypot(camPos.x - COTTAGE.x, camPos.z - COTTAGE.z) / 40)
     const flick = 0.82 + 0.18 * Math.sin(this.t * 11) * Math.sin(this.t * 7.3 + 1)
+    this.lamp.intensity = near > 0 ? (1.1 + this.night * 1.6) * (this.inside ? 1 : 0.3) : 0
     this.fire.intensity = near > 0 ? (3.2 + this.night * 2.2) * flick * (this.inside ? 1 : 0.5) : 0
     this.flames.forEach((f, i) => { const k = 0.85 + 0.3 * Math.sin(this.t * (9 + i * 2.3) + i); f.scale.set(0.42 * k, 0.55 * (0.8 + 0.4 * Math.sin(this.t * (7 + i) + i * 2)), 1) })
     for (let i = 0; i < this.glows.length; i++) { const g = this.glows[i]; g.s.material.opacity = g.base * (0.55 + this.night * 0.9) * (0.94 + 0.06 * Math.sin(this.t * 3 + i)) }

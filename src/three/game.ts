@@ -293,7 +293,7 @@ export class Game {
       const inn = this.cottage.update(dt, this.ctl.pos.x, this.ctl.pos.z, this.camera.position)
       if (inn === 'in') this.ctl.ev.message?.('Warm in here. The fire is crackling.')
       const r = this.mp?.remote, other = r && r.status === 'online' ? r.pos : null
-      this.paapie.update(dt, Date.now() / 1000, this.ctl.pos, other, this.ctl.speed > 0.4)
+      this.paapie.update(dt, Date.now() / 1000, this.ctl.pos, other, this.ctl.speed > 0.4, this.ctl.yaw, this.ctl.posture)
     }
     this.soundT -= dt
     if (this.soundT <= 0) { this.soundT = 0.25; sound.near(waterDist(this.ctl.pos.x, this.ctl.pos.z)) }

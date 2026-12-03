@@ -30,7 +30,7 @@ export class Paapie {
   private ball = { mesh: new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), lam('#e8644a')), v: new THREE.Vector3(), from: new THREE.Vector3(), to: new THREE.Vector3(), t: 1, rest: 0, on: false }
   private thrower: Person = { x: 0, z: 0 }
   private target = new THREE.Vector3()
-  private yipT = 0
+  private yipT = 0; private stillT = 0; private beside = 0; private bear = 0; private heartT = 8; private atHearth = false; private joy = 0
   // body parts
   private body = new THREE.Group(); private head = new THREE.Group(); private tail = new THREE.Group()
   private legs: THREE.Group[] = []; private ears: THREE.Group[] = []; private lids: THREE.Mesh[] = []; private tongue: THREE.Mesh
@@ -84,7 +84,7 @@ export class Paapie {
   get near() { return this.pos }
 
   /* ---- the frame ---- */
-  update(dt: number, now: number, me: Person, other: Person | null, myMoving: boolean) {
+  update(dt: number, now: number, me: Person, other: Person | null, myMoving: boolean, myYaw = 0, myPosture = 'stand') {
     const t = now
     // the leader point: between the two of you when you are together, else you
     const together = other && Math.hypot(other.x - me.x, other.z - me.z) < 30
@@ -92,6 +92,15 @@ export class Paapie {
     const toL = Math.hypot(lx - this.pos.x, lz - this.pos.z)
     const nearest = (together && Math.hypot(other!.x - this.pos.x, other!.z - this.pos.z) < Math.hypot(me.x - this.pos.x, me.z - this.pos.z)) ? other! : me
     const dNear = Math.hypot(nearest.x - this.pos.x, nearest.z - this.pos.z)
+
+    // how long you have been standing still, and where Paapie would like to be: it notices when you stop and pay attention
+    const dMe = Math.hypot(me.x - this.pos.x, me.z - this.pos.z)
+    if (myMoving) this.stillT = 0; else this.stillT += dt
+    const crouched = myPosture === 'crouch' || myPosture === 'sit'
+    const attn = !myMoving && this.mode === 'follow' && dMe < 8 && (this.stillT > 1.6 || (crouched && this.stillT > 0.4))
+    if (attn && this.joy === 0) { this.joy = 1; this.happy = 1; if (dMe < 6) sound.pup('yip', dMe) } // a little burst of delight when you stop for it
+    if (!attn) this.joy = 0
+    this.bear = Math.atan2(nearestOf(me, other, this.pos).x - this.pos.x, nearestOf(me, other, this.pos).z - this.pos.z)
 
     // far behind (a long walk, a boat ride): turn up beside you again
     if (toL > 40 && this.mode === 'follow') this.placeNear(lx, lz)
@@ -128,12 +137,24 @@ export class Paapie {
       default: {
         // follow: keep about two metres off, on the side it is already on. Through the door if you went inside.
         const inL = inCottage(lx, lz), inD = inCottage(this.pos.x, this.pos.z)
+        if (!attn) this.beside = 0
         if (inL !== inD) { const door = cottageWorld(1.0, inL ? 3.4 : 1.4); const inner = cottageWorld(1.0, 1.5); const w = inL ? (Math.hypot(this.pos.x - door.x, this.pos.z - door.z) > 1.1 ? door : inner) : (Math.hypot(this.pos.x - door.x, this.pos.z - door.z) > 1.0 ? door : cottageWorld(1.0, 3.4)); this.target.set(w.x, 0, w.z); goal = this.target; want = 2.6 }
         else if (toL > 3.4 || (myMoving && toL > 2.6)) {
           const a = Math.atan2(this.pos.x - lx, this.pos.z - lz)
           this.target.set(lx + Math.sin(a) * 1.9, 0, lz + Math.cos(a) * 1.9); goal = this.target
           want = Math.min(5.0, 0.9 + (toL - 2.6) * 0.75)
-        } else if (dNear < 2.6 && !myMoving) { face = Math.atan2(nearest.x - this.pos.x, nearest.z - this.pos.z) }
+        } else if (inL && inD && this.stillT > 7 && toL < 6) {
+          // you are settled indoors: go and curl up by the fire
+          const h = cottageWorld(0.15, -1.45); this.atHearth = Math.hypot(h.x - this.pos.x, h.z - this.pos.z) < 0.45
+          if (!this.atHearth) { goal = this.target.set(h.x, 0, h.z); want = 1.8 } else face = COTTAGE.yaw + Math.PI * 0.6
+        } else if (attn) {
+          // come and sit beside you (in front of you, close, if you have crouched down), looking the way you look
+          const sx = Math.cos(myYaw), sz = -Math.sin(myYaw), fx = Math.sin(myYaw), fz = Math.cos(myYaw)
+          const bx = crouched ? me.x + fx * 0.7 : me.x + sx * 0.85 - fx * 0.1, bz = crouched ? me.z + fz * 0.7 : me.z + sz * 0.85 - fz * 0.1
+          if (Math.hypot(bx - this.pos.x, bz - this.pos.z) > 0.3) { goal = this.target.set(bx, 0, bz); want = Math.min(3.4, 0.8 + dMe * 0.8) }
+          else face = crouched ? Math.atan2(me.x - this.pos.x, me.z - this.pos.z) : myYaw
+          this.beside = 1
+        }
         // every so often, ask for attention: trot over to the nearest of you and sit (the clock decides, so both screens agree)
         const slot = Math.floor(now / 55)
         if (slot !== this.asked) {
@@ -163,7 +184,7 @@ export class Paapie {
     const still = !moving && this.mode === 'follow'
     const wakeNear = myMoving && toL > 3
     this.sit = damp(this.sit, (still && this.idleT > 2.6 && !wakeNear) || this.mode === 'greet' || this.mode === 'pet' ? 1 : 0, 5, dt)
-    const sleepy = still && this.idleT > 26 && dNear > 1.4
+    const sleepy = still && this.idleT > (this.atHearth ? 5 : 26)
     this.sleep = damp(this.sleep, sleepy ? 1 : 0, 1.6, dt)
     if (this.sleep > 0.5 && !sleepy) this.sleep = 0.5
     this.happy = damp(this.happy, (dNear < 2.6 && this.mode === 'follow') ? 0.6 : this.mode === 'pet' || this.mode === 'greet' ? 1 : 0, 1.5, dt)
@@ -174,6 +195,9 @@ export class Paapie {
     // ---- the ball in its mouth, or lying where it dropped
     if (this.mode === 'carry') bl.mesh.position.set(this.pos.x + Math.sin(this.yaw) * 0.36, this.pos.y + 0.42, this.pos.z + Math.cos(this.yaw) * 0.36)
 
+    // ---- sitting beside you it looks up now and then, and a heart floats up
+    if (this.beside && this.sit > 0.8 && this.sleep < 0.3 && (this.heartT -= dt) <= 0) { this.heartT = 13 + (now % 5); this.onHeart?.(this.headPos()) }
+    if (!this.beside) this.heartT = Math.min(this.heartT, 6)
     // ---- a soft yip now and then when it is excited and near you
     this.yipT -= dt
     if (this.yipT <= 0) { this.yipT = 6 + ((now * 7) % 5); if (this.mode === 'greet' || this.mode === 'pet') sound.pup('happy', Math.hypot(this.pos.x - me.x, this.pos.z - me.z)) }
@@ -221,10 +245,12 @@ export class Paapie {
     // head: up and alert, turns to the nearest person, down on the paws asleep
     this.head.position.y = 0.46 + sit * 0.08 - lie * 0.17; this.head.position.z = 0.24 - lie * 0.02
     this.head.rotation.x = lie * 0.75 - sit * 0.1 + (moving ? 0.1 + Math.sin(gait * 2) * 0.03 : 0) - this.look * 0.3
-    this.head.rotation.y = Math.sin(t * 0.7) * 0.12 * (1 - lie)
+    const toward = Math.max(-0.9, Math.min(0.9, angDiff(this.yaw, this.bear))), nearP = this.group.userData.near ? 1 : 0
+    this.head.rotation.y = (Math.sin(t * 0.7) * 0.12 + toward * (this.beside || this.happy > 0.4 || nearP ? 0.75 : 0.25)) * (1 - lie)
+    if (this.beside) this.head.rotation.x -= 0.22 * this.sit // looking up at you
     this.head.rotation.z = this.happy * Math.sin(t * 5) * 0.08 * (1 - lie)
     // ears flop with the trot
-    this.ears.forEach((e, i) => { const s = i === 0 ? -1 : 1; e.rotation.z = s * (0.45 + (moving ? 0.35 * run + Math.sin(gait * 2 + i) * 0.12 : 0) + lie * 0.2); e.rotation.x = moving ? -Math.sin(gait * 2) * 0.12 : 0 })
+    this.ears.forEach((e, i) => { const s = i === 0 ? -1 : 1; e.rotation.z = s * (0.45 - this.happy * 0.18 + (moving ? 0.35 * run + Math.sin(gait * 2 + i) * 0.12 : 0) + lie * 0.2); e.rotation.x = moving ? -Math.sin(gait * 2) * 0.12 : 0 })
     // eyes: closed asleep, a happy squint when petted
     const lid = Math.max(lie, this.mode === 'pet' ? 0.9 : 0, (Math.sin(t * 0.9) > 0.985 ? 1 : 0))
     this.lids.forEach((l) => { l.scale.y = 0.05 + lid * 1.0; l.position.y = 0.12 })
@@ -245,4 +271,9 @@ export class Paapie {
   private tmpV = new THREE.Vector3()
   /** where the dog's head is, for a heart */
   headPos() { return this.tmpV.set(this.pos.x, this.pos.y + 0.85, this.pos.z) }
+}
+
+/** whichever of you is closer to p */
+function nearestOf(a: Person, b: Person | null, p: THREE.Vector3): Person {
+  return b && Math.hypot(b.x - p.x, b.z - p.z) < Math.hypot(a.x - p.x, a.z - p.z) ? b : a
 }
