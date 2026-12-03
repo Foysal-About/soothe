@@ -65,6 +65,38 @@ const blob = (r: number, x: number, y: number, z: number, sy = 0.85, seed = 1) =
 /** a plant the near-ring model layer can replace; `proxies` are the cheap low-poly instances standing in for it far away */
 export interface Spot { x: number; y: number; z: number; sc: number; rot: number; kind: number; proxies: { mesh: THREE.InstancedMesh; i: number; m: THREE.Matrix4; hidden: boolean }[] }
 
+/**
+ * Split a world-wide InstancedMesh into one mesh per grid cell, so cells off screen (or outside the shadow camera) are
+ * culled. Returns where each original instance went, for the near-ring proxies that hide them.
+ */
+const CELL = 64
+function chunk(src: THREE.InstancedMesh, group: THREE.Group) {
+  const cells = new Map<string, number[]>(), m = new THREE.Matrix4(), c = new THREE.Color()
+  for (let i = 0; i < src.count; i++) {
+    src.getMatrixAt(i, m)
+    const k = `${Math.floor(m.elements[12] / CELL)},${Math.floor(m.elements[14] / CELL)}`
+    let l = cells.get(k); if (!l) cells.set(k, l = []); l.push(i)
+  }
+  const at: { mesh: THREE.InstancedMesh; i: number }[] = []
+  for (const ids of cells.values()) {
+    const o = new THREE.InstancedMesh(src.geometry, src.material, ids.length)
+    ids.forEach((id, j) => {
+      src.getMatrixAt(id, m); o.setMatrixAt(j, m)
+      if (src.instanceColor) { src.getColorAt(id, c); o.setColorAt(j, c) }
+      at[id] = { mesh: o, i: j }
+    })
+    o.castShadow = src.castShadow; o.receiveShadow = src.receiveShadow
+    o.computeBoundingSphere(); group.add(o)
+  }
+  src.dispose()
+  return at
+}
+/** chunk `src` and point the spots' proxies at the instance's new home */
+function chunkSpots(src: THREE.InstancedMesh, group: THREE.Group, spots: Spot[]) {
+  const at = chunk(src, group)
+  for (const s of spots) for (const p of s.proxies) if (p.mesh === src) { const a = at[p.i]; p.mesh = a.mesh; p.i = a.i }
+}
+
 export interface Vegetation {
   treeSpots: Spot[]; bushSpots: Spot[]; rockSpots: Spot[]
   nature: { update(p: THREE.Vector3): void } | null
@@ -126,7 +158,7 @@ export function buildVegetation(q: Quality): Vegetation {
       solids.push(sol); if (sc > 1.2) bigTrees.push(sol)
       canopies.push({ x: s.x, y: s.y + (k.canopy === pineCanopy ? 3.5 : 3.8) * sc, z: s.z, r: (k.canopy === pineCanopy ? 1.5 : k.canopy === birchCanopy ? 1.3 : 2.0) * sc })
     })
-    for (const o of [canopy, tr]) { o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; group.add(o) }
+    for (const o of [canopy, tr]) { o.castShadow = true; o.receiveShadow = true; chunkSpots(o, group, treeSpots) }
   }
 
   /* ------------ rocks + bushes ------------ */
@@ -141,7 +173,7 @@ export function buildVegetation(q: Quality): Vegetation {
     rockSpots.push({ x: s.x, y: s.y, z: s.z, sc, rot, kind: 0, proxies: [{ mesh: rockM, i, m: mm.clone(), hidden: false }] })
     if (sc > 0.6) solids.push({ x: s.x, z: s.z, r: sc * 0.85 })
   })
-  rockM.castShadow = rockM.receiveShadow = true; rockM.frustumCulled = false; group.add(rockM)
+  rockM.castShadow = rockM.receiveShadow = true; chunkSpots(rockM, group, rockSpots)
 
   const bushG = mergeGeometries([blob(0.55, 0, 0.45, 0, 0.8, 21), blob(0.45, 0.4, 0.35, 0.2, 0.8, 22), blob(0.42, -0.35, 0.33, -0.2, 0.8, 23)])!
   paint(bushG, (y) => col('#3c8a3e').lerp(col('#9fcd4f'), smoothstep(0.1, 0.95, y)))
@@ -149,7 +181,7 @@ export function buildVegetation(q: Quality): Vegetation {
   const bushM = new THREE.InstancedMesh(bushG, lambert({ vertexColors: true, flatShading: true }), bushes.length)
   windify(bushM.material as THREE.Material, 0.08, 1)
   bushes.forEach((s, i) => { const sc = 0.8 + R() * 1.3, rot = R() * 6.28; mm.compose(new THREE.Vector3(s.x, s.y - 0.05, s.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rot, 0)), new THREE.Vector3(sc, sc, sc)); bushM.setMatrixAt(i, mm); bushSpots.push({ x: s.x, y: s.y, z: s.z, sc, rot, kind: 0, proxies: [{ mesh: bushM, i, m: mm.clone(), hidden: false }] }) })
-  bushM.castShadow = bushM.receiveShadow = true; bushM.frustumCulled = false; group.add(bushM)
+  bushM.castShadow = bushM.receiveShadow = true; chunkSpots(bushM, group, bushSpots)
 
   /* ------------ reeds around the water ------------ */
   const reedG = mergeGeometries([0, 1, 2].map((i) => { const g = new THREE.CylinderGeometry(0.012, 0.02, 1.3 + i * 0.25, 4); g.translate((i - 1) * 0.07, (1.3 + i * 0.25) / 2, (i % 2) * 0.05); return g }).concat((() => { const g = new THREE.CylinderGeometry(0.035, 0.035, 0.22, 6); g.translate(0.07, 1.65, 0.05); return g })()))!
@@ -157,7 +189,7 @@ export function buildVegetation(q: Quality): Vegetation {
   const reeds = place(Math.round(150 * q.flowers), (x, z) => { const w = waterLevel(x, z); return w > -1e5 && height(x, z) > w - 0.35 && height(x, z) < w + 0.55 }, 40)
   const reedM = new THREE.InstancedMesh(reedG, windify(lambert({ vertexColors: true }), 0.18, 1.6), reeds.length)
   reeds.forEach((s, i) => { const sc = 0.55 + R() * 0.55; mm.compose(new THREE.Vector3(s.x, s.y, s.z), new THREE.Quaternion().setFromEuler(new THREE.Euler((R() - 0.5) * 0.2, R() * 6.28, (R() - 0.5) * 0.2)), new THREE.Vector3(sc, sc, sc)); reedM.setMatrixAt(i, mm) })
-  reedM.frustumCulled = false; group.add(reedM)
+  chunk(reedM, group)
 
   /* ------------ flowers, one mesh per colour ------------ */
   const flowerSpots: THREE.Vector3[] = []
@@ -172,7 +204,7 @@ export function buildVegetation(q: Quality): Vegetation {
     const mine = fl.filter((_, i) => i % flowerCols.length === ci)
     const mesh = new THREE.InstancedMesh(geo, windify(lambert({ vertexColors: true }), 0.22, 0.4), mine.length)
     mine.forEach((s, i) => { const sc = 0.8 + R() * 0.9; mm.compose(new THREE.Vector3(s.x, s.y, s.z), new THREE.Quaternion().setFromEuler(new THREE.Euler((R() - 0.5) * 0.3, R() * 6.28, (R() - 0.5) * 0.3)), new THREE.Vector3(sc, sc, sc)); mesh.setMatrixAt(i, mm); if (R() < 0.12) flowerSpots.push(new THREE.Vector3(s.x, s.y + 0.4, s.z)) })
-    mesh.frustumCulled = false; group.add(mesh)
+    chunk(mesh, group)
   })
 
   /* ------------ grass: GPU-animated blades in 36 m cells ------------ */
