@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { DEFAULTS, LOOK_RANGE, setSettings, useSettings, type Quality, type SkyKind } from '../settings'
 import { canFullscreen, toggleFullscreen, useFullscreen } from './Landscape'
 
@@ -98,18 +98,39 @@ export function AboutPanel({ onClose }: { onClose: () => void }) {
   )
 }
 
-/** the in-game menu */
+/** the in-game menu: a dark fade from the left, a big title and a plain list; arrows and Enter work, Esc resumes */
 export function PauseMenu({ coupled, code, onResume, onSettings, onHome }: { coupled: boolean; code?: string; onResume: () => void; onSettings: () => void; onHome: () => void }) {
+  const items = [{ label: 'Resume', run: onResume }, { label: 'Settings', run: onSettings }, { label: coupled ? 'Leave room' : 'Quit to homepage', run: onHome }]
+  const [sel, setSel] = useState(0)
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); onResume() }
+      else if (e.key === 'ArrowDown' || e.key === 's') { e.stopPropagation(); setSel((i) => (i + 1) % items.length) }
+      else if (e.key === 'ArrowUp' || e.key === 'w') { e.stopPropagation(); setSel((i) => (i + items.length - 1) % items.length) }
+      else if (e.key === 'Enter') { e.stopPropagation(); e.preventDefault(); items[sel].run() }
+    }
+    addEventListener('keydown', k, true)
+    return () => removeEventListener('keydown', k, true)
+  })
   return (
-    <Modal title="Paused" onClose={onResume}>
-      <p className="-mt-2 text-sm text-moss/65">{coupled ? 'Your partner will see you standing quietly.' : 'The meadow will wait for you.'}</p>
-      <div className="grid gap-2.5">
-        <button className="cta !min-h-12 !text-base" onClick={onResume}>Resume</button>
-        <button className="chip" onClick={onSettings}>Settings</button>
-        <button className="chip" onClick={onHome}>{coupled ? 'Leave room' : 'Return to homepage'}</button>
+    <div className="pause fixed inset-0 z-50 flex flex-col justify-end text-white" role="dialog" aria-modal="true" aria-label="Paused"
+      style={{ padding: 'max(1.5rem, env(safe-area-inset-top)) max(1.5rem, env(safe-area-inset-right)) max(1.25rem, env(safe-area-inset-bottom)) max(clamp(1.5rem, 5vw, 4rem), env(safe-area-inset-left))' }}>
+      <div className="mb-[8vh] max-[560px]:mb-2">
+        <h2 className="pause-title">Paused</h2>
+        <p className="mb-3 mt-1 max-w-xs text-sm text-white/60">{coupled ? `Your partner will see you standing quietly.${code ? ` Room code ${code}.` : ''}` : 'The meadow will wait for you.'}</p>
+        <ul className="grid gap-0.5">
+          {items.map((it, i) => (
+            <li key={it.label}>
+              <button className="pause-item" aria-current={sel === i} onMouseEnter={() => setSel(i)} onFocus={() => setSel(i)} onClick={it.run}>{it.label}</button>
+            </li>
+          ))}
+        </ul>
       </div>
-      {coupled && code && <p className="text-center text-xs text-moss/55">Room code {code}: use it to come back.</p>}
-    </Modal>
+      <div className="flex items-center gap-6 text-sm text-white/85">
+        <span className="flex items-center gap-2"><kbd className="keycap">Esc</kbd>Resume</span>
+        <span className="flex items-center gap-2"><kbd className="keycap">Enter</kbd>Select</span>
+      </div>
+    </div>
   )
 }
 

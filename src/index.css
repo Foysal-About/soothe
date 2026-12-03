@@ -149,3 +149,41 @@ body {
 .tile:hover { background: #fff; }
 .tile:active { transform: scale(.97); }
 .tile:focus-visible { outline: 3px solid #2f4a36; outline-offset: 2px; }
+
+/* ---------- game-menu look: a dark fade on the left, plain white type, dark outlined buttons ---------- */
+.gm {
+  background: linear-gradient(to right, rgba(4,6,5,.86) 0%, rgba(4,6,5,.6) 34%, rgba(4,6,5,.12) 66%, transparent 100%);
+  color: #fff;
+}
+@media (max-width: 760px) { .gm { background: linear-gradient(to bottom, rgba(4,6,5,.55), rgba(4,6,5,.86)); } }
+.gm .game-logo { -webkit-text-stroke: 0; text-shadow: 0 3px 22px rgba(0,0,0,.65); font-weight: 700; letter-spacing: -.02em; }
+.gm .onb { background: none; border: 0; box-shadow: none; padding: 0; color: #fff; }
+.gm .onb h2 { color: #fff; font-style: normal; }
+.gm [class*="text-moss"] { color: rgba(255,255,255,.78) !important; }
+.gm .chip, .gm .cta {
+  background: rgba(8,9,8,.82); color: #fff; border: 2px solid rgba(255,255,255,.92); border-radius: 12px;
+  box-shadow: none; font-weight: 600; font-size: 1rem; min-height: 48px; width: 100%; backdrop-filter: blur(2px);
+}
+.gm .cta { min-height: 52px; font-size: 1.05rem; }
+.gm .chip:hover, .gm .cta:hover:not(:disabled) { background: rgba(255,255,255,.16); }
+.gm .chip[aria-pressed="true"] { background: #fff; color: #0a0a0a; }
+.gm .chip:disabled { opacity: .45; }
+.gm .chip:focus-visible, .gm .cta:focus-visible { outline: 3px solid #f5c542; outline-offset: 2px; }
+.gm input { background: rgba(8,9,8,.82) !important; color: #fff !important; border: 2px solid rgba(255,255,255,.7) !important; border-radius: 12px !important; }
+.gm input::placeholder { color: rgba(255,255,255,.4); }
+.gm input:focus { border-color: #f5c542 !important; box-shadow: none !important; }
+.gm [role="tab"] { color: rgba(255,255,255,.75) !important; border-radius: 10px !important; box-shadow: none !important; }
+.gm [role="tab"][aria-selected="true"] { background: #fff !important; color: #0a0a0a !important; }
+.gm [role="tablist"] { background: rgba(8,9,8,.7) !important; border: 2px solid rgba(255,255,255,.5); border-radius: 12px !important; }
+.gm button.underline { color: rgba(255,255,255,.7) !important; }
+.gm .rounded-2xl[class*="bg-["] { color: #1d2a20; }
+
+/* ---------- pause menu ---------- */
+.pause { background: linear-gradient(to right, rgba(2,4,3,.92) 0%, rgba(2,4,3,.7) 30%, rgba(2,4,3,.28) 62%, rgba(2,4,3,.12) 100%); animation: pauseIn .25s ease-out both; }
+@media (max-width: 760px) { .pause { background: linear-gradient(to top, rgba(2,4,3,.92), rgba(2,4,3,.5)); } }
+@keyframes pauseIn { from { opacity: 0 } to { opacity: 1 } }
+.pause-title { font-size: clamp(2rem, 5vw, 2.9rem); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; line-height: 1.05; }
+.pause-item { font-size: clamp(1.35rem, 3.2vw, 1.75rem); letter-spacing: .04em; text-transform: uppercase; color: #fff; padding: .12rem 0; min-height: 40px; text-align: left; cursor: pointer; transition: color .15s, transform .15s; }
+.pause-item[aria-current="true"] { color: #f5c542; transform: translateX(4px); }
+.pause-item:focus-visible { outline: none; }
+.keycap { display: inline-block; min-width: 2.1rem; padding: .12rem .5rem; border-radius: 6px; background: #f3f1ea; color: #111; font: 700 .72rem/1.3 ui-sans-serif, system-ui, sans-serif; text-align: center; letter-spacing: .04em; text-transform: uppercase; }
