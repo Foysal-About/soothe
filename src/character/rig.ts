@@ -26,6 +26,8 @@ export interface AvatarFrame {
   lookYaw: number; lookPitch: number; turnLean: number; speedLean: number
   /** 0..1 flight pose weight: body leaning forward, arms out, legs trailing (skinned rigs) */
   fly?: number
+  /** world positions of the two oar handles while this person is rowing (hands hold them) */
+  grips?: [THREE.Vector3, THREE.Vector3] | null
   /** used by skinned rigs: frame time, posture, walking backwards, current emote */
   dt?: number; post?: Posture; rev?: boolean; emote?: { n: string; t: number; d: number } | null
 }
@@ -39,3 +41,10 @@ export interface Look {
 export const defaultLook = (role: Role): Look => role === 'bf'
   ? { hair: 'quiff', top: 'sweater', bottom: 'jeans', skin: '#ecb994', hairColor: '#5a3a26', topColor: '#a9d3e8', bottomColor: '#4a5d78', shoeColor: '#fbf6ea' }
   : { hair: 'long', top: 'hoodie', bottom: 'skirt', skin: '#f6d3b8', hairColor: '#9a6a3a', topColor: '#f2b8c6', bottomColor: '#e7e1d6', shoeColor: '#e6a1a8' }
+
+/** tilt a flying body about its hips (not its feet): the root turns by `tilt` and slides back so the hips stay put */
+export function hipPivot(root: THREE.Object3D, hipH: number, tilt: number, yaw: number) {
+  if (tilt < 0.01) return
+  root.position.x -= Math.sin(yaw) * hipH * Math.sin(tilt); root.position.z -= Math.cos(yaw) * hipH * Math.sin(tilt)
+  root.position.y += hipH * (1 - Math.cos(tilt))
+}

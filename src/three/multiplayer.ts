@@ -3,7 +3,7 @@ import { Blink, POSTURES, applyEmote, applySwingLegs, clone, springPose, swimNow
 import type { Member, NetState, Presence, ServerMsg } from '../net/state'
 import type { NetLike } from '../net/loopback'
 import type { Game } from './game'
-import { defaultLook, type Rig } from '../character/rig'
+import { defaultLook, hipPivot, type Rig } from '../character/rig'
 import { makeRig } from './skinned'
 import { gait } from '../character/gait'
 import { height as groundY, waterDepth } from './terrain'
@@ -36,7 +36,7 @@ export class RemotePlayer {
   pos = new THREE.Vector3(); yaw = 0
   private buf: { t: number; x: number; y: number; z: number; yaw: number }[] = []
   private pose: Pose = clone(POSTURES.stand); private vel = zeroPose(); private target: Pose = clone(POSTURES.stand)
-  private tgt = { po: 'stand' as NetState['po'], em: null as string | null, ed: 0, ei: -1, br: 0, sp: 0, run: 0, sg: 0, sa: 0, sv: 0, bt: 0, bp: 0, bv: 0, bd: 1, fl: 0 }
+  private tgt = { po: 'stand' as NetState['po'], em: null as string | null, ed: 0, ei: -1, br: 0, sp: 0, run: 0, sg: 0, sa: 0, sv: 0, bt: 0, bp: 0, bv: 0, bd: 1, fl: 0, bl: 0 }
   private emoteT = 99
   private walkW = 0; private phase = 0; private t = Math.random() * 10; private blink = new Blink()
   private label!: THREE.Sprite; private last = new THREE.Vector3()
@@ -93,7 +93,7 @@ export class RemotePlayer {
     else this.buf.push({ t: now, x: s.x, y: s.y, z: s.z, yaw: s.yaw })
     while (this.buf.length > 30) this.buf.shift()
     if (s.ei !== this.tgt.ei) { this.emoteT = 0 }
-    Object.assign(this.tgt, { po: s.po, em: s.em, ed: s.ed, ei: s.ei, br: s.br, sp: s.sp, run: s.run, sg: s.sg, sa: s.sa, sv: s.sv, bt: s.bt, bp: s.bp, bv: s.bv, bd: s.bd, fl: s.fl ?? 0 })
+    Object.assign(this.tgt, { po: s.po, em: s.em, ed: s.ed, ei: s.ei, br: s.br, sp: s.sp, run: s.run, sg: s.sg, sa: s.sa, sv: s.sv, bt: s.bt, bp: s.bp, bv: s.bv, bd: s.bd, fl: s.fl ?? 0, bl: s.bl ?? 0 })
     this.member.state = s
   }
 
@@ -129,11 +129,11 @@ export class RemotePlayer {
     if (seated && (!local || this.tgt.sg - 1 < local.slot)) { const k = 1 - Math.exp(-dt * 4); sw.angle += (this.tgt.sa - sw.angle) * k; sw.vel += (this.tgt.sv - sw.vel) * k }
     // the boat works the same way: the lower bench rows, the other screen follows where it says the boat is
     const myBench = ctl.inBoat ? ctl.seat : null
-    if (inBoat && (!myBench || this.tgt.bt - 1 < myBench.slot)) boat.follow(this.tgt.bp, this.tgt.bv, this.tgt.bd, dt)
+    if (inBoat && (!myBench || this.tgt.bt - 1 < myBench.slot)) boat.follow(this.tgt.bp, this.tgt.bv, this.tgt.bd, dt, this.tgt.bl)
     const flying = this.tgt.fl === 1 && !seated && !inBoat && !this.perched && this.status === 'online'
     if (seated) { sw.rootPos(this.tgt.sg - 1, this.rig.legLen / 2, this.tmpV); this.pos.copy(this.tmpV); this.yaw = sw.yaw; this.tilt = sw.angle }
     else if (inBoat) { boat.rootPos(this.tgt.bt - 1, this.rig.legLen / 2, this.tmpV); this.pos.copy(this.tmpV); this.yaw = boat.yaw; this.tilt = boat.angle }
-    else if (flying) this.tilt += (0.35 + 0.75 * Math.min(1, this.tgt.sp / 9) - this.tilt) * (1 - Math.exp(-dt * 5))
+    else if (flying) this.tilt += (Math.min(1.4, 0.3 + 1.0 * Math.min(1, this.tgt.sp / 9)) - this.tilt) * (1 - Math.exp(-dt * 5))
     else this.tilt *= Math.exp(-dt * 8)
     this.flyW += ((flying ? 1 : 0) - this.flyW) * (1 - Math.exp(-dt * 3.5)); if (this.flyW < 0.003) this.flyW = 0
     const sitting = seated || inBoat || this.perched
@@ -167,10 +167,11 @@ export class RemotePlayer {
     this.blink.update(dt)
 
     this.rig.root.rotation.order = 'YXZ'; this.rig.root.position.copy(this.pos); this.rig.root.rotation.y = this.yaw; this.rig.root.rotation.x = this.tilt
+    hipPivot(this.rig.root, this.rig.height * 0.52, this.flyW * this.tilt, this.yaw)
     this.rig.apply({
       p: this.pose, walkW: this.walkW, phase: this.phase, run: this.walkW * run, speed: flying ? 0 : this.gs, swim: this.swimW, swimCycle: this.swimCycle, swimSpeed: this.swimSpeed, t: this.t, blink: this.blink.value,
       idleBreath: Math.sin(this.t * (this.breath > 0 ? 0.6 : 1.7)) * 0.5 + 0.5,
-      lookYaw: 0, lookPitch: 0, turnLean: 0, speedLean: Math.min(1, sp / 4), fly: this.flyW,
+      lookYaw: 0, lookPitch: 0, turnLean: 0, speedLean: Math.min(1, sp / 4), fly: this.flyW, grips: inBoat && (!myBench || this.tgt.bt - 1 < myBench.slot) ? boat.grips : null,
       dt, post, rev: this.rev, emote: this.tgt.em && this.emoteT < this.tgt.ed ? { n: this.tgt.em, t: this.emoteT, d: this.tgt.ed } : null,
     })
     this.label.position.set(this.pos.x, this.rig.headWorld.y + 0.38, this.pos.z); this.label.visible = this.rig.root.visible
@@ -265,7 +266,7 @@ export class Multiplayer {
     const key = `${sg}|${bt}|${c.flying ? 1 : 0}|${c.posture}|${c.emote?.n ?? ''}|${c.emoteSeq}|${c.breathing ? 1 : 0}`
     if (this.sendAcc >= 1 / 15 || key !== this.lastKey) { // 15 Hz, plus instantly on any posture/emote change
       this.sendAcc = 0; this.lastKey = key
-      this.net.send({ t: 's', s: { x: c.pos.x, y: c.pos.y, z: c.pos.z, yaw: c.yaw, sp: c.speed, run: c.run, po: c.posture, em: c.emote?.n ?? null, ed: c.emote?.d ?? 0, ei: c.emoteSeq, br: c.breathing ? 1 : 0, sg, sa: sg ? c.swing!.angle : 0, sv: sg ? c.swing!.vel : 0, bt, bp: b.p, bv: b.v, bd: b.dir, fl: c.flying ? 1 : 0, ...this.game.paapie.payload(performance.now() / 1000) } })
+      this.net.send({ t: 's', s: { x: c.pos.x, y: c.pos.y, z: c.pos.z, yaw: c.yaw, sp: c.speed, run: c.run, po: c.posture, em: c.emote?.n ?? null, ed: c.emote?.d ?? 0, ei: c.emoteSeq, br: c.breathing ? 1 : 0, sg, sa: sg ? c.swing!.angle : 0, sv: sg ? c.swing!.vel : 0, bt, bp: b.p, bv: b.v, bd: b.dir, bl: b.lat, fl: c.flying ? 1 : 0, ...this.game.paapie.payload(performance.now() / 1000) } })
     }
   }
 

@@ -4,7 +4,7 @@ import { cleanEvent, cleanState } from './state'
 const ok = { x: 1, y: 2, z: 3, yaw: 0.5, sp: 1.2, run: 0, po: 'sit', em: 'wave', ed: 2.6, ei: 7, br: 1, sg: 2, sa: 0.3, sv: 1, bt: 1, bp: 40, bv: 0.5, bd: -1 }
 
 describe('cleanState (trust boundary for everything the partner sends)', () => {
-  test('keeps a valid state as it is (Paapie fields default to "no update")', () => expect(cleanState(ok)).toEqual({ ...ok, pt: 0, px: 0, pz: 0, py: 0, pa: 0, pf: 0, fl: 0 }))
+  test('keeps a valid state as it is (Paapie fields default to "no update")', () => expect(cleanState(ok)).toEqual({ ...ok, pt: 0, px: 0, pz: 0, py: 0, pa: 0, pf: 0, fl: 0, bl: 0 }))
   test('passes Paapie fields through, clamped', () => expect(cleanState({ ...ok, pt: 1, px: 9999, pz: -3, py: 1, pa: 12, pf: 1 })).toMatchObject({ pt: 1, px: 400, pz: -3, py: 1, pa: 12, pf: 1 }))
   test('rejects non-objects and missing or non-finite positions', () => {
     for (const bad of [null, undefined, 3, 'x', [], { ...ok, x: NaN }, { ...ok, z: Infinity }, { ...ok, yaw: '1' }, { y: 0, z: 0, yaw: 0 }]) expect(cleanState(bad)).toBeNull()

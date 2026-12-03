@@ -7,7 +7,9 @@ export interface NetState { x: number; y: number; z: number; yaw: number; sp: nu
   /** Paapie, sent only by whichever screen runs it, and only when it changed: present, x, z, yaw, activity, following */
   pt?: number; px?: number; pz?: number; py?: number; pa?: number; pf?: number
   /** flying (1) or on the ground (0); the altitude rides in `y`, so older builds simply see a body in the air */
-  fl?: number }
+  fl?: number
+  /** the boat's sideways offset from the middle of the river (A/D steering) */
+  bl?: number }
 export interface Member { userId: string; display: string; role: Role | null; appearance: Look | null; status: Presence; state: NetState | null }
 export interface Me { user: { id: string; name: string; display: string }; world: { id: string; code: string; members: Member[]; myRole: Role | null } | null }
 
@@ -36,7 +38,7 @@ export function cleanState(s: unknown): NetState | null {
     x, y, z, yaw, sp: num(o.sp, 0, 14) ?? 0, run: num(o.run, 0, 1) ?? 0, po: POST.includes(o.po as string) ? (o.po as NetState['po']) : 'stand',
     em, ed: em ? num(o.ed, 0, 60) ?? 3 : 0, ei: Math.floor(num(o.ei, 0, 1e9) ?? 0), br: o.br ? 1 : 0, sg: o.sg === 1 || o.sg === 2 ? o.sg : 0, sa: num(o.sa, -1, 1) ?? 0, sv: num(o.sv, -8, 8) ?? 0,
     bt: o.bt === 1 || o.bt === 2 ? o.bt : 0, bp: num(o.bp, 0, 500) ?? 0, bv: num(o.bv, -3, 3) ?? 0, bd: o.bd === -1 ? -1 : 1,
-    pt: o.pt === 1 ? 1 : 0, px: num(o.px, -400, 400) ?? 0, pz: num(o.pz, -400, 400) ?? 0, py: num(o.py, -10, 10) ?? 0, pa: Math.floor(num(o.pa, 0, 31) ?? 0), pf: o.pf ? 1 : 0, fl: o.fl ? 1 : 0,
+    pt: o.pt === 1 ? 1 : 0, px: num(o.px, -400, 400) ?? 0, pz: num(o.pz, -400, 400) ?? 0, py: num(o.py, -10, 10) ?? 0, pa: Math.floor(num(o.pa, 0, 31) ?? 0), pf: o.pf ? 1 : 0, fl: o.fl ? 1 : 0, bl: num(o.bl, -6, 6) ?? 0,
   }
 }
 

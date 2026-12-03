@@ -17,7 +17,7 @@ for (let i = 1; i < BOAT_ROUTE.length; i++) RS.push(RS[i - 1] + Math.hypot(BOAT_
 export const ROUTE_LEN = RS[RS.length - 1]
 
 const L = 3.7, B = 1.42, SEAT_Y = 0.12, SEAT_Z = [-0.6, 0.72] // slot 0 rows from the back bench, slot 1 rides up front
-const MAX_F = 1.25, MAX_B = 0.6 // m/s: an unhurried row
+const MAX_F = 3.6, MAX_B = 1.6, LAT_MAX = 2.6 // m/s: a brisk row; and how far from the middle of the river A/D can steer
 const sm = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
 const angDiff = (a: number, b: number) => Math.atan2(Math.sin(b - a), Math.cos(b - a))
 const toon = (c: string, o: THREE.MeshLambertMaterialParameters = {}) => new THREE.MeshLambertMaterial({ color: c, ...o })
@@ -38,6 +38,13 @@ export class Boat implements Ride {
   yaw = 0; angle = 0; riders = 0
   onWake?: (x: number, z: number, s: number) => void
   private body = new THREE.Group()
+  /** sideways offset from the route's middle (route frame: + is toward (-tz, tx)); A/D steer it */
+  lat = 0
+  /** which bench the rower sits on: the oars move to its rowlocks */
+  rowSlot = 0
+  /** world positions of the two oar handles, valid after update() */
+  readonly grips: [THREE.Vector3, THREE.Vector3] = [new THREE.Vector3(), new THREE.Vector3()]
+  private gripObj: THREE.Object3D[] = []; private locks: THREE.Vector3[][] = []
   private oars: THREE.Group[] = []
   private stroke = 0; private idle = 0; private wakeT = 0; private t = 0
 
@@ -101,7 +108,9 @@ export class Boat implements Ride {
     for (const s of [1, -1]) {
       const side = new THREE.Group(); side.scale.x = s
       const lock = hullPoint((SEAT_Z[0] + 0.32 + L / 2) / L, 1, new THREE.Vector3())
+      this.locks.push([lock.clone().add(new THREE.Vector3(0, 0.05, 0)), hullPoint((SEAT_Z[1] + 0.32 + L / 2) / L, 1, new THREE.Vector3()).add(new THREE.Vector3(0, 0.05, 0))])
       const pivot = new THREE.Group(); pivot.position.copy(lock).add(new THREE.Vector3(0, 0.05, 0))
+      const gripPt = new THREE.Object3D(); gripPt.position.set(-0.4, 0, 0); pivot.add(gripPt); this.gripObj.push(gripPt)
       const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.026, 2.5, 6), wood); shaft.rotation.z = Math.PI / 2; shaft.position.x = 0.75
       const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.22, 6), dark); grip.rotation.z = Math.PI / 2; grip.position.x = -0.4
       const blade = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.02, 0.15), wood); blade.position.x = 1.95
@@ -145,17 +154,18 @@ export class Boat implements Ride {
 
   /** local rower: forward = where the bow points; a sideways push asks to turn around (the boat eases to a stop first) */
   row(fwd: number, side: number) {
-    if (Math.abs(side) > 0.6 && Math.abs(fwd) < 0.35 && Math.abs(angDiff(this.yaw, this.wantYaw())) < 0.3) this.turning = true // mostly sideways, so a diagonal stick push still rows
-    this.input = this.turning ? 0 : fwd
+    this.input = fwd
+    this.steer = Math.abs(side) > 0.15 ? Math.max(-1, Math.min(1, side)) : 0 // D / stick right steers to the rower's right
   }
-  private input = 0; private turning = false
+  private input = 0; private turning = false; private steer = 0; private backHold = 0
   /** a partner is rowing: ease onto what they send */
-  follow(p: number, v: number, dir: number, dt: number) {
-    const k = 1 - Math.exp(-dt * 5); this.p += (p - this.p) * k; this.v += (v - this.v) * k; this.dir = dir < 0 ? -1 : 1; this.input = 0; this.followed = true
+  follow(p: number, v: number, dir: number, dt: number, lat = 0) {
+    const k = 1 - Math.exp(-dt * 5); this.p += (p - this.p) * k; this.v += (v - this.v) * k; this.lat += (lat - this.lat) * k; this.dir = dir < 0 ? -1 : 1; this.input = 0; this.followed = true
   }
   private followed = false
 
-  private wantYaw() { const a = this.at(this.p); return Math.atan2(a.tx, a.tz) + (this.dir < 0 ? Math.PI : 0) }
+  private wantYaw() { const a = this.at(this.p); return Math.atan2(a.tx, a.tz) + (this.dir < 0 ? Math.PI : 0) + this.yawBias }
+  private yawBias = 0
 
   update(dt: number, t: number) {
     this.t = t
@@ -165,23 +175,36 @@ export class Boat implements Ride {
       if (this.idle > 25 && this.p > 0.05) { this.dir = -1; this.input = 0.55 } else if (this.p <= 0.05) this.dir = 1
     } else this.idle = 0
     if (!this.followed) {
-      if (this.turning && Math.abs(this.v) < 0.2) { this.dir = -this.dir; this.turning = false }
-      const want = this.input * this.dir * (this.input > 0 ? MAX_F : MAX_B)
-      this.v += (want - this.v) * (1 - Math.exp(-dt * (this.input || this.turning ? 0.9 : 0.35)))
-    } else this.turning = false
+      // holding S while stopped turns the boat around
+      this.backHold = this.input < -0.3 && Math.abs(this.v) < 0.3 && !this.turning ? this.backHold + dt : 0
+      if (this.backHold > 0.7) { this.turning = true; this.backHold = 0 }
+      if (this.turning && Math.abs(this.v) < 0.2) { this.dir = -this.dir; this.lat = -this.lat; this.turning = false }
+      const inp = this.turning ? 0 : this.input
+      const want = inp * this.dir * (inp > 0 ? MAX_F : MAX_B)
+      this.v += (want - this.v) * (1 - Math.exp(-dt * (inp || this.turning ? 1.5 : 0.5)))
+      // steering: slide across the river toward the side asked for, the bow swinging that way as it goes
+      const goal = this.steer * this.dir * LAT_MAX * (this.riders ? 1 : 0), rate = 0.6 + Math.min(1, Math.abs(this.v) / 2) * 1.4
+      this.lat += (goal - this.lat) * (1 - Math.exp(-dt * rate)) * (this.steer || Math.abs(this.lat) > 0.01 ? 1 : 0)
+      this.yawBias = Math.max(-0.3, Math.min(0.3, -(goal - this.lat) * this.dir * 0.22))
+    } else { this.turning = false; this.yawBias = 0 }
     this.followed = false
     this.p += this.v * dt
     if (this.p < 0 || this.p > ROUTE_LEN) { this.p = Math.max(0, Math.min(ROUTE_LEN, this.p)); this.v = 0; if (this.riders && this.p > 0) this.dir = this.p >= ROUTE_LEN ? -1 : 1 } // the end of the stretch: turn around
     const turn = angDiff(this.yaw, this.wantYaw())
-    this.yaw += Math.sign(turn) * Math.min(Math.abs(turn), dt * 0.9)
+    this.yaw += Math.sign(turn) * Math.min(Math.abs(turn), dt * 1.2)
     // oars: steady strokes while moving, shipped along the sides at rest
     const sp = Math.abs(this.v), rowing = sp > 0.06 && this.riders > 0
     this.stroke += dt * (rowing ? 2.4 + sp * 1.2 : 0)
-    const sweep = rowing ? Math.sin(this.stroke) * 0.55 * Math.sign(this.v * this.dir || 1) : 1.25
-    const lift = rowing ? 0.22 + 0.2 * Math.cos(this.stroke) : 0.25
-    for (const o of this.oars) { o.rotation.y += (sweep - o.rotation.y) * (1 - Math.exp(-dt * 8)); o.rotation.z += (-lift - o.rotation.z) * (1 - Math.exp(-dt * 8)) }
+    const held = this.riders > 0 // someone is sitting: the oars are out in their hands, otherwise shipped along the sides
+    const sweep = rowing ? Math.sin(this.stroke) * 0.5 * Math.sign(this.v * this.dir || 1) : held ? 0.1 : 1.25
+    const lift = rowing ? 0.2 + 0.18 * Math.cos(this.stroke) : held ? 0.15 : 0.25
+    this.oars.forEach((o, i) => {
+      o.rotation.y += (sweep - o.rotation.y) * (1 - Math.exp(-dt * 8)); o.rotation.z += (-lift - o.rotation.z) * (1 - Math.exp(-dt * 8))
+      o.position.lerp(this.locks[i][this.rowSlot === 1 ? 1 : 0], 1 - Math.exp(-dt * 6))
+    })
     this.angle = 0.022 * Math.sin(t * 1.1) - this.v * 0.012
     this.place()
+    this.gripObj.forEach((g, i) => g.getWorldPosition(this.grips[i]))
     this.wakeT -= dt
     if (sp > 0.25 && this.wakeT <= 0) {
       this.wakeT = 0.45
@@ -191,8 +214,8 @@ export class Boat implements Ride {
   }
 
   private place() {
-    const a = this.at(this.p), w = waterLevel(a.x, a.z)
-    this.group.position.set(a.x, (w > -1e5 ? w : DOCK.water) + 0.03 * Math.sin(this.t * 1.4), a.z)
+    const a = this.at(this.p), w = waterLevel(a.x, a.z), off = this.lat * sm(2, 12, this.p) // no sideways drift while still at the jetty
+    this.group.position.set(a.x - a.tz * off, (w > -1e5 ? w : DOCK.water) + 0.03 * Math.sin(this.t * 1.4), a.z + a.tx * off)
     this.group.rotation.order = 'YXZ'; this.group.rotation.set(this.angle, this.yaw, 0.03 * Math.sin(this.t * 0.8 + 1))
     this.group.updateMatrixWorld(true)
   }

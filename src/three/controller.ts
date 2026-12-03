@@ -505,14 +505,15 @@ export class Controller {
     if (this.flyPhase === 'takeoff') this.pos.y += (g0 - this.pos.y) * (1 - Math.exp(-dt * 18))
     // touchdown: a soft crouch, then stand
     if (landing && this.pos.y - g0 < 0.1) {
-      this.pos.y = g0; this.flyPhase = 'none'; this.vy = 0; this.posture = 'crouch'; this.queue.push({ k: 'post', p: 'stand' })
-      this.ev.splash && waterDepth(this.pos.x, this.pos.z) > 0.3 && this.ev.splash(this.pos.x, this.pos.z)
+      this.pos.y = g0; this.flyPhase = 'none'; this.vy = 0; this.posture = 'stand'; this.tilt *= 0.5 // standing at once, so walking works right away
+      if (waterDepth(this.pos.x, this.pos.z) > 0.3) this.ev.splash?.(this.pos.x, this.pos.z)
     }
+    if (this.flyPhase !== 'takeoff') this.posture = this.flyPhase === 'landing' && this.pos.y - g0 < 1.1 ? 'crouch' : 'stand' // knees take the landing
     // pose weights: a forward lean that grows with speed; the wings fold away as the ground comes near
     const a2 = this.pos.y - g0
     const wantW = this.flyPhase === 'air' ? 1 : this.flyPhase === 'landing' ? THREE.MathUtils.clamp(a2 / 1.6, 0, 1) : 0
     this.flyW += (wantW - this.flyW) * (1 - Math.exp(-dt * 3.5)); if (this.flyW < 0.003 && wantW === 0) this.flyW = 0
-    const lean = this.flyW * (0.35 + 0.75 * Math.min(1, this.speed / FLY)) + this.flyW * this.vy * 0.03
+    const lean = Math.min(1.4, this.flyW * (0.3 + 1.0 * Math.min(1, this.speed / FLY)) + this.flyW * this.vy * 0.03)
     this.tilt += (lean - this.tilt) * (1 - Math.exp(-dt * 5))
     this.walkW += (0 - this.walkW) * (1 - Math.exp(-dt * 9)); if (this.walkW < 0.003) this.walkW = 0
     this.gaitSpeed += (0 - this.gaitSpeed) * (1 - Math.exp(-dt * 10))

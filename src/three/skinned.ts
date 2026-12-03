@@ -238,6 +238,7 @@ export class SkinnedHuman implements Rig {
     const a = this.acts.get(name); if (!a) return
     a.setEffectiveWeight(weight); if (weight > 0.001) a.time = ((time % a.getClip().duration) + a.getClip().duration) % a.getClip().duration
   }
+  private gripW = 0; private ikS = new THREE.Vector3(); private ikT = new THREE.Vector3(); private ikP = new THREE.Vector3(); private ikE = new THREE.Vector3(); private ikD = new THREE.Vector3()
   private target(name: string, t: number, dt: number, k = 9) { this.w.set(name, damp(this.w.get(name) ?? 0, t, k, dt)); return this.w.get(name)! }
 
   apply(f: AvatarFrame) {
@@ -357,14 +358,35 @@ export class SkinnedHuman implements Rig {
         aim('upperarm_r', 'lowerarm_r', toWorld(0.3, -0.6, 0.75), k); aim('lowerarm_r', 'hand_r', toWorld(0.2, -0.7, 0.7), k)
         break
     }
-    // --- flight: arms swept out like wings, legs trailing behind the leaning body (the controller tilts the whole root forward)
-    if (f.fly && f.fly > 0.01) {
-      const fk = clamp(f.fly, 0, 1), flap = Math.sin(this.clock * 2.6) * 0.12
+    // --- rowing: both hands hold the oar handles (two-bone arm IK to the grips, elbows down and out)
+    this.gripW = damp(this.gripW, f.grips && seated > 0.5 ? 1 : 0, 8, dt)
+    if (this.gripW > 0.01 && f.grips) {
+      const hl = B('hand_l').getWorldPosition(this.tmpV), dA = hl.distanceToSquared(f.grips[0]) + B('hand_r').getWorldPosition(this.tmpV2).distanceToSquared(f.grips[1])
+      const dB = hl.distanceToSquared(f.grips[1]) + this.tmpV2.distanceToSquared(f.grips[0])
+      const gl = dA <= dB ? f.grips[0] : f.grips[1], gr = dA <= dB ? f.grips[1] : f.grips[0]
+      const ik = (up: string, lo: string, hd: string, T: THREE.Vector3, side: number) => {
+        const S = this.ikS.copy(B(up).getWorldPosition(this.tmpV)), E0 = B(lo).getWorldPosition(this.tmpV2), H0 = B(hd).getWorldPosition(this.tmpV3)
+        const l1 = S.distanceTo(E0), l2 = E0.distanceTo(H0), to = this.ikT.copy(T).sub(S)
+        let d = to.length(); if (d < 1e-3) return
+        to.multiplyScalar(1 / d); d = Math.min(d, (l1 + l2) * 0.995)
+        const a = (l1 * l1 - l2 * l2 + d * d) / (2 * d), h = Math.sqrt(Math.max(0, l1 * l1 - a * a))
+        const pole = toWorld(side * 0.55, -1, -0.25), pv = this.ikP.copy(pole).addScaledVector(to, -pole.dot(to)).normalize()
+        const el = this.ikE.copy(S).addScaledVector(to, a).addScaledVector(pv, h)
+        aim(up, lo, this.ikD.copy(el).sub(S), this.gripW)
+        const E1 = B(lo).getWorldPosition(this.tmpV2)
+        aim(lo, hd, this.ikD.copy(T).sub(E1), this.gripW)
+      }
+      ik('upperarm_l', 'lowerarm_l', 'hand_l', gl, -1); ik('upperarm_r', 'lowerarm_r', 'hand_r', gr, 1)
+    }
+    // --- flight: hovering, the arms spread like wings; at speed the body lies flat, arms stretched ahead, legs trailing behind
+    const fk = clamp(f.fly ?? 0, 0, 1), lean = clamp(this.root.rotation.x, 0, 1.5)
+    if (fk > 0.01) {
+      const ca = Math.cos(lean), sa = Math.sin(lean), ahead = clamp((lean - 0.55) / 0.6, 0, 1), flap = Math.sin(this.clock * 2.4) * 0.1 * (1 - ahead)
       for (const [side, sx] of [['l', -1], ['r', 1]] as const) {
-        aim(`upperarm_${side}`, `lowerarm_${side}`, toWorld(sx * 0.78, 0.22 + flap, 0.55), fk)
-        aim(`lowerarm_${side}`, `hand_${side}`, toWorld(sx * 0.8, 0.2 + flap * 1.4, 0.5), fk)
-        aim(`thigh_${side}`, `calf_${side}`, toWorld(sx * 0.1, -0.5, -0.82), fk)
-        aim(`calf_${side}`, `foot_${side}`, toWorld(sx * 0.06, -0.3 - flap * 0.4, -0.94), fk)
+        aim(`upperarm_${side}`, `lowerarm_${side}`, toWorld(sx * (0.85 * (1 - ahead) + 0.16 * ahead), 0.18 * (1 - ahead) + ca * ahead + flap, 0.32 * (1 - ahead) + sa * ahead), fk)
+        aim(`lowerarm_${side}`, `hand_${side}`, toWorld(sx * (0.88 * (1 - ahead) + 0.14 * ahead), 0.15 * (1 - ahead) + ca * ahead + flap * 1.3, 0.3 * (1 - ahead) + sa * ahead), fk)
+        aim(`thigh_${side}`, `calf_${side}`, toWorld(sx * 0.07, -ca, -sa), fk)
+        aim(`calf_${side}`, `foot_${side}`, toWorld(sx * 0.05, -ca + 0.22 + flap * 0.5, -sa), fk)
       }
     }
     // --- gaze and lean (springs, so the head follows through)
@@ -378,6 +400,7 @@ export class SkinnedHuman implements Rig {
     }
     if (post !== 'lie') {
       turn('neck_01', this.look.yaw * 0.4, this.look.pitch * 0.4, 0); turn('Head', this.look.yaw * 0.6, this.look.pitch * 0.6, 0)
+      if (fk > 0.01) { turn('neck_01', 0, -lean * fk * 0.35, 0); turn('Head', 0, -lean * fk * 0.45, 0) } // lift the head to look where it is going
       turn('spine_03', 0, f.speedLean * 0.06 * (1 - seated) * (1 - f.swim), -f.turnLean * 0.6)
     }
     // eyes lead the head: a little extra aim plus tiny random jumps (saccades); no clip animates them, so reset first
