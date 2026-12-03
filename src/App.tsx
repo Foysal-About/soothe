@@ -6,7 +6,7 @@ import { FlightPad } from './ui/FlightPad'
 import { Home } from './ui/Home'
 import { Login, type Panel } from './ui/Onboarding'
 import { AboutPanel, LeaveConfirm, PauseMenu, SettingsPanel } from './ui/Panels'
-import { defaultLook } from './character/rig'
+import { defaultLook, type Role } from './character/rig'
 import { makeRig } from './three/skinned'
 import { loadAssets } from './three/models'
 import { Multiplayer } from './three/multiplayer'
@@ -118,13 +118,17 @@ export default function App() {
     g.mp = mp; setCoupled(true)
   }
 
-  const begin = (m: Me | null) => {
+  const begin = (m: Me | null, guest: Role | 'momo' = 'momo') => {
     setStarted(true)
     const g = game.current!
     g.input.active = true
     sound.setScene('world')
     void goLandscape() // phones: fullscreen + sideways where the browser allows (Play is a tap, so it may)
     if (m?.world?.myRole) enter(g, m)
+    else if (guest !== 'momo') { // a guest can walk as either character (solo, no account)
+      g.mySlot = guest === 'gf' ? 1 : 0
+      void loadAssets().then(() => { if (game.current === g && state.current.started) g.setRig(makeRig(guest, defaultLook(guest))) }).catch(() => say('That character could not load, so Momo is here instead.'))
+    }
   }
   const devBegun = useRef(false)
   useEffect(() => { if (dev && ready && !started && !devBegun.current) { devBegun.current = true; begin(me) } }) // dev shortcut: skip the welcome screen
