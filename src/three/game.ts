@@ -11,7 +11,7 @@ import { buildWater } from './water'
 import { Swing } from './swing'
 import { Boat } from './boat'
 import { Flock } from './sheep'
-import { Bench, buildGarden } from './garden'
+import { Bench, buildGarden, buildTulipPatches } from './garden'
 import { BENCHES } from './landmarks'
 import { sound } from '../audio/sound'
 import { bakeMap } from './minimap'
@@ -108,6 +108,7 @@ export class Game {
     this.ctl.yaw = this.ctl.faceYaw = 2.1
     const garden = buildGarden(q); this.scene.add(garden.group, ...this.benches.map((b) => b.group))
     this.veg.flowerSpots.push(...garden.spots) // the butterflies find the garden
+    const tulips = buildTulipPatches(q, this.veg.solids); this.scene.add(tulips.group); this.veg.flowerSpots.push(...tulips.spots) // and the wild tulips
     this.ctl.solids = [...this.veg.solids, this.swing.solid, ...garden.solids, ...this.benches.flatMap((b) => b.solids)]; this.ctl.swing = this.swing; this.ctl.boat = this.boat; this.ctl.bigTrees = this.veg.bigTrees
     this.ctl.ev = { ...ev, splash: (x, z) => { this.water.ripple(x, z, 1.8); setTimeout(() => this.water.ripple(x, z, 1.2), 160) }, ripple: (x, z, s) => { this.water.ripple(x, z, s); ev.ripple?.(x, z, s) }, heart: (p) => { this.spawnHeart(p); ev.heart?.(p) } }
 

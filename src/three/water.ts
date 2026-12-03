@@ -1,5 +1,7 @@
 import * as THREE from 'three'
-import { POND, RIVER, RIVER_W, height, pondLevel, waterLevel } from './terrain'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { rng } from './noise'
+import { POND, RIVER, RIVER_W, height, pondLevel, waterDepth, waterLevel } from './terrain'
 
 const N_RIPPLES = 8
 export interface Water { group: THREE.Group; ripple(x: number, z: number, strength?: number): void; update(t: number): void }
@@ -100,19 +102,63 @@ export function buildWater(sun: THREE.Vector3, horizon: THREE.Color, zenith: THR
     const m = new THREE.Mesh(g, riverMat); m.frustumCulled = false; m.renderOrder = 2; group.add(m)
   }
 
-  // lily pads
-  const pads = new THREE.InstancedMesh(new THREE.CircleGeometry(0.34, 10).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: '#5ea34a', side: THREE.DoubleSide }), 16)
-  const m4 = new THREE.Matrix4()
-  for (let i = 0; i < 16; i++) {
-    const a = i * 2.4, d = 3 + (i % 5) * 1.6
-    m4.compose(new THREE.Vector3(POND.x + Math.cos(a) * d, pondLevel + 0.03, POND.z + Math.sin(a) * d), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, i, 0)), new THREE.Vector3(0.8 + (i % 3) * 0.3, 1, 0.8 + (i % 3) * 0.3))
-    pads.setMatrixAt(i, m4)
-  }
-  group.add(pads)
+  group.add(buildLotusPond())
 
   return {
     group,
     ripple(x, z, strength = 1) { ripples[next].set(x, z, uniforms.uTime.value, strength); next = (next + 1) % N_RIPPLES },
     update(t) { uniforms.uTime.value = t },
   }
+}
+
+/** a lotus blossom: two rings of cupped petals around a golden seed pod (vertex colours; the instance colour tints it) */
+function lotusGeometry(open: number) {
+  const parts: THREE.BufferGeometry[] = [], col = (g: THREE.BufferGeometry, hex: string, tip?: string) => {
+    const a = new THREE.Color(hex), b = new THREE.Color(tip ?? hex), pos = g.attributes.position, c = new Float32Array(pos.count * 3)
+    g.computeBoundingBox(); const y0 = g.boundingBox!.min.y, y1 = g.boundingBox!.max.y
+    for (let i = 0; i < pos.count; i++) { const k = (pos.getY(i) - y0) / Math.max(1e-3, y1 - y0); const m = a.clone().lerp(b, k); c[i * 3] = m.r; c[i * 3 + 1] = m.g; c[i * 3 + 2] = m.b }
+    g.setAttribute('color', new THREE.BufferAttribute(c, 3)); parts.push(g.index ? g.toNonIndexed() : g)
+  }
+  const ring = (n: number, len: number, tilt: number, r0: number, phase: number, base: string, tip: string) => {
+    for (let k = 0; k < n; k++) {
+      const g = new THREE.SphereGeometry(1, 6, 4); g.scale(len * 0.42, len * 0.12, len); g.translate(0, 0, len * 0.9) // a petal lying along +z
+      g.rotateX(-tilt); g.translate(0, 0, r0); g.rotateY(phase + (k / n) * Math.PI * 2)
+      col(g, base, tip)
+    }
+  }
+  ring(9, 0.11, 0.35 + 0.25 * (1 - open), 0.02, 0, '#fbe3ec', '#ee7fa6')
+  ring(7, 0.09, 0.75 + 0.35 * (1 - open), 0.015, 0.4, '#fff3f6', '#f59cbc')
+  if (open > 0.5) col(new THREE.CylinderGeometry(0.03, 0.022, 0.035, 8).translate(0, 0.03, 0), '#e8c14d', '#f2d46b')
+  return mergeGeometries(parts)!
+}
+
+/** Lily pads and lotus flowers scattered over the pond (fixed seed, so both partners see the same pond). */
+function buildLotusPond() {
+  const g = new THREE.Group(), R = rng(31), spots: { x: number; z: number; r: number }[] = []
+  for (let i = 0; i < 900 && spots.length < 48; i++) {
+    const a = R() * Math.PI * 2, d = Math.sqrt(R()) * POND.r * 1.15, x = POND.x + Math.cos(a) * d, z = POND.z + Math.sin(a) * d
+    if (waterLevel(x, z) !== pondLevel || waterDepth(x, z) < 0.3) continue // open pond water only, not the river mouth or the shallows
+    const r = 0.26 + R() * 0.2
+    if (spots.some((s) => (s.x - x) ** 2 + (s.z - z) ** 2 < (s.r + r + 0.08) ** 2)) continue
+    spots.push({ x, z, r })
+  }
+  // pads: a disc with a notch cut in, in a few greens
+  const padGeo = new THREE.CircleGeometry(1, 14, 0.25, Math.PI * 2 - 0.5).rotateX(-Math.PI / 2)
+  const pads = new THREE.InstancedMesh(padGeo, new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }), spots.length)
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), s3 = new THREE.Vector3(), C = new THREE.Color()
+  const blooms: { x: number; z: number; s: number; open: boolean; c: string }[] = []
+  spots.forEach((s, i) => {
+    m4.compose(p.set(s.x, pondLevel + 0.03, s.z), q.setFromEuler(e.set(0, R() * 6.28, 0)), s3.set(s.r, 1, s.r)); pads.setMatrixAt(i, m4)
+    pads.setColorAt(i, C.set(['#5ea34a', '#4f9440', '#6fae52'][i % 3]))
+    if (R() < 0.6) blooms.push({ x: s.x + (R() - 0.5) * s.r * 0.6, z: s.z + (R() - 0.5) * s.r * 0.6, s: 1.2 + R() * 0.6, open: R() < 0.75, c: R() < 0.7 ? '#ffffff' : R() < 0.5 ? '#ffe9f0' : '#ffd6e6' })
+  })
+  g.add(pads)
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })
+  for (const open of [true, false]) { // full blossoms, and closed buds
+    const list = blooms.filter((b) => b.open === open); if (!list.length) continue
+    const m = new THREE.InstancedMesh(lotusGeometry(open ? 1 : 0), mat, list.length)
+    list.forEach((b, i) => { m4.compose(p.set(b.x, pondLevel + 0.05, b.z), q.setFromEuler(e.set(0, R() * 6.28, 0)), s3.setScalar(b.s * (open ? 1 : 0.8))); m.setMatrixAt(i, m4); m.setColorAt(i, C.set(b.c)) })
+    g.add(m)
+  }
+  return g
 }

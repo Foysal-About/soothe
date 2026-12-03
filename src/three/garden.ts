@@ -1,9 +1,9 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { Ride } from './boat'
-import { G, GARDEN, gardenKind, gardenWorld, inHeart, type BenchSpot } from './landmarks'
+import { G, GARDEN, gardenKind, gardenLocal, gardenWorld, inHeart, inKeepClear, type BenchSpot } from './landmarks'
 import { rng } from './noise'
-import { height } from './terrain'
+import { PATHS, WORLD, height, pathDist, slope, waterLevel } from './terrain'
 import { windify, type Quality, type Solid } from './vegetation'
 
 const lambert = (o: THREE.MeshLambertMaterialParameters = {}) => new THREE.MeshLambertMaterial(o)
@@ -79,6 +79,55 @@ const ROSES = ['#c81d3a', '#e5486e', '#f7a1b5', '#ffd6dc', '#fff1dc', '#ff8a6b']
 const SPIRES = ['#d46fbf', '#6f8fe6', '#b07ee0', '#f08fb8']
 
 /** Everything in the flower garden. Deterministic (fixed seed), so both partners see the same beds. */
+/** a tulip: a green stem and two leaves, and a cup that takes the instance colour */
+let tulipGeo: { green: THREE.BufferGeometry; cup: THREE.BufferGeometry } | null = null
+function tulipGeometry() {
+  if (!tulipGeo) {
+    const stem = new THREE.CylinderGeometry(0.008, 0.011, 0.4, 3, 1, true); stem.translate(0, 0.2, 0)
+    const leaf = (a: number) => { const g = new THREE.SphereGeometry(0.06, 4, 3); g.scale(0.35, 2.2, 0.12); g.rotateZ(0.28 * a); g.translate(0.03 * a, 0.12, 0); return g }
+    const cup = new THREE.LatheGeometry([[0, 0], [0.045, 0.025], [0.05, 0.07], [0.036, 0.1]].map(([x, y]) => new THREE.Vector2(x, y)), 6); cup.translate(0, 0.39, 0)
+    tulipGeo = { green: merged([[stem, '#4f9a45'], [leaf(1), '#5aa24a'], [leaf(-1), '#5aa24a']]), cup }
+  }
+  return tulipGeo
+}
+
+/**
+ * Drifts of wild tulips across the meadow, a little way off the paths where you walk past them. Fixed seed, so both
+ * partners see the same patches. Returns the group and butterfly spots.
+ */
+export function buildTulipPatches(q: Quality, solids: Solid[]) {
+  const R = rng(19), group = new THREE.Group(), spots: THREE.Vector3[] = [], pts: [THREE.Vector3, string][] = []
+  const garden = (x: number, z: number) => { const l = gardenLocal(x, z); return Math.hypot(l.lx, l.lz) < G.entrance + 3 }
+  const ok = (x: number, z: number) => Math.hypot(x, z) < WORLD.walk - 4 && !inKeepClear(x, z) && !garden(x, z) && pathDist(x, z) > 1.4 && slope(x, z) < 0.35 &&
+    !(waterLevel(x, z) > height(x, z) - 0.4) && !solids.some((s) => (s.x - x) ** 2 + (s.z - z) ** 2 < (s.r + 0.4) ** 2)
+  const patches = Math.round(30 * Math.max(0.5, q.flowers))
+  for (let i = 0, made = 0; i < 2000 && made < patches; i++) {
+    // pick a point on a path, then step 3 to 14 m off it, so the patches line the walks
+    const path = PATHS[Math.floor(R() * PATHS.length)], [px, pz] = path[Math.floor(R() * path.length)]
+    const a = R() * Math.PI * 2, d = 3 + R() * 11, cx = px + Math.cos(a) * d, cz = pz + Math.sin(a) * d
+    if (!ok(cx, cz)) continue
+    made++
+    const main = TULIPS[Math.floor(R() * TULIPS.length)], n = 22 + Math.floor(R() * 26), rad = 1.0 + R() * 1.2
+    for (let k = 0; k < n; k++) {
+      const r = Math.sqrt(R()) * rad, b = R() * Math.PI * 2, x = cx + Math.cos(b) * r * 1.3, z = cz + Math.sin(b) * r
+      if (!ok(x, z)) continue
+      pts.push([new THREE.Vector3(x, height(x, z), z), R() < 0.85 ? main : TULIPS[Math.floor(R() * TULIPS.length)]])
+    }
+    spots.push(new THREE.Vector3(cx, height(cx, cz) + 0.5, cz))
+  }
+  const { green, cup } = tulipGeometry()
+  const tg = new THREE.InstancedMesh(green, windify(lambert({ vertexColors: true }), 0.18, 0.45), Math.max(1, pts.length))
+  const tc = new THREE.InstancedMesh(cup, windify(lambert({ side: THREE.DoubleSide }), 0.18, 0.45), Math.max(1, pts.length))
+  const m = new THREE.Matrix4(), qt = new THREE.Quaternion(), e = new THREE.Euler(), s3 = new THREE.Vector3(), C = new THREE.Color()
+  pts.forEach(([p, c], i) => {
+    const s = 1.0 + R() * 0.4; qt.setFromEuler(e.set((R() - 0.5) * 0.2, R() * 6.28, (R() - 0.5) * 0.2)); m.compose(p, qt, s3.set(s, s, s))
+    tg.setMatrixAt(i, m); tc.setMatrixAt(i, m); tc.setColorAt(i, C.set(c).offsetHSL(0, 0, (R() - 0.5) * 0.06))
+  })
+  tg.count = tc.count = pts.length
+  for (const mesh of [tg, tc]) { mesh.receiveShadow = true; mesh.computeBoundingSphere(); group.add(mesh) }
+  return { group, spots }
+}
+
 export function buildGarden(q: Quality) {
   const group = new THREE.Group(), R = rng(7), solids: Solid[] = [], spots: THREE.Vector3[] = []
   const dens = Math.max(0.45, Math.min(1, q.flowers)), mm = new THREE.Matrix4(), qt = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3()
@@ -128,11 +177,7 @@ export function buildGarden(q: Quality) {
     if (colour) m.setColorAt(i, C.set(colour).offsetHSL(0, 0, (R() - 0.5) * 0.06))
   }
 
-  // tulips: a green stem and two leaves, and a cup that takes the instance colour
-  const stem = new THREE.CylinderGeometry(0.008, 0.011, 0.4, 3, 1, true); stem.translate(0, 0.2, 0)
-  const leaf = (a: number) => { const g = new THREE.SphereGeometry(0.06, 4, 3); g.scale(0.35, 2.2, 0.12); g.rotateZ(0.28 * a); g.translate(0.03 * a, 0.12, 0); return g }
-  const tulipGreen = merged([[stem, '#4f9a45'], [leaf(1), '#5aa24a'], [leaf(-1), '#5aa24a']])
-  const cup = new THREE.LatheGeometry([[0, 0], [0.045, 0.025], [0.05, 0.07], [0.036, 0.1]].map(([x, y]) => new THREE.Vector2(x, y)), 6); cup.translate(0, 0.39, 0)
+  const { green: tulipGreen, cup } = tulipGeometry()
   const tg = inst(tulipGreen, windify(lambert({ vertexColors: true }), 0.18, 0.45), tulips.length)
   const tc = inst(cup, windify(lambert({ side: THREE.DoubleSide }), 0.18, 0.45), tulips.length)
   tulips.forEach(([x, z, c], i) => { const s = 0.85 + R() * 0.35, yaw = R() * 6.28, p = at(x, z); place(tg, i, p, yaw, s, 0.2); tg.getMatrixAt(i, mm); tc.setMatrixAt(i, mm); tc.setColorAt(i, C.set(c).offsetHSL(0, 0, (R() - 0.5) * 0.06)); if (i % 9 === 0) spots.push(p.clone().setY(p.y + 0.5)) })
