@@ -6,6 +6,7 @@ import type { AvatarFrame } from '../character/rig'
 import { gait } from '../character/gait'
 import type { Swing } from './swing'
 import type { Boat, Ride } from './boat'
+import type { Car } from './car'
 import { applySwingLegs } from '../character/pose'
 
 type Task =
@@ -68,10 +69,11 @@ export class Controller {
   legLen = 0.472 // metres; set from the rig so strides match the ground speed
   emoteSeq = 0
   moving = false; manual = false; inWater = false
-  swing: Swing | null = null; boat: Boat | null = null; seat: { slot: number; ride: Ride } | null = null; tilt = 0
+  swing: Swing | null = null; boat: Boat | null = null; car: Car | null = null; seat: { slot: number; ride: Ride } | null = null; tilt = 0
   get onSwing() { return !!this.seat && this.seat.ride === this.swing }
   get inBoat() { return !!this.seat && this.seat.ride === this.boat }
-  get onBench() { return !!this.seat && !this.onSwing && !this.inBoat }
+  get inCar() { return !!this.seat && this.seat.ride === this.car }
+  get onBench() { return !!this.seat && !this.onSwing && !this.inBoat && !this.inCar }
   private from = new THREE.Vector3(); private to = new THREE.Vector3(); private move = new THREE.Vector3()
   swimming = false; swimW = 0; swimCycle = 0; private swimSpeed = 0
   private idle = 0; private idleLimit = 7; private msgAt = 18; private lastMsg = -1
@@ -170,6 +172,7 @@ export class Controller {
   /** step off whatever we are sitting on (swing or boat) */
   leaveSeat() {
     if (!this.seat) return
+    if (this.seat.ride === this.car && this.car!.speed > 2.5) return // no stepping out of a moving car
     const { slot, ride } = this.seat; this.seat = null; this.emote = null
     this.cur = { k: 'dismount', slot, ride }; this.start(this.cur)
   }
@@ -191,6 +194,14 @@ export class Controller {
     if (this.swimming || b.distTo(this.pos.x, this.pos.z) < 3.4) { this.queue.push({ k: 'mount', slot, ride: b }); return }
     const p = b.standPoint(slot, new THREE.Vector3())
     this.queue.push({ k: 'post', p: 'stand' }, { k: 'walk', x: p.x, z: p.z, r: 0.5 }, { k: 'mount', slot, ride: b })
+  }
+
+  /* ---- car ---- */
+  /** walk to the door and get in: the driver's seat is slot 0, the passenger's is slot 1 */
+  boardCar(slot: number) {
+    const c = this.car; if (!c || this.swimming) return
+    this.cancel(); const p = c.standPoint(slot, new THREE.Vector3())
+    this.queue.push({ k: 'post', p: 'stand' }, { k: 'walk', x: p.x, z: p.z, r: 0.45 }, { k: 'mount', slot, ride: c })
   }
 
   /* ---- together ---- */
@@ -525,7 +536,7 @@ export class Controller {
     const c = this.cur, tw = c && (c.k === 'mount' || c.k === 'dismount') ? c : null
     const sw = tw ? tw.ride : this.seat!.ride, hd = this.legLen / 2, ease = (x: number) => x * x * (3 - 2 * x)
     this.speed = 0; this.vx = this.vz = 0; this.moving = false; this.walkW *= Math.exp(-dt * 8); this.gaitSpeed = 0; this.manual = mag > 0.12; this.idle = 0
-    if (tw?.k !== 'dismount') { this.faceYaw = sw.yaw; this.yaw += angDiff(this.yaw, sw.yaw) * (1 - Math.exp(-dt * 6)) }
+    if (tw?.k !== 'dismount') { this.faceYaw = sw.yaw; this.yaw = sw.rigid && !tw ? sw.yaw : this.yaw + angDiff(this.yaw, sw.yaw) * (1 - Math.exp(-dt * 6)) }
     else this.yaw += angDiff(this.yaw, this.faceYaw) * (1 - Math.exp(-dt * 6))
     if (tw) {
       this.tt += dt
@@ -539,7 +550,7 @@ export class Controller {
       }
     } else if (this.seat) {
       sw.rootPos(this.seat.slot, hd, this.pos); this.tilt = sw.angle
-      if (mag > 0.5 && sw !== this.boat) this.leaveSeat() // in the boat the stick rows instead
+      if (mag > 0.5 && sw !== this.boat && sw !== this.car) this.leaveSeat() // in the boat the stick rows, in the car it drives
     }
     if (this.emote) { this.emote.t += dt; if (this.emote.t >= this.emote.d) this.emote = null }
   }

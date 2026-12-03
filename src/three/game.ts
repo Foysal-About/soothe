@@ -5,14 +5,16 @@ import type { Multiplayer } from './multiplayer'
 import { Controller, type Events } from './controller'
 import { POSTURES } from '../character/pose'
 import { HORIZON, SUN_DIR, ZENITH, buildSky } from './sky'
-import { POND, RIVER_W, buildTerrain, height, riverAt, waterDepth, waterLevel } from './terrain'
+import { LAKES, POND, ROADS, RIVER_W, WORLD, buildTerrain, height, riverAt, waterDepth, waterLevel } from './terrain'
 import { buildVegetation, windU, type Quality, type Solid } from './vegetation'
 import { buildWater } from './water'
 import { Swing } from './swing'
 import { Boat } from './boat'
+import { Car, carEnvironment } from './car'
+import { buildWorldProps } from './world'
 import { Flock } from './sheep'
 import { Bench, buildGarden, buildTulipPatches } from './garden'
-import { BENCHES, COTTAGE, cottageWorld, inCottage } from './landmarks'
+import { BENCHES, CAR_SPOT, COTTAGE, cottageWorld, inCottage } from './landmarks'
 import { Cottage } from './cottage'
 import { Paapie } from './paapie'
 import { Ball } from './ball'
@@ -28,7 +30,8 @@ import { Picnic } from './picnic'
 
 const FOG = 0.0034
 /** metres from x,z to the nearest open water (pond or river), roughly; far away reads as 40 */
-const waterDist = (x: number, z: number) => { const r = riverAt(x, z); return Math.min(r ? Math.max(0, r.d - RIVER_W) : 40, Math.max(0, Math.hypot(x - POND.x, z - POND.z) - POND.r)) }
+const waterDist = (x: number, z: number) => { const r = riverAt(x, z); let d = Math.min(r ? Math.max(0, r.d - RIVER_W) : 40, Math.max(0, Math.hypot(x - POND.x, z - POND.z) - POND.r)); for (const L of LAKES) d = Math.min(d, Math.max(0, Math.hypot(x - L.x, z - L.z) - L.r * 1.2)); return d }
+const angDiff = (a: number, b: number) => Math.atan2(Math.sin(b - a), Math.cos(b - a))
 
 /** The world and its main loop: renderer, scene, lights, the player, the rides, and the per-frame update order. */
 export class Game {
@@ -40,6 +43,10 @@ export class Game {
   mp: Multiplayer | null = null
   readonly swing = new Swing()
   readonly boat = new Boat()
+  readonly car = new Car()
+  /** who simulates the car and sends where it is: whoever drove it last (nobody until someone does) */
+  carOwner: 'me' | 'remote' | 'none' = 'none'
+  private camBoost = 0; private lastLook = 0; private fovX = 0; private baseFov = 58
   readonly flock = new Flock()
   readonly picnic = new Picnic()
   paapie!: Paapie
@@ -56,14 +63,15 @@ export class Game {
   readonly benches = BENCHES.map((b, i) => new Bench(b, [
     'The roses are out. Stay as long as you like.', 'A quiet corner, all in bloom.', 'Breathe in. Everything here is flowering.',
     'Watch the water for a while.', 'Let the river do the moving.', 'The whole meadow, all at once. Take your time.',
-    'The porch light is on. Stay a while.', 'Warm, and the fire is right there.', 'Soft blankets, and nowhere to be.'][i] ?? 'Sit a while. Nothing needs doing.'))
+    'The porch light is on. Stay a while.', 'Warm, and the fire is right there.', 'Soft blankets, and nowhere to be.',
+    'The sun sets right over there. Stay for it.', 'The sun comes up over everything from here.', 'On a clear night, the whole sky.', 'The lake is still. Unpack the basket whenever.', 'Mirror-flat water. Nothing needs doing.', 'Clover as far as you can see.', 'Bluebells all around. Breathe slowly.'][i] ?? 'Sit a while. Nothing needs doing.'))
   readonly input: Input
   readonly cam: OrbitCamera
   private soundT = 0
   private terrainGeo: THREE.BufferGeometry
   private mapImg: HTMLCanvasElement | null = null
   /** the painted world for the minimap, made on first use */
-  get mapImage() { return (this.mapImg ??= bakeMap(this.terrainGeo, this.veg.solids, this.lowQuality ? 384 : 512)) }
+  get mapImage() { return (this.mapImg ??= bakeMap(this.terrainGeo, this.veg.solids, this.lowQuality ? 512 : 768)) }
   /** everything the minimap draws, read once per frame */
   mapView() {
     const r = this.mp?.remote
@@ -71,6 +79,7 @@ export class Game {
       x: this.ctl.pos.x, z: this.ctl.pos.z, yaw: this.ctl.yaw, look: this.cam.camYaw,
       partner: r && r.rig.root.visible ? { x: r.pos.x, z: r.pos.z, name: r.member.display, here: r.status === 'online' } : null,
       boat: { x: this.boat.group.position.x, z: this.boat.group.position.z, yaw: this.boat.yaw },
+      car: { x: this.car.x, z: this.car.z, yaw: this.car.yaw }, driving: this.ctl.inCar,
       sheep: this.flock.group.children.map((c) => c.position),
     }
   }
@@ -102,13 +111,17 @@ export class Game {
     this.scene.background = HORIZON
 
     this.sky = buildSky(); this.scene.add(this.sky.group)
-    const terrain = new THREE.Mesh(buildTerrain(mobile ? 200 : 280), new THREE.MeshLambertMaterial({ vertexColors: true }))
+    const terrain = new THREE.Mesh(buildTerrain(mobile ? 240 : 340), new THREE.MeshLambertMaterial({ vertexColors: true }))
     this.terrainGeo = terrain.geometry
     terrain.receiveShadow = true; this.scene.add(terrain)
     this.veg = buildVegetation(q); this.scene.add(this.veg.group)
     // the real plant models arrive a moment later and replace the low-poly stand-ins near the player
     loadNature().then((A) => { if (!this.disposed) this.veg.nature = buildNature(this.veg, A, q, mobile) }).catch((e) => console.warn('nature models failed to load', e))
     this.water = buildWater(SUN_DIR, HORIZON, ZENITH, FOG); this.scene.add(this.water.group)
+    this.scene.add(buildWorldProps(mobile).group, this.car.group, this.car.effects)
+    this.car.setEnvironment(carEnvironment(this.renderer, SUN_DIR))
+    this.car.onSplash = (x, z, s) => this.water.ripple(x, z, s)
+    this.car.onBump = (s) => sound.thump(s)
     this.scene.add(this.avatar.root, this.swing.group, this.boat.group, this.boat.dock, this.flock.group)
 
     this.scene.add(this.hemi, this.picnic.group)
@@ -139,7 +152,7 @@ export class Game {
     }
      this.veg.flowerSpots.push(...this.cottage.spots)
     const tulips = buildTulipPatches(q, this.veg.solids); this.scene.add(tulips.group); this.veg.flowerSpots.push(...tulips.spots) // and the wild tulips
-    this.ctl.solids = [...this.veg.solids, this.swing.solid, ...garden.solids, ...this.benches.flatMap((b) => b.solids), ...this.cottage.solids]; this.paapie.solids = this.ctl.solids; this.paapie.onHeart = (p) => this.ambient.spawnHeart(p); this.ctl.swing = this.swing; this.ctl.boat = this.boat; this.ctl.bigTrees = this.veg.bigTrees
+    this.ctl.solids = [...this.veg.solids, this.swing.solid, ...garden.solids, ...this.benches.flatMap((b) => b.solids), ...this.cottage.solids]; this.paapie.solids = this.ctl.solids; this.paapie.onHeart = (p) => this.ambient.spawnHeart(p); this.ctl.swing = this.swing; this.ctl.boat = this.boat; this.ctl.car = this.car; this.car.solids = this.ctl.solids; this.parkCar(); this.ctl.bigTrees = this.veg.bigTrees
     this.ctl.ev = { ...ev, splash: (x, z) => { this.water.ripple(x, z, 1.8); setTimeout(() => this.water.ripple(x, z, 1.2), 160) }, ripple: (x, z, s) => { this.water.ripple(x, z, s); ev.ripple?.(x, z, s) }, heart: (p) => { this.spawnHeart(p); ev.heart?.(p) } }
 
     this.boat.onWake = (x, z, s) => this.water.ripple(x, z, s)
@@ -148,7 +161,7 @@ export class Game {
       sound.baa(Math.hypot(x - this.ctl.pos.x, z - this.ctl.pos.z), (dx * -Math.cos(yaw) + dz * Math.sin(yaw)) / d)
     }
 
-    this.input = new Input(canvas, { rotate: (dx, dy) => this.cam.rotate(dx, dy), zoom: (dy) => this.cam.zoom(dy), click: (e) => this.click(e), wave: () => this.ctl.wave(), fly: () => this.toggleFlight() })
+    this.input = new Input(canvas, { rotate: (dx, dy) => { this.lastLook = performance.now(); this.cam.rotate(dx, dy) }, horn: () => this.horn(), zoom: (dy) => this.cam.zoom(dy), click: (e) => this.click(e), wave: () => this.ctl.wave(), fly: () => this.toggleFlight() })
     this.unsub = onSettings(() => { const s = getSettings(); if (s.quality !== this.qual) this.applyQuality(); this.atmo.set(s.sky, s.rain) })
     this.ro.observe(canvas)
     this.applyQuality()
@@ -159,6 +172,7 @@ export class Game {
   private click(e: PointerEvent) {
     const r = this.canvas.getBoundingClientRect()
     this.ray.setFromCamera(this.ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), this.camera)
+    if (this.ctl.inCar) { if (e.pointerType === 'mouse' && !this.input.locked) this.canvas.requestPointerLock?.(); return }
     if (this.ray.intersectObject(this.avatar.root, true).length) return this.ctl.tap()
     // march along the ray to find where the tap meets the ground
     for (let d = 2; d < 120; d += 0.6) {
@@ -180,7 +194,7 @@ export class Game {
   reset() {
     this.mp?.dispose(); this.mp = null; this.picnic.clear()
     this.ball.hide(); this.aim.on = false; this.throwing = false; this.aimRing.visible = this.aimDots.visible = false; this.paapie.setAuthority(true)
-    this.setRig(new Avatar()); this.teleport(0, 0, 2.1)
+    this.setRig(new Avatar()); this.teleport(0, 0, 2.1); this.car.v = 0; this.carOwner = 'none'; this.parkCar(); sound.engine(0, 0, 0, 0)
     this.ctl.quiet = false; this.mySlot = 0
     this.input.hold(true)
     if (document.pointerLockElement) document.exitPointerLock()
@@ -192,7 +206,8 @@ export class Game {
     const a = w / h
     this.camera.aspect = a
     // phones: 70° across the long side in both orientations, so turning the phone keeps the same zoom and framing
-    this.camera.fov = this.lowQuality ? (a < 1 ? 70 : 2 * Math.atan(Math.tan(35 * Math.PI / 180) / a) * 180 / Math.PI) : a < 0.8 ? 70 : 58
+    this.baseFov = this.lowQuality ? (a < 1 ? 70 : 2 * Math.atan(Math.tan(35 * Math.PI / 180) / a) * 180 / Math.PI) : a < 0.8 ? 70 : 58
+    this.camera.fov = this.baseFov + this.fovX
     this.camera.updateProjectionMatrix()
     this.cam.dist = Math.max(this.cam.dist, this.lowQuality || a < 0.8 ? 6.4 : 5.4)
     this.frames = 0; this.frameT = 0 // a rotation or fullscreen hitch must not count toward the resolution drop
@@ -206,7 +221,7 @@ export class Game {
   }
   /** place the player instantly (used to restore the saved position) */
   /** wings on or off (the F key and the wing button) */
-  toggleFlight() { if (this.input.active && !this.rowing) this.ctl.toggleFlight() }
+  toggleFlight() { if (this.input.active && !this.rowing && !this.ctl.inCar) this.ctl.toggleFlight() }
   teleport(x: number, z: number, yaw: number, posture: 'stand' | 'crouch' | 'sit' | 'lie' = 'stand') {
     const c = this.ctl; c.endFlight(); c.cancel()
     c.pos.set(x, height(x, z), z); c.yaw = c.faceYaw = yaw; c.posture = posture; Object.assign(c.pose, POSTURES[posture])
@@ -274,7 +289,7 @@ export class Game {
     const c = this.ctl, cy = this.cam.camYaw, a = this.aim
     let dx = Math.sin(cy) * a.y - Math.cos(cy) * a.x, dz = Math.cos(cy) * a.y + Math.sin(cy) * a.x; const dl = Math.hypot(dx, dz) || 1; dx /= dl; dz /= dl
     let d = 3 + 11 * Math.min(1, Math.hypot(a.x, a.y))
-    for (let k = 0; k < 8; k++) { const x = c.pos.x + dx * d, z = c.pos.z + dz * d; if (waterDepth(x, z) < 0.1 && !inCottage(x, z) && Math.hypot(x, z) < 140) break; d *= 0.8 }
+    for (let k = 0; k < 8; k++) { const x = c.pos.x + dx * d, z = c.pos.z + dz * d; if (waterDepth(x, z) < 0.1 && !inCottage(x, z) && Math.hypot(x, z) < WORLD.walk + 2) break; d *= 0.8 }
     return out.set(c.pos.x + dx * d, 0, c.pos.z + dz * d)
   }
   /** the right hand of a body (a ball is held there); bodies without one get a spot in front of the chest */
@@ -288,6 +303,37 @@ export class Game {
   boatNear() { return this.boat.distTo(this.ctl.pos.x, this.ctl.pos.z) < 7 }
   boatBoard() { this.ctl.boardBoat(this.mySlot); this.mp?.sendNow() }
   boatLeave() { this.ctl.leaveSeat() }
+  /* ---- the car ---- */
+  /** parked on the spur road a few strides from the start, clear of any tree or rock */
+  parkCar() {
+    const road = ROADS[0]; let at = road[1]
+    for (let i = 1; i < 16; i++) { const p = road[i]; if (!this.ctl.solids.some((s) => Math.hypot(s.x - p[0], s.z - p[1]) < s.r + 3.4)) { at = p; break } }
+    const n = road[Math.min(road.length - 1, road.indexOf(at) + 3)]
+    this.car.place(at[0], at[1], Math.atan2(n[0] - at[0], n[1] - at[1]) || CAR_SPOT.yaw)
+  }
+  carNear() { return !this.ctl.seat && this.car.distTo(this.ctl.pos.x, this.ctl.pos.z) < 5.5 && this.ctl.posture === 'stand' }
+  /** the driver's seat if nobody has it, else the passenger's */
+  carBoard() {
+    const r = this.mp?.remote, slot = r?.carSeat === 1 ? 1 : 0
+    if (slot === 0) { this.carOwner = 'me'; this.car.v = 0 }
+    this.ctl.boardCar(slot); this.mp?.sendNow()
+  }
+  carLeave() {
+    if (this.car.speed > 2.2) { this.ctl.ev.message?.('Slow to a stop first.'); return }
+    this.ctl.leaveSeat(); this.mp?.sendNow()
+  }
+  get driving() { return this.ctl.inCar && this.ctl.seat!.slot === 0 }
+  toggleLights() { this.car.lights = !this.car.lights }
+  horn() {
+    if (!this.ctl.inCar) return
+    sound.horn(1); this.mp?.emit('horn')
+  }
+  /** the whole world hears the car: a quiet idle when someone sits at the wheel, louder the nearer you are */
+  private carSound() {
+    const r = this.mp?.remote, on = this.driving || r?.carSeat === 1, c = this.car
+    const d = Math.hypot(this.camera.position.x - c.x, this.camera.position.z - c.z)
+    sound.engine(on ? (this.ctl.inCar ? 1 : Math.max(0, 1 - d / 70) ** 2) : 0, c.rpm, c.load, c.speed)
+  }
   /** the lower bench rows; the other rider is carried along */
   get rowing() { const r = this.mp?.remote; return this.ctl.inBoat && !(r?.inBoat && r.boatSlot < this.ctl.seat!.slot) }
   swingPush() { this.swing.push(); this.mp?.emit('push') }
@@ -325,12 +371,23 @@ export class Game {
     const inBoat = this.ctl.inBoat // in the boat the keys row (W/S) and turn it around (A/D) instead of walking
     if (inBoat && this.rowing) this.boat.row(inp.y, inp.x)
     // the boat moves first, so whoever sits in it is placed on this frame's boat, not last frame's (no jitter at speed)
+    { // the car: simulated by whoever drove it last, followed by the other screen; it moves before anyone sitting in it is placed
+      const r = this.mp?.remote
+      if (this.driving) this.carOwner = 'me'
+      else if (r?.carSeat === 1) this.carOwner = 'remote'
+      if (this.driving && r?.carSeat === 1 && this.mySlot === 1) { this.carOwner = 'remote'; this.ctl.leaveSeat(); this.ctl.ev.message?.('Someone got to the wheel first.') }
+      const inCar = this.driving
+      this.car.night = this.nightK
+      this.car.update(dt, inCar ? { throttle: inp.y, steer: inp.x, handbrake: inp.lift > 0.5 } : null, this.carOwner !== 'remote')
+      this.carSound()
+    }
     this.mp?.update(dt)
     const rem = this.mp?.remote, rower = inBoat ? (this.rowing ? this.ctl.seat!.slot : rem?.boatSlot ?? 0) : rem?.inBoat ? rem.boatSlot : 0
     this.boat.rowSlot = rower
     this.boat.riders = (this.ctl.inBoat ? 1 : 0) + (this.mp?.remoteInBoat ? 1 : 0)
     this.boat.update(dt, t)
-    const frame = this.ctl.update(dt, inBoat ? { x: 0, y: 0, run: false } : inp, this.cam.camYaw)
+    const frame = this.ctl.update(dt, inBoat || this.ctl.inCar ? { x: 0, y: 0, run: false } : inp, this.cam.camYaw)
+    if (this.driving && this.ctl.posture === 'perch') frame.grips = this.car.grips // both hands on the wheel
     if (inBoat && this.rowing && this.ctl.posture === 'perch') frame.grips = this.boat.grips // the rower's hands are on the oars
     this.avatar.root.rotation.order = 'YXZ'
     this.avatar.root.position.copy(this.ctl.pos); this.avatar.root.rotation.y = this.ctl.yaw; this.avatar.root.rotation.x = this.ctl.tilt
@@ -367,6 +424,17 @@ export class Game {
     if (this.ctl.swimming) { const f = this.ctl.moving || this.ctl.speed > 0.3 ? 4 : 1.2; if (Math.floor(t * f) !== Math.floor((t - dt) * f)) this.water.ripple(this.ctl.pos.x, this.ctl.pos.z, f > 2 ? 0.9 : 0.5) }
     else if (this.ctl.inWater && this.ctl.moving && Math.floor(t * 3) !== Math.floor((t - dt) * 3)) this.water.ripple(this.ctl.pos.x, this.ctl.pos.z, 0.7)
 
+    { // chase camera: swings in behind the car when you are not looking around, pulls back and widens with speed
+      const inCar = this.ctl.inCar
+      this.camBoost += ((inCar ? 1 : 0) - this.camBoost) * (1 - Math.exp(-dt * 2.2)); this.cam.boost = this.camBoost
+      if (inCar && performance.now() - this.lastLook > 1600) {
+        const k = 1 - Math.exp(-dt * (0.9 + Math.min(1.6, this.car.speed / 10)))
+        this.cam.yaw += angDiff(this.cam.yaw, this.car.yaw + (this.car.v < -1 ? Math.PI : 0)) * k; this.cam.pitch += (0.24 - this.cam.pitch) * k * 0.7
+      }
+      const fovT = inCar ? Math.min(1, this.car.speed / 26) * 9 : 0
+      this.fovX += (fovT - this.fovX) * (1 - Math.exp(-dt * 3))
+      if (Math.abs(this.camera.fov - (this.baseFov + this.fovX)) > 0.02) { this.camera.fov = this.baseFov + this.fovX; this.camera.updateProjectionMatrix() }
+    }
     this.cam.update(dt, this.ctl.pos, this.ctl.posture, this.avatar.height, this.ctl.flyW)
 
     // sun + shadows follow the player

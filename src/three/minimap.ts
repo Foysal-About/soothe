@@ -1,11 +1,11 @@
 import * as THREE from 'three'
-import { BENCHES, COTTAGE, DOCK, GARDEN, PASTURE, SWING, gardenKind, gardenLocal } from './landmarks'
-import { WORLD, waterLevel } from './terrain'
+import { BENCHES, COTTAGE, DOCK, GARDEN, PASTURE, SCENIC, SWING, gardenKind, gardenLocal } from './landmarks'
+import { BRIDGES, ROADS, ROAD_W, WALKS, WORLD, gridIndex, waterLevel } from './terrain'
 
 const GARDEN_TINT: Record<number, string> = { 1: '#e6d8b4', 2: '#e889a8', 3: '#d8344c', 4: '#3b6f36' }
 
 /** world metres covered by the map image, centred on 0,0; +x is right, +z is down (north is -z) */
-export const MAP_SPAN = 320
+export const MAP_SPAN = 640
 
 /**
  * Paints the world once into a canvas, straight from the baked terrain mesh: its vertex colours (grass, paths,
@@ -13,13 +13,14 @@ export const MAP_SPAN = 320
  */
 export function bakeMap(geo: THREE.BufferGeometry, trees: { x: number; z: number; r: number }[], size = 512) {
   const pos = geo.attributes.position as THREE.BufferAttribute, col = geo.attributes.color as THREE.BufferAttribute
-  const n = Math.round(Math.sqrt(pos.count)), step = WORLD.size / (n - 1)
+  const n = Math.round(Math.sqrt(pos.count)), seg = n - 1
+  const gidx = new Int32Array(size); for (let i = 0; i < size; i++) gidx[i] = Math.min(n - 2, Math.max(1, Math.round(gridIndex((i / size - 0.5) * MAP_SPAN, seg)))) // the terrain grid is finer near the middle
   const c = document.createElement('canvas'); c.width = c.height = size
   const x = c.getContext('2d')!, img = x.createImageData(size, size), d = img.data
   const deep = new THREE.Color('#3f8fb8'), shallow = new THREE.Color('#8fd0d8'), tmp = new THREE.Color(), rgb = { r: 0, g: 0, b: 0 }
   for (let py = 0; py < size; py++) for (let px = 0; px < size; px++) {
     const wx = (px / size - 0.5) * MAP_SPAN, wz = (py / size - 0.5) * MAP_SPAN
-    const gi = Math.min(n - 2, Math.max(1, Math.round((wx + WORLD.size / 2) / step))), gj = Math.min(n - 2, Math.max(1, Math.round((wz + WORLD.size / 2) / step)))
+    const gi = gidx[px], gj = gidx[py]
     const k = gj * n + gi, h = pos.getY(k)
     tmp.setRGB(col.getX(k), col.getY(k), col.getZ(k), THREE.LinearSRGBColorSpace)
     const wl = waterLevel(wx, wz)
@@ -35,7 +36,18 @@ export function bakeMap(geo: THREE.BufferGeometry, trees: { x: number; z: number
     d[o] = Math.min(255, rgb.r * 255); d[o + 1] = Math.min(255, rgb.g * 255); d[o + 2] = Math.min(255, rgb.b * 255); d[o + 3] = 255
   }
   x.putImageData(img, 0, 0)
-  const px = (v: number) => (v / MAP_SPAN + 0.5) * size, scale = size / MAP_SPAN
+  const pxm = (v: number) => (v / MAP_SPAN + 0.5) * size, sc = size / MAP_SPAN
+  const px = pxm, scale = sc
+  x.lineCap = 'round'; x.lineJoin = 'round'
+  x.strokeStyle = 'rgba(205,184,138,.9)'; x.lineWidth = Math.max(1.2, 1.6 * sc); x.setLineDash([4 * sc, 3 * sc]) // footpaths
+  for (const w of WALKS) { x.beginPath(); w.forEach(([a, b], i) => (i ? x.lineTo(pxm(a), pxm(b)) : x.moveTo(pxm(a), pxm(b)))); x.stroke() }
+  x.setLineDash([])
+  for (const [col, wd] of [['#5e584c', 2 * ROAD_W + 1.6], ['#efe6cf', 2 * ROAD_W - 0.8]] as const) { // the roads, with a darker edge
+    x.strokeStyle = col; x.lineWidth = Math.max(2, wd * sc)
+    for (const r of ROADS) { x.beginPath(); r.forEach(([a, b], i) => (i ? x.lineTo(pxm(a), pxm(b)) : x.moveTo(pxm(a), pxm(b)))); x.stroke() }
+  }
+  x.strokeStyle = '#b98757'; x.lineWidth = Math.max(2, 2.6 * sc) // bridges
+  for (const b of BRIDGES) { x.beginPath(); x.moveTo(pxm(b.ax), pxm(b.az)); x.lineTo(pxm(b.bx), pxm(b.bz)); x.stroke() }
   x.fillStyle = 'rgba(38,84,48,.55)'
   for (const t of trees) { x.beginPath(); x.arc(px(t.x), px(t.z), Math.max(1.1, (t.r + 1.2) * scale), 0, 6.283); x.fill() }
   x.fillStyle = '#3f6e4b' // benches
@@ -53,4 +65,5 @@ export const PLACES = [
   { x: DOCK.x, z: DOCK.z, label: 'Jetty', icon: '⚓' },
   { x: PASTURE.x, z: PASTURE.z, label: 'Sheep', icon: '☁' },
   { x: GARDEN.x, z: GARDEN.z, label: 'Garden', icon: '✿' },
+  ...SCENIC.map((s) => ({ x: s.x, z: s.z, label: s.name.replace(' picnic', ''), icon: s.icon })),
 ]

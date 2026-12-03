@@ -36,7 +36,7 @@ export class RemotePlayer {
   pos = new THREE.Vector3(); yaw = 0
   private buf: { t: number; x: number; y: number; z: number; yaw: number }[] = []
   private pose: Pose = clone(POSTURES.stand); private vel = zeroPose(); private target: Pose = clone(POSTURES.stand)
-  private tgt = { po: 'stand' as NetState['po'], em: null as string | null, ed: 0, ei: -1, br: 0, sp: 0, run: 0, sg: 0, sa: 0, sv: 0, bt: 0, bp: 0, bv: 0, bd: 1, fl: 0, bl: 0 }
+  private tgt = { po: 'stand' as NetState['po'], em: null as string | null, ed: 0, ei: -1, br: 0, sp: 0, run: 0, sg: 0, sa: 0, sv: 0, bt: 0, bp: 0, bv: 0, bd: 1, fl: 0, bl: 0, ct: 0 }
   private emoteT = 99
   private walkW = 0; private phase = 0; private t = Math.random() * 10; private blink = new Blink()
   private label!: THREE.Sprite; private last = new THREE.Vector3()
@@ -47,8 +47,10 @@ export class RemotePlayer {
   get seated() { return this.tgt.sg > 0 && this.status === 'online' }
   get inBoat() { return this.tgt.bt > 0 && this.status === 'online' }
   get boatSlot() { return this.tgt.bt - 1 }
+  /** 0 not in the car, 1 at the wheel, 2 beside the driver */
+  get carSeat() { return this.tgt.ct > 0 && this.status === 'online' ? this.tgt.ct : 0 }
   /** sitting on something with no state of its own (a bench): the sent position already is the seat */
-  get perched() { return this.tgt.po === 'perch' && !this.tgt.sg && !this.tgt.bt && this.status === 'online' }
+  get perched() { return this.tgt.po === 'perch' && !this.tgt.sg && !this.tgt.bt && !this.tgt.ct && this.status === 'online' }
   private tilt = 0; private flyW = 0; private tmpV = new THREE.Vector3()
   private game: Game
   constructor(game: Game, member: Member) {
@@ -93,7 +95,11 @@ export class RemotePlayer {
     else this.buf.push({ t: now, x: s.x, y: s.y, z: s.z, yaw: s.yaw })
     while (this.buf.length > 30) this.buf.shift()
     if (s.ei !== this.tgt.ei) { this.emoteT = 0 }
-    Object.assign(this.tgt, { po: s.po, em: s.em, ed: s.ed, ei: s.ei, br: s.br, sp: s.sp, run: s.run, sg: s.sg, sa: s.sa, sv: s.sv, bt: s.bt, bp: s.bp, bv: s.bv, bd: s.bd, fl: s.fl ?? 0, bl: s.bl ?? 0 })
+    Object.assign(this.tgt, { po: s.po, em: s.em, ed: s.ed, ei: s.ei, br: s.br, sp: s.sp, run: s.run, sg: s.sg, sa: s.sa, sv: s.sv, bt: s.bt, bp: s.bp, bv: s.bv, bd: s.bd, fl: s.fl ?? 0, bl: s.bl ?? 0, ct: s.ct ?? 0 })
+    if (s.cx !== undefined && s.cz !== undefined && !this.game.driving) { // whoever runs the car says where it is
+      this.game.car.receive({ x: s.cx, z: s.cz, yaw: s.cw ?? 0, v: s.cv ?? 0, steer: s.cs ?? 0, brake: s.cb ?? 0 })
+      if (this.game.carOwner !== 'me' || s.ct === 1) this.game.carOwner = 'remote'
+    }
     this.member.state = s
   }
 
@@ -130,13 +136,15 @@ export class RemotePlayer {
     // the boat works the same way: the lower bench rows, the other screen follows where it says the boat is
     const myBench = ctl.inBoat ? ctl.seat : null
     if (inBoat && (!myBench || this.tgt.bt - 1 < myBench.slot)) boat.follow(this.tgt.bp, this.tgt.bv, this.tgt.bd, dt, this.tgt.bl)
-    const flying = this.tgt.fl === 1 && !seated && !inBoat && !this.perched && this.status === 'online'
-    if (seated) { sw.rootPos(this.tgt.sg - 1, this.rig.legLen / 2, this.tmpV); this.pos.copy(this.tmpV); this.yaw = sw.yaw; this.tilt = sw.angle }
+    const car = this.game.car, inCar = this.carSeat > 0
+    const flying = this.tgt.fl === 1 && !seated && !inBoat && !inCar && !this.perched && this.status === 'online'
+    if (inCar) { car.rootPos(this.carSeat - 1, this.rig.legLen / 2, this.tmpV); this.pos.copy(this.tmpV); this.yaw = car.yaw; this.tilt = car.angle }
+    else if (seated) { sw.rootPos(this.tgt.sg - 1, this.rig.legLen / 2, this.tmpV); this.pos.copy(this.tmpV); this.yaw = sw.yaw; this.tilt = sw.angle }
     else if (inBoat) { boat.rootPos(this.tgt.bt - 1, this.rig.legLen / 2, this.tmpV); this.pos.copy(this.tmpV); this.yaw = boat.yaw; this.tilt = boat.angle }
     else if (flying) this.tilt += (Math.min(1.4, 0.3 + 1.0 * Math.min(1, this.tgt.sp / 9)) - this.tilt) * (1 - Math.exp(-dt * 5))
     else this.tilt *= Math.exp(-dt * 8)
     this.flyW += ((flying ? 1 : 0) - this.flyW) * (1 - Math.exp(-dt * 3.5)); if (this.flyW < 0.003) this.flyW = 0
-    const sitting = seated || inBoat || this.perched
+    const sitting = seated || inBoat || inCar || this.perched
     if (!sitting) this.pos.y = this.pos.y * 0.5 + Math.max(this.pos.y, groundY(this.pos.x, this.pos.z)) * 0.5 // never sink into the hills
     const sp0 = Math.hypot(this.pos.x - this.last.x, this.pos.z - this.last.z) / Math.max(dt, 1e-4)
     this.rev = (this.pos.x - this.last.x) * Math.sin(this.yaw) + (this.pos.z - this.last.z) * Math.cos(this.yaw) < -1e-4 && sp0 > 0.3; this.last.copy(this.pos)
@@ -171,7 +179,7 @@ export class RemotePlayer {
     this.rig.apply({
       p: this.pose, walkW: this.walkW, phase: this.phase, run: this.walkW * run, speed: flying ? 0 : this.gs, swim: this.swimW, swimCycle: this.swimCycle, swimSpeed: this.swimSpeed, t: this.t, blink: this.blink.value,
       idleBreath: Math.sin(this.t * (this.breath > 0 ? 0.6 : 1.7)) * 0.5 + 0.5,
-      lookYaw: 0, lookPitch: 0, turnLean: 0, speedLean: Math.min(1, sp / 4), fly: this.flyW, grips: inBoat && (!myBench || this.tgt.bt - 1 < myBench.slot) ? boat.grips : null,
+      lookYaw: 0, lookPitch: 0, turnLean: 0, speedLean: Math.min(1, sp / 4), fly: this.flyW, grips: inCar && this.carSeat === 1 ? car.grips : inBoat && (!myBench || this.tgt.bt - 1 < myBench.slot) ? boat.grips : null,
       dt, post, rev: this.rev, emote: this.tgt.em && this.emoteT < this.tgt.ed ? { n: this.tgt.em, t: this.emoteT, d: this.tgt.ed } : null,
     })
     this.label.position.set(this.pos.x, this.rig.headWorld.y + 0.38, this.pos.z); this.label.visible = this.rig.root.visible
@@ -240,6 +248,7 @@ export class Multiplayer {
       setTimeout(() => { this.game.flyFlower(from, this.ownHead()); this.game.ctl.delight() }, 800)
       this.onNote?.(`${this.name} gave you a flower`)
     }
+    else if (n === 'horn') { const far = Math.hypot(this.game.camera.position.x - r.pos.x, this.game.camera.position.z - r.pos.z); sound.horn(Math.max(0.15, 1 - far / 90)) }
     else if (n === 'pet') { this.game.paapie.pet(2.6); this.game.spawnHeart(this.game.paapie.headPos()) }
     else if (n === 'whistle') { // they whistled: we hear it, and Paapie (if this screen runs it) answers them
       const far = Math.hypot(this.game.ctl.pos.x - r.pos.x, this.game.ctl.pos.z - r.pos.z)
@@ -262,12 +271,20 @@ export class Multiplayer {
     if (this.net.status !== 'online') return // never overwrite the saved position before the server has said hello
     const c = this.game.ctl
     this.sendAcc += dt
-    const sg = c.onSwing ? c.seat!.slot + 1 : 0, bt = c.inBoat ? c.seat!.slot + 1 : 0, b = this.game.boat
-    const key = `${sg}|${bt}|${c.flying ? 1 : 0}|${c.posture}|${c.emote?.n ?? ''}|${c.emoteSeq}|${c.breathing ? 1 : 0}`
+    const sg = c.onSwing ? c.seat!.slot + 1 : 0, bt = c.inBoat ? c.seat!.slot + 1 : 0, b = this.game.boat, ct = c.inCar ? c.seat!.slot + 1 : 0, car = this.game.car
+    const key = `${sg}|${bt}|${ct}|${c.flying ? 1 : 0}|${c.posture}|${c.emote?.n ?? ''}|${c.emoteSeq}|${c.breathing ? 1 : 0}`
     if (this.sendAcc >= 1 / 15 || key !== this.lastKey) { // 15 Hz, plus instantly on any posture/emote change
       this.sendAcc = 0; this.lastKey = key
-      this.net.send({ t: 's', s: { x: c.pos.x, y: c.pos.y, z: c.pos.z, yaw: c.yaw, sp: c.speed, run: c.run, po: c.posture, em: c.emote?.n ?? null, ed: c.emote?.d ?? 0, ei: c.emoteSeq, br: c.breathing ? 1 : 0, sg, sa: sg ? c.swing!.angle : 0, sv: sg ? c.swing!.vel : 0, bt, bp: b.p, bv: b.v, bd: b.dir, bl: b.lat, fl: c.flying ? 1 : 0, ...this.game.paapie.payload(performance.now() / 1000) } })
+      this.net.send({ t: 's', s: { x: c.pos.x, y: c.pos.y, z: c.pos.z, yaw: c.yaw, sp: c.speed, run: c.run, po: c.posture, em: c.emote?.n ?? null, ed: c.emote?.d ?? 0, ei: c.emoteSeq, br: c.breathing ? 1 : 0, sg, sa: sg ? c.swing!.angle : 0, sv: sg ? c.swing!.vel : 0, bt, bp: b.p, bv: b.v, bd: b.dir, bl: b.lat, fl: c.flying ? 1 : 0, ...this.carFields(ct, car), ...this.game.paapie.payload(performance.now() / 1000) } })
     }
+  }
+
+  private carTick = 0
+  /** the car goes out only from whoever runs it: every message while it is being driven, once a second while it is parked */
+  private carFields(ct: number, car: Game['car']) {
+    if (this.game.carOwner !== 'me') return ct ? { ct } : {}
+    if (!(this.game.driving || this.carTick++ % 15 === 0)) return ct ? { ct } : {}
+    return { ct, cx: car.x, cz: car.z, cw: car.yaw, cv: car.v, cs: car.steer, cb: car.brake > 0.5 ? 1 : 0 }
   }
 
   /* ---- couple actions ---- */

@@ -1,8 +1,9 @@
-import { inKeepClear, noGrass } from './landmarks'
+import { inKeepClear, inKeepClearAll, noGrass } from './landmarks'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { fbm, mix, rng, smoothstep } from './noise'
-import { HILLS, POND, WORLD, height, pathDist, slope, waterDepth, waterLevel } from './terrain'
+import { HILLS, CORE, WORLD, anyPathDist, deckAt, fieldK, forestK, height, pathDist, roadDist, slope, waterDepth, waterLevel, LAKES } from './terrain'
+import { POND, FIELDS, ROADS } from './terrain'
 
 export interface Solid { x: number; z: number; r: number }
 export interface Quality { grass: number; trees: number; flowers: number; grassFar: number }
@@ -119,7 +120,7 @@ export function buildVegetation(q: Quality): Vegetation {
   const place = (n: number, test: (x: number, z: number) => boolean, tries = 12) => {
     const out: { x: number; z: number; y: number }[] = []
     for (let i = 0; i < n * tries && out.length < n; i++) {
-      const a = R() * Math.PI * 2, d = Math.sqrt(R()) * WORLD.walk * 1.02, x = Math.cos(a) * d, z = Math.sin(a) * d
+      const a = R() * Math.PI * 2, d = Math.sqrt(R()) * CORE * 1.02, x = Math.cos(a) * d, z = Math.sin(a) * d
       if (!inKeepClear(x, z) && test(x, z)) out.push({ x, z, y: height(x, z) })
     }
     return out
@@ -144,10 +145,11 @@ export function buildVegetation(q: Quality): Vegetation {
   const total = Math.round(520 * q.trees)
   const spots = place(total, (x, z) => free(x, z) && fbm(x * 0.012 + 5, z * 0.012 + 9, 3) > 0.46 - 0.12 * smoothstep(60, 130, Math.hypot(x, z)) && Math.hypot(x - 0, z - 0) > 12)
   let idx = 0
+  const kindMats: { cm: THREE.Material; tm: THREE.Material }[] = []
   for (const k of kinds) {
     const n = Math.round(spots.length * k.share), list = spots.slice(idx, idx + n); idx += n
     const cm = lambert({ vertexColors: true, flatShading: true }), tm = lambert({ color: k.tc })
-    windify(cm, k.amp, k.top); windify(tm, k.amp * 0.15, 4)
+    windify(cm, k.amp, k.top); windify(tm, k.amp * 0.15, 4); kindMats.push({ cm, tm })
     const canopy = new THREE.InstancedMesh(k.canopy, cm, list.length), tr = new THREE.InstancedMesh(k.trunk, tm, list.length)
     const m = new THREE.Matrix4(), c = new THREE.Color()
     list.forEach((s, i) => {
@@ -196,7 +198,7 @@ export function buildVegetation(q: Quality): Vegetation {
   /* ------------ flowers, one mesh per colour ------------ */
   const flowerSpots: THREE.Vector3[] = []
   const flowerCols = ['#fff6e6', '#ff8fb8', '#8fd3ff', '#ffd84a', '#c9a6ff']
-  const fl = place(Math.round(3600 * q.flowers), (x, z) => free(x, z) && fbm(x * 0.05 + 99, z * 0.05, 2) > 0.5 && Math.hypot(x, z) < WORLD.walk - 8, 6)
+  const fl = place(Math.round(3600 * q.flowers), (x, z) => free(x, z) && fbm(x * 0.05 + 99, z * 0.05, 2) > 0.5 && Math.hypot(x, z) < CORE - 8, 6).filter((s) => roadDist(s.x, s.z) > 4.2)
   flowerCols.forEach((hex, ci) => {
     const stem = new THREE.CylinderGeometry(0.008, 0.012, 0.36, 4); stem.translate(0, 0.18, 0); paint(stem, () => col('#4f9a45'))
     const petals = [0, 1, 2, 3, 4].map((k) => { const g = new THREE.SphereGeometry(0.045, 5, 4); g.scale(1, 0.45, 1); g.translate(Math.cos((k / 5) * 6.283) * 0.05, 0.37, Math.sin((k / 5) * 6.283) * 0.05); return g })
@@ -208,6 +210,94 @@ export function buildVegetation(q: Quality): Vegetation {
     mine.forEach((s, i) => { const sc = 0.8 + R() * 0.9; mm.compose(new THREE.Vector3(s.x, s.y, s.z), new THREE.Quaternion().setFromEuler(new THREE.Euler((R() - 0.5) * 0.3, R() * 6.28, (R() - 0.5) * 0.3)), new THREE.Vector3(sc, sc, sc)); mesh.setMatrixAt(i, mm); if (R() < 0.12) flowerSpots.push(new THREE.Vector3(s.x, s.y + 0.4, s.z)) })
     chunk(mesh, group)
   })
+
+  { // the spur road crosses the old meadow: whatever grew on it is taken away (positions of everything else stay as they were)
+    const ZERO = new THREE.Matrix4().makeScale(0, 0, 0), onRoad = (o: { x: number; z: number }) => roadDist(o.x, o.z) < 5.2
+    for (const list of [treeSpots, bushSpots, rockSpots]) for (let i = list.length - 1; i >= 0; i--) {
+      if (!onRoad(list[i])) continue
+      for (const p of list[i].proxies) { p.mesh.setMatrixAt(p.i, ZERO); p.mesh.instanceMatrix.needsUpdate = true }
+      list.splice(i, 1)
+    }
+    for (const arr of [solids, bigTrees, canopies]) for (let i = arr.length - 1; i >= 0; i--) if (onRoad(arr[i])) arr.splice(i, 1)
+  }
+  /* ------------ the countryside beyond the old meadow: woods, lone trees, rocks, bushes, lake reeds, flower fields, roadside flowers ------------ */
+  const R2 = rng(4321), W = WORLD.walk
+  const placeOut = (n: number, test: (x: number, z: number) => boolean, tries = 30) => {
+    const out: { x: number; z: number; y: number }[] = []
+    for (let i = 0; i < n * tries && out.length < n; i++) {
+      const a = R2() * Math.PI * 2, d = Math.sqrt(CORE * CORE * 0.92 + R2() * (W * W - CORE * CORE * 0.92)), x = Math.cos(a) * d, z = Math.sin(a) * d
+      if (Math.hypot(x, z) > CORE * 0.97 && !inKeepClearAll(x, z) && test(x, z)) out.push({ x, z, y: height(x, z) })
+    }
+    return out
+  }
+  const outerFree = (x: number, z: number) => anyPathDist(x, z) > 2.6 && roadDist(x, z) > 6.5 && !nearWater(x, z, 0.9) && slope(x, z) < 0.55 && deckAt(x, z) === -Infinity
+  {
+    const outTrees = placeOut(Math.round(1500 * q.trees), (x, z) => outerFree(x, z) && R2() < (0.04 + 0.96 * Math.pow(forestK(x, z), 0.7)) * (1 - 0.9 * fieldK(x, z)))
+    let at = 0
+    kinds.forEach((k, ki) => {
+      const n = ki === kinds.length - 1 ? outTrees.length - at : Math.round(outTrees.length * k.share), list = outTrees.slice(at, at + n); at += n
+      if (!list.length) return
+      const canopy = new THREE.InstancedMesh(k.canopy, kindMats[ki].cm, list.length), tr = new THREE.InstancedMesh(k.trunk, kindMats[ki].tm, list.length)
+      const m = new THREE.Matrix4(), c = new THREE.Color()
+      list.forEach((s, i) => {
+        const sc = 0.8 + R2() * 1.0 + (R2() > 0.9 ? 0.8 : 0), rot = R2() * 6.28
+        m.compose(new THREE.Vector3(s.x, s.y - 0.1, s.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rot, 0)), new THREE.Vector3(sc, sc * (0.9 + R2() * 0.35), sc))
+        canopy.setMatrixAt(i, m); tr.setMatrixAt(i, m)
+        canopy.setColorAt(i, c.set('#ffffff').lerp(c.setHSL(0.24 + R2() * 0.09, 0.6, 0.6), 0.38))
+        solids.push({ x: s.x, z: s.z, r: k.r * sc }); canopies.push({ x: s.x, y: s.y + (k.canopy === pineCanopy ? 3.5 : 3.8) * sc, z: s.z, r: (k.canopy === pineCanopy ? 1.5 : k.canopy === birchCanopy ? 1.3 : 2.0) * sc })
+      })
+      for (const o of [canopy, tr]) { o.castShadow = true; o.receiveShadow = true; chunk(o, group) }
+    })
+    const rocksOut = placeOut(Math.round(320 * q.trees), (x, z) => roadDist(x, z) > 6 && anyPathDist(x, z) > 1.8 && !nearWater(x, z, 0.1) && (slope(x, z) > 0.22 || R2() < 0.25) && deckAt(x, z) === -Infinity)
+    const rm = new THREE.InstancedMesh(rockG, lambert({ vertexColors: true, flatShading: true }), rocksOut.length), m4 = new THREE.Matrix4()
+    rocksOut.forEach((s, i) => {
+      const sc = 0.4 + Math.pow(R2(), 2.2) * 2.4
+      m4.compose(new THREE.Vector3(s.x, s.y - sc * 0.15, s.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(R2() * 0.3, R2() * 6.28, R2() * 0.3)), new THREE.Vector3(sc * (0.9 + R2() * 0.5), sc * (0.7 + R2() * 0.6), sc))
+      rm.setMatrixAt(i, m4); if (sc > 0.7) solids.push({ x: s.x, z: s.z, r: sc * 0.85 })
+    })
+    rm.castShadow = rm.receiveShadow = true; chunk(rm, group)
+    const bushesOut = placeOut(Math.round(650 * q.trees), (x, z) => outerFree(x, z) && R2() < 0.12 + 0.75 * forestK(x, z))
+    const bm = new THREE.InstancedMesh(bushG, windify(lambert({ vertexColors: true, flatShading: true }), 0.08, 1), bushesOut.length)
+    bushesOut.forEach((s, i) => { const sc = 0.8 + R2() * 1.3; m4.compose(new THREE.Vector3(s.x, s.y - 0.05, s.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, R2() * 6.28, 0)), new THREE.Vector3(sc, sc, sc)); bm.setMatrixAt(i, m4) })
+    bm.castShadow = bm.receiveShadow = true; chunk(bm, group)
+    // reeds along the lake shores
+    const reedsOut: { x: number; z: number; y: number }[] = []
+    for (const L of LAKES) for (let i = 0; i < 900 && reedsOut.length < (LAKES.indexOf(L) + 1) * 110 * q.flowers; i++) {
+      const a = R2() * 6.283, d = L.r * (0.9 + R2() * 0.9), x = L.x + Math.cos(a) * d, z = L.z + Math.sin(a) * d, w = waterLevel(x, z)
+      if (w > -1e5 && height(x, z) > w - 0.35 && height(x, z) < w + 0.55 && roadDist(x, z) > 5) reedsOut.push({ x, z, y: height(x, z) })
+    }
+    const rdm = new THREE.InstancedMesh(reedG, windify(lambert({ vertexColors: true }), 0.18, 1.6), reedsOut.length)
+    reedsOut.forEach((s, i) => { const sc = 0.55 + R2() * 0.6; m4.compose(new THREE.Vector3(s.x, s.y, s.z), new THREE.Quaternion().setFromEuler(new THREE.Euler((R2() - 0.5) * 0.2, R2() * 6.28, (R2() - 0.5) * 0.2)), new THREE.Vector3(sc, sc, sc)); rdm.setMatrixAt(i, m4) })
+    chunk(rdm, group)
+
+    // flower fields and the verges of the road: a light flower (stem + flat head) so thousands cost little
+    const stem = new THREE.CylinderGeometry(0.007, 0.01, 0.3, 3); stem.translate(0, 0.15, 0); paint(stem, () => col('#8fb07f'))
+    const head = new THREE.CircleGeometry(0.1, 6); head.rotateX(-Math.PI / 2 + 0.28); head.translate(0, 0.31, 0); paint(head, (_y, x, z) => (Math.hypot(x, z - 0.31) < 0.001 ? col('#f2c744') : col('#ffffff')))
+    const flowerG = mergeGeometries([stem, head])!
+    const palette = ['#fff6e6', '#ff8fb8', '#8fd3ff', '#ffd84a', '#c9a6ff', '#ff9a5c', '#f06a8a']
+    const pts: { x: number; z: number }[] = []
+    for (const f of FIELDS) for (let i = 0, n = Math.round(2600 * q.flowers); i < n * 3 && pts.length < (FIELDS.indexOf(f) + 1) * n; i++) {
+      const a = R2() * 6.283, d = Math.sqrt(R2()) * f.r * 1.15, x = f.x + Math.cos(a) * d, z = f.z + Math.sin(a) * d
+      if (fieldK(x, z) > R2() * 1.1 && roadDist(x, z) > 4.2 && waterLevel(x, z) < -1e5 && slope(x, z) < 0.5 && !inKeepClearAll(x, z)) pts.push({ x, z })
+    }
+    const road = ROADS[1]
+    for (let i = 0; i < road.length - 1; i++) { // a few wildflowers along both edges of the loop
+      const [ax, az] = road[i], [bx, bz] = road[i + 1], l = Math.hypot(bx - ax, bz - az) || 1, nx = -(bz - az) / l, nz = (bx - ax) / l
+      for (let k = 0, n = Math.round(5 * q.flowers); k < n; k++) {
+        const side = R2() < 0.5 ? -1 : 1, off = 4 + R2() * 6, t = R2(), x = ax + (bx - ax) * t + nx * off * side, z = az + (bz - az) * t + nz * off * side
+        if (R2() < 0.55 && waterLevel(x, z) < -1e5 && slope(x, z) < 0.45 && deckAt(x, z) === -Infinity) pts.push({ x, z })
+      }
+    }
+    const fm = new THREE.InstancedMesh(flowerG, windify(lambert({ vertexColors: true, side: THREE.DoubleSide }), 0.22, 0.4), pts.length)
+    const cc = new THREE.Color()
+    pts.forEach((s, i) => {
+      const sc = 0.85 + R2() * 0.9, y = height(s.x, s.z)
+      m4.compose(new THREE.Vector3(s.x, y, s.z), new THREE.Quaternion().setFromEuler(new THREE.Euler((R2() - 0.5) * 0.3, R2() * 6.28, (R2() - 0.5) * 0.3)), new THREE.Vector3(sc, sc, sc))
+      fm.setMatrixAt(i, m4); fm.setColorAt(i, cc.set(palette[Math.floor(R2() * palette.length)]))
+      if (i % 40 === 0) flowerSpots.push(new THREE.Vector3(s.x, y + 0.4, s.z))
+    })
+    chunk(fm, group)
+  }
 
   /* ------------ grass: GPU-animated blades in 36 m cells ------------ */
   const blade = new THREE.BufferGeometry()
@@ -265,19 +355,19 @@ export function buildVegetation(q: Quality): Vegetation {
   Object.assign(gm.uniforms, { uTime: windU.uTime, uWind: windU.uWind, uPlayer: windU.uPlayer, uCam: windU.uCam, uFar: windU.uFar, uPicnic: windU.uPicnic })
   const CELL = 36, cells = new Map<string, THREE.Mesh>()
   const dens = 2.4 * q.grass
-  for (let cx = -Math.ceil(WORLD.walk / CELL); cx < Math.ceil(WORLD.walk / CELL); cx++) {
-    for (let cz = -Math.ceil(WORLD.walk / CELL); cz < Math.ceil(WORLD.walk / CELL); cz++) {
+  for (let cx = -Math.ceil(CORE / CELL); cx < Math.ceil(CORE / CELL); cx++) {
+    for (let cz = -Math.ceil(CORE / CELL); cz < Math.ceil(CORE / CELL); cz++) {
       const x0 = cx * CELL, z0 = cz * CELL, pos: number[] = [], rnd: number[] = []
       const n = Math.round(CELL * CELL * dens)
       for (let i = 0; i < n; i++) {
         const x = x0 + R() * CELL, z = z0 + R() * CELL
-        if (Math.hypot(x, z) > WORLD.walk) continue
+        if (Math.hypot(x, z) > CORE) continue
         const y = height(x, z), wl = waterLevel(x, z)
         if (wl > -1e5 && y < wl + 0.28) continue
         if (slope(x, z) > 0.62) continue
         const pd = pathDist(x, z); if (pd < 1.7 && R() < 0.9 * (1 - pd / 2.4)) continue
         const d = fbm(x * 0.03 + 5, z * 0.03 + 5, 2); if (d < 0.3 && R() < 0.6) continue
-        if (noGrass(x, z)) continue
+        if (noGrass(x, z) || roadDist(x, z) < 3.7) continue
         let blocked = false
         for (const s of solids) if ((s.x - x) ** 2 + (s.z - z) ** 2 < (s.r * 0.8) ** 2) { blocked = true; break }
         if (blocked) continue
@@ -297,6 +387,35 @@ export function buildVegetation(q: Quality): Vegetation {
   }
   void mix; void HILLS
 
+  /* the open countryside's grass: grown a cell at a time as you come near (a cell is about 6 ms), then kept */
+  const OC = 20, outerCells = new Map<string, THREE.Mesh>()
+  const growCell = (cx: number, cz: number) => {
+    const x0 = cx * OC, z0 = cz * OC, R3 = rng(((cx * 73856093) ^ (cz * 19349663) ^ 0x9e37) >>> 0), pos: number[] = [], rnd: number[] = []
+    const near = solids.filter((s) => s.x > x0 - 4 && s.x < x0 + OC + 4 && s.z > z0 - 4 && s.z < z0 + OC + 4)
+    const n = Math.round(OC * OC * 2.1 * q.grass)
+    for (let i = 0; i < n; i++) {
+      const x = x0 + R3() * OC, z = z0 + R3() * OC
+      if (Math.hypot(x, z) <= CORE) continue
+      const d = fbm(x * 0.03 + 5, z * 0.03 + 5, 2); if (d < 0.3 && R3() < 0.6) continue
+      const rd = roadDist(x, z); if (rd < 3.7 || deckAt(x, z) !== -Infinity) continue
+      if (noGrass(x, z) || (forestK(x, z) > 0.55 && R3() < 0.5)) continue
+      const y = height(x, z), wl = waterLevel(x, z)
+      if (wl > -1e5 && y < wl + 0.28) continue
+      if (Math.hypot(height(x + 0.6, z) - y, height(x, z + 0.6) - y) / 0.6 > 0.62) continue
+      const pd = anyPathDist(x, z); if (pd < 1.7 && R3() < 0.9 * (1 - pd / 2.4)) continue
+      let blocked = false
+      for (const s of near) if ((s.x - x) ** 2 + (s.z - z) ** 2 < (s.r * 0.8) ** 2) { blocked = true; break }
+      if (blocked) continue
+      pos.push(x, y - 0.02, z); rnd.push(R3() * 3.1416, 0.26 + R3() * 0.4 + d * 0.2, 0.08 + R3() * 0.06, R3())
+    }
+    const g = new THREE.InstancedBufferGeometry()
+    g.index = blade.index; g.setAttribute('position', blade.attributes.position)
+    g.setAttribute('aPos', new THREE.InstancedBufferAttribute(new Float32Array(pos), 3)); g.setAttribute('aRand', new THREE.InstancedBufferAttribute(new Float32Array(rnd), 4))
+    g.instanceCount = pos.length / 3
+    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(x0 + OC / 2, 4, z0 + OC / 2), OC)
+    const mesh = new THREE.Mesh(g, gm); group.add(mesh); outerCells.set(`${cx},${cz}`, mesh)
+  }
+
   windU.uFar.value = q.grassFar
   return {
     group, solids, bigTrees, canopies, flowerSpots, grassTint: gm.uniforms.uTint.value as THREE.Vector3, treeSpots, bushSpots, rockSpots, nature: null as { update(p: THREE.Vector3): void } | null,
@@ -307,6 +426,16 @@ export function buildVegetation(q: Quality): Vegetation {
         const c = (m.geometry as THREE.InstancedBufferGeometry).boundingSphere!.center
         m.visible = Math.hypot(c.x - cam.x, c.z - cam.z) < q.grassFar + CELL * 0.9
       }
+      const reach = q.grassFar + OC; let grown = false
+      if (Math.hypot(cam.x, cam.z) > CORE - reach) {
+        for (let cz = Math.floor((cam.z - reach) / OC); cz <= Math.floor((cam.z + reach) / OC) && !grown; cz++)
+          for (let cx = Math.floor((cam.x - reach) / OC); cx <= Math.floor((cam.x + reach) / OC); cx++) {
+            const mx = (cx + 0.5) * OC, mz = (cz + 0.5) * OC
+            if (Math.hypot(mx - cam.x, mz - cam.z) > reach || Math.hypot(mx, mz) + OC * 0.72 < CORE || Math.hypot(mx, mz) > WORLD.walk + OC || outerCells.has(`${cx},${cz}`)) continue
+            growCell(cx, cz); grown = true; break // one cell a frame
+          }
+      }
+      for (const m of outerCells.values()) { const c = (m.geometry as THREE.InstancedBufferGeometry).boundingSphere!.center; m.visible = Math.hypot(c.x - cam.x, c.z - cam.z) < reach }
     },
   }
 }

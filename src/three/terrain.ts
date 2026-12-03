@@ -2,14 +2,20 @@ import * as THREE from 'three'
 import { fbm, mix, smoothstep } from './noise'
 
 /** Everything the world needs to know about the shape of the land. All distances in metres. */
-export const WORLD = { size: 440, walk: 138 }
+export const WORLD = { size: 900, walk: 300 }
+/** the original meadow: its layout (trees, landmarks, the river table) is kept exactly as it was before the world grew */
+export const CORE = 138
 export const POND = { x: 48, z: -34, r: 15 }
 export const HILLS = [
   { x: -62, z: -42, h: 12, r: 26 },
   { x: 34, z: 78, h: 8.5, r: 22 },
   { x: -40, z: 66, h: 7, r: 20 },
   { x: 100, z: 28, h: 10, r: 28 },
+  // the countryside beyond the old meadow: rolling hills and two lookouts (far enough out that the old land is untouched)
+  { x: -238, z: 76, h: 21, r: 36 }, { x: 245, z: 190, h: 25, r: 34 }, { x: 300, z: -70, h: 15, r: 36 }, { x: -80, z: 278, h: 18, r: 38 },
+  { x: 60, z: -300, h: 18, r: 40 }, { x: -250, z: -210, h: 20, r: 42 }, { x: 262, z: 120, h: 12, r: 30 }, { x: 120, z: 272, h: 14, r: 36 },
 ]
+const OLD_HILLS = 4
 
 type P2 = [number, number]
 export function spline(pts: P2[], per = 10): P2[] {
@@ -49,18 +55,22 @@ function distToPoly(poly: P2[], x: number, z: number) {
 }
 export const pathDist = (x: number, z: number) => Math.min(...PATHS.map((p) => distToPoly(p, x, z)))
 
-/** terrain before any water is carved out of it */
-function hBase(x: number, z: number) {
+/** the land before water is carved out; `ring` is how far out the mountain wall begins */
+function hLand(x: number, z: number, hills: number, m0: number, m1: number) {
   const r = Math.hypot(x, z)
   let h = (fbm(x * 0.008 + 10, z * 0.008 + 10, 3) - 0.45) * 14 + (fbm(x * 0.03, z * 0.03, 2) - 0.5) * 1.6
-  for (const b of HILLS) { const d = Math.hypot(x - b.x, z - b.z) / b.r; h += b.h * Math.exp(-d * d * 1.2) }
+  for (let i = 0; i < hills; i++) { const b = HILLS[i]; const d = Math.hypot(x - b.x, z - b.z) / b.r; h += b.h * Math.exp(-d * d * 1.2) }
   h *= smoothstep(0, 28, r)
-  const m = smoothstep(150, 235, r)
+  const m = smoothstep(m0, m1, r)
   const ridge = 1 - Math.abs(2 * fbm(x * 0.012 + 3, z * 0.012 + 3, 4) - 1)
   return h + m * (18 + ridge * 44) + m * m * 40
 }
+/** how the meadow looked before the expansion: only the river's level table is computed from it, so the boat route never moves */
+const hLegacy = (x: number, z: number) => hLand(x, z, OLD_HILLS, 150, 235)
+/** the world as it is now: the old meadow, open countryside beyond it, mountains only at the far rim */
+const hBase = (x: number, z: number) => hLand(x, z, HILLS.length, 330, 420)
 
-const POND_LEVEL = hBase(POND.x, POND.z) - 0.35
+const POND_LEVEL = hLegacy(POND.x, POND.z) - 0.35
 
 function pondT(x: number, z: number) {
   const a = Math.atan2(z - POND.z, x - POND.x)
@@ -74,6 +84,13 @@ function hNoStream(x: number, z: number) {
   const flat = h + (POND_LEVEL + 0.35 - h) * (1 - smoothstep(1, 3.2, t)) * 0.85
   const bowl = POND_LEVEL + 0.35 - 2.05 * (1 - smoothstep(0.25, 1.25, t))
   h = mix(flat, bowl, 1 - smoothstep(0.9, 1.5, t))
+  for (const L of LAKES) { // the two big lakes of the countryside: the same shape of basin, a little wider
+    if ((x - L.x) ** 2 + (z - L.z) ** 2 > (L.r * 2.8) ** 2) continue
+    const lt = lakeT(L, x, z)
+    const lf = h + (L.level + 0.35 - h) * (1 - smoothstep(1, 2.1, lt)) * 0.85
+    const lb = L.level + 0.35 - 2.4 * (1 - smoothstep(0.25, 1.25, lt))
+    h = mix(lf, lb, 1 - smoothstep(0.9, 1.5, lt))
+  }
   return h
 }
 
@@ -81,7 +98,7 @@ function hNoStream(x: number, z: number) {
 const RS: number[] = [0]
 for (let i = 1; i < RIVER.length; i++) RS.push(RS[i - 1] + Math.hypot(RIVER[i][0] - RIVER[i - 1][0], RIVER[i][1] - RIVER[i - 1][1]))
 const RL: number[] = (() => {
-  const raw = RIVER.map(([x, z]) => hBase(x, z) - 0.55)
+  const raw = RIVER.map(([x, z]) => hLegacy(x, z) - 0.55)
   // stay at pond level until the river is clear of the pond's water (pondT 1.8 is where waterLevel switches over), or the surface steps down there
   const out = RIVER.findIndex(([x, z]) => pondT(x, z) >= 1.9), s0 = RS[Math.max(0, out)]
   let lv = POND_LEVEL
@@ -102,6 +119,15 @@ for (let i = 0; i < RIVER.length - 1; i++) {
     }
 }
 export const RIVER_S = RS, RIVER_LEVEL = RL
+
+/** the countryside's lakes. West: the river runs into it, so it holds the river's final level. East: a quiet mountain lake. */
+export interface Lake { x: number; z: number; r: number; ph: number; level: number; name: string }
+const lakeT = (L: Lake, x: number, z: number) => { const a = Math.atan2(z - L.z, x - L.x); return Math.hypot(x - L.x, z - L.z) / (L.r * (1 + 0.16 * Math.sin(3 * a + L.ph) + 0.1 * Math.sin(5 * a + L.ph * 1.7 + 2))) }
+export const LAKES: Lake[] = [
+  { x: -163, z: -138, r: 30, ph: 0.7, level: RL[RL.length - 1], name: 'Willow Lake' },
+  { x: 110, z: -140, r: 28, ph: 2.1, level: hBase(110, -140) - 0.5, name: 'Mirror Lake' },
+]
+export { lakeT }
 /** distance to the river's middle line, the water level there and the distance along the river; null when far away */
 export function riverAt(x: number, z: number) {
   const segs = rGrid.get(Math.floor(x / CELL) * 4096 + Math.floor(z / CELL)); if (!segs) return null
@@ -118,11 +144,17 @@ export function riverAt(x: number, z: number) {
 /** a level pad the land is eased onto (the cottage); registered once by landmarks.ts */
 const PAD = { x: 0, z: 0, y: 0, r: 0, blend: 0 }
 export function setPad(x: number, z: number, y: number, r: number, blend: number) { PAD.x = x; PAD.z = z; PAD.y = y; PAD.r = r; PAD.blend = blend }
-export function height(x: number, z: number) {
+/** the ground itself, without any bridge deck over it (what the terrain mesh is built from) */
+export function landHeight(x: number, z: number) {
   const h = rawHeight(x, z)
   if (!PAD.r) return h
   const d = Math.hypot(x - PAD.x, z - PAD.z); if (d >= PAD.r + PAD.blend) return h
   return d <= PAD.r ? PAD.y : mix(PAD.y, h, smoothstep(PAD.r, PAD.r + PAD.blend, d))
+}
+/** where you can stand: the ground, or a bridge deck over it */
+export function height(x: number, z: number) {
+  const h = landHeight(x, z)
+  return BRIDGES.length ? Math.max(h, deckAt(x, z)) : h
 }
 function rawHeight(x: number, z: number) {
   const h = hNoStream(x, z), r = riverAt(x, z)
@@ -136,6 +168,7 @@ function rawHeight(x: number, z: number) {
 /** water surface height at x,z if there is a pond or river there, else -Infinity */
 export function waterLevel(x: number, z: number) {
   if (pondT(x, z) < 1.8) return POND_LEVEL
+  for (const L of LAKES) if ((x - L.x) ** 2 + (z - L.z) ** 2 < (L.r * 1.6) ** 2 && lakeT(L, x, z) < 1.8) return L.level
   const r = riverAt(x, z)
   if (r && r.d < RIVER_W * 1.3) return r.lv
   return -Infinity
@@ -157,23 +190,129 @@ export function pondShore(x: number, z: number) {
   return { x: POND.x + dx * r, z: POND.z + dz * r, dx, dz }
 }
 
+
+/* ---------------- bridges, roads, footpaths, biomes ---------------- */
+export interface Bridge { x: number; z: number; yaw: number; len: number; w: number; kind: 'road' | 'foot'; ya: number; yb: number; rise: number; ax: number; az: number; bx: number; bz: number }
+export const BRIDGES: Bridge[] = []
+const BR_RAMP = 0.5
+/** deck height at x,z if a bridge is overhead there, else -Infinity. Deck = straight line between the banks plus a gentle arch. */
+export function deckAt(x: number, z: number) {
+  for (const b of BRIDGES) {
+    const dx = x - b.ax, dz = z - b.az, ux = (b.bx - b.ax) / b.len, uz = (b.bz - b.az) / b.len
+    const t = (dx * ux + dz * uz) / b.len, lat = Math.abs(-dx * uz + dz * ux)
+    if (t < 0 || t > 1 || lat > b.w / 2 + BR_RAMP) continue
+    const y = b.ya + (b.yb - b.ya) * t + b.rise * Math.pow(Math.sin(Math.PI * t), 0.8)
+    return lat > b.w / 2 ? y - (lat - b.w / 2) / BR_RAMP * 0.35 : y
+  }
+  return -Infinity
+}
+function addBridge(cx: number, cz: number, yaw: number, len: number, w: number, kind: 'road' | 'foot', clearance: number) {
+  const ux = Math.sin(yaw), uz = Math.cos(yaw)
+  const ax = cx - ux * len / 2, az = cz - uz * len / 2, bx = cx + ux * len / 2, bz = cz + uz * len / 2
+  const ya = landHeight(ax, az) + 0.02, yb = landHeight(bx, bz) + 0.02
+  const lv = waterLevel(cx, cz), mid = (ya + yb) / 2
+  const rise = Math.max(0.9, (lv > -1e5 ? lv : mid) + clearance - mid)
+  const b: Bridge = { x: cx, z: cz, yaw, len, w, kind, ya, yb, rise, ax, az, bx, bz }
+  BRIDGES.push(b); return b
+}
+// a stone road bridge below the boat's reach, and a high wooden footbridge over the river's rowing stretch
+addBridge(-96.5, -98.5, Math.atan2(-3, -38), 38, 6.4, 'road', 2.6)
+addBridge(-34, -99, Math.atan2(7, 34), 36, 2.4, 'foot', 3.6)
+
+/** the countryside road: one loop round the whole land, and a spur from the starting meadow. Splines through the waypoints. */
+const roadSpline = (pts: P2[]) => spline(pts, 8)
+export const ROADS: P2[][] = (() => {
+  const b0 = BRIDGES[0], sIn = [b0.ax, b0.az] as P2, sOut = [b0.bx, b0.bz] as P2 // the road runs onto and off the bridge ends
+  const spur = roadSpline([[-5, -9], [-13, -46], [-32, -72], [-62, -80], sIn])
+  const loop = roadSpline([
+    sOut, [-102, -148], [-88, -196], [-48, -234], [14, -250], [76, -238], [140, -204], [186, -160], [226, -100], [246, -34], [240, 36], [222, 102], [198, 152], [150, 196], [90, 226], [24, 236],
+    [-40, 228], [-100, 212], [-150, 170], [-182, 112], [-186, 52], [-176, -4], [-150, -36], [-122, -60], [-104, -72], sIn,
+  ])
+  return [spur, loop]
+})()
+export const ROAD_W = 3.2 // half-width
+/** extra footpaths: from the old paths' ends and the roads to lookouts, picnic spots and the footbridge. Kept apart from PATHS so the old land is unchanged. */
+export const WALKS: P2[][] = []
+export function addWalk(pts: P2[]) { WALKS.push(spline(pts, 8)) }
+// the footbridge path: from the end of the west path, across the river, to the riverside meadow beyond
+addWalk([[-58, -26], [-54, -50], [-44, -68], [-33, -78], [-30.4, -81.4]])
+addWalk([[-37.6, -116.6], [-34, -126], [-26, -138], [-14, -148]])
+const cellGrid = (polys: P2[][], reach: number, cell: number) => {
+  const g = new Map<number, [number, number][]>()
+  polys.forEach((pl, pi) => { for (let i = 0; i < pl.length - 1; i++) {
+    const [ax, az] = pl[i], [bx, bz] = pl[i + 1]
+    for (let cx = Math.floor((Math.min(ax, bx) - reach) / cell); cx <= Math.floor((Math.max(ax, bx) + reach) / cell); cx++)
+      for (let cz = Math.floor((Math.min(az, bz) - reach) / cell); cz <= Math.floor((Math.max(az, bz) + reach) / cell); cz++) { const k = cx * 4096 + cz; let l = g.get(k); if (!l) g.set(k, (l = [])); l.push([pi, i]) }
+  } })
+  return g
+}
+const segDist = (a: P2, b: P2, x: number, z: number) => {
+  const dx = b[0] - a[0], dz = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1)))
+  return Math.hypot(x - (a[0] + dx * t), z - (a[1] + dz * t))
+}
+const roadGrid = cellGrid(ROADS, 24, 24)
+/** distance to the nearest road's middle line (a big number away from any road) */
+export function roadDist(x: number, z: number) {
+  const l = roadGrid.get(Math.floor(x / 24) * 4096 + Math.floor(z / 24)); if (!l) return 99
+  let best = 99
+  for (const [pi, i] of l) { const d = segDist(ROADS[pi][i], ROADS[pi][i + 1], x, z); if (d < best) best = d }
+  return best
+}
+let walkGrid: Map<number, [number, number][]> | null = null, walkN = -1
+/** distance to the new footpaths */
+export function walkDist(x: number, z: number) {
+  if (walkN !== WALKS.length) { walkGrid = cellGrid(WALKS, 6, 24); walkN = WALKS.length }
+  const l = walkGrid!.get(Math.floor(x / 24) * 4096 + Math.floor(z / 24)); if (!l) return 99
+  let best = 99
+  for (const [pi, i] of l) { const d = segDist(WALKS[pi][i], WALKS[pi][i + 1], x, z); if (d < best) best = d }
+  return best
+}
+/** the old paths plus the new ones: what trees and grass keep off */
+export const anyPathDist = (x: number, z: number) => Math.min(pathDist(x, z), walkDist(x, z))
+
+/** flower fields: soft circles of meadow beside the road (fixed, so both partners and every device agree) */
+export const FIELDS = [{ x: 150, z: -64, r: 46 }, { x: -118, z: 154, r: 42 }, { x: 78, z: 176, r: 40 }, { x: -118, z: -196, r: 36 }]
+export function fieldK(x: number, z: number) {
+  let k = 0
+  for (const f of FIELDS) { const d = Math.hypot(x - f.x, z - f.z) / (f.r * (1 + 0.18 * Math.sin(Math.atan2(z - f.z, x - f.x) * 3 + f.x))); k = Math.max(k, 1 - smoothstep(0.65, 1, d)) }
+  return k
+}
+/** 0 in open meadow, up to 1 deep in the woods: only out in the countryside, never in the old meadow */
+export function forestK(x: number, z: number) {
+  const r = Math.hypot(x, z)
+  return smoothstep(0.43, 0.56, fbm(x * 0.0085 + 17, z * 0.0085 + 41, 3)) * smoothstep(CORE + 6, CORE + 40, r) * (1 - fieldK(x, z)) * smoothstep(5, 14, roadDist(x, z))
+}
+/** continuous grid coordinate (0..seg) of a world coordinate along one axis of the terrain mesh, for readers of the baked vertices */
+export const gridMix = 0.5
+const gridX = (u: number) => WORLD.size / 2 * (gridMix * u + (1 - gridMix) * u * u * u)
+export function gridIndex(x: number, seg: number) {
+  const target = x / (WORLD.size / 2); let u = target
+  for (let i = 0; i < 12; i++) u -= (gridMix * u + (1 - gridMix) * u * u * u - target) / (gridMix + 3 * (1 - gridMix) * u * u)
+  return (Math.min(1, Math.max(-1, u)) + 1) / 2 * seg
+}
+
 const C = (h: string) => new THREE.Color(h)
 export function buildTerrain(seg: number) {
-  const g = new THREE.PlaneGeometry(WORLD.size, WORLD.size, seg, seg)
+  const g = new THREE.PlaneGeometry(2, 2, seg, seg)
   g.rotateX(-Math.PI / 2)
   const pos = g.attributes.position as THREE.BufferAttribute
+  // a grid that is fine around the start and coarser toward the far rim (the same detail as before near the meadow, no seams)
+  for (let i = 0; i < pos.count; i++) pos.setXYZ(i, gridX(pos.getX(i)), 0, gridX(pos.getZ(i)))
   const col = new Float32Array(pos.count * 3)
-  const grassA = C('#5fae48'), grassB = C('#9bd05a'), grassD = C('#357a3d'), sand = C('#d9c796'), rock = C('#8e9a7e'), peak = C('#c9ccd8'), path = C('#cdb88a'), mud = C('#7a6a4a')
+  const grassA = C('#5fae48'), grassB = C('#9bd05a'), grassD = C('#357a3d'), sand = C('#d9c796'), rock = C('#8e9a7e'), peak = C('#c9ccd8'), path = C('#cdb88a'), mud = C('#7a6a4a'), wood = C('#2e6b3a'), bloom = C('#8fcf62')
   const tmp = new THREE.Color()
   for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i), z = pos.getZ(i), y = height(x, z)
+    const x = pos.getX(i), z = pos.getZ(i), y = landHeight(x, z)
     pos.setY(i, y)
     const sl = slope(x, z)
     const n = fbm(x * 0.02 + 40, z * 0.02 + 40, 3), n2 = fbm(x * 0.15, z * 0.15, 2)
     tmp.copy(grassA).lerp(grassB, smoothstep(0.35, 0.7, n)).lerp(grassD, smoothstep(0.55, 0.85, n2) * 0.35)
+    const fk = forestK(x, z), ff = fieldK(x, z)
+    if (fk > 0) tmp.lerp(wood, fk * 0.55)
+    if (ff > 0) tmp.lerp(bloom, ff * 0.6)
     const wd = waterLevel(x, z)
     if (wd > -1e5) { tmp.lerp(sand, 0.85 * (1 - smoothstep(wd + 0.04, wd + 0.3, y))); if (y < wd) tmp.lerp(mud, 0.8) }
-    const pd = pathDist(x, z)
+    const pd = Math.min(pathDist(x, z), walkDist(x, z))
     tmp.lerp(path, (1 - smoothstep(0.9, 2.1, pd)) * 0.9)
     const mt = smoothstep(30, 62, y) + smoothstep(0.7, 1.3, sl)
     tmp.lerp(rock, Math.min(0.85, mt * 0.7)).lerp(peak, smoothstep(70, 110, y))

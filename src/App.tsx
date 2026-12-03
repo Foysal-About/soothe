@@ -3,6 +3,7 @@ import { Game } from './three/game'
 import { AimPad } from './ui/AimPad'
 import { Joystick } from './ui/Joystick'
 import { FlightPad } from './ui/FlightPad'
+import { DrivePad } from './ui/DrivePad'
 import { Home } from './ui/Home'
 import { Login, type Panel } from './ui/Onboarding'
 import { AboutPanel, LeaveConfirm, PauseMenu, SettingsPanel } from './ui/Panels'
@@ -48,6 +49,7 @@ export default function App() {
   const [coupled, setCoupled] = useState(false)
   const [sw, setSw] = useState({ near: false, on: false, pal: false }) // contextual swing menu
   const [bt, setBt] = useState({ near: false, on: false, pal: false, rowing: false }) // contextual boat menu
+  const [cr, setCr] = useState({ near: false, on: false, drv: false, pal: false, kmh: 0, lights: false }) // contextual car menu
   const [bn, setBn] = useState({ i: -1, on: false, pal: false }) // contextual bench menu
   const [flying, setFlying] = useState(false)
   const [pup, setPup] = useState({ near: false, fire: false, busy: false, follow: false, hold: false }) // Paapie and the hearth
@@ -66,6 +68,8 @@ export default function App() {
       setSw((o) => (o.near === n.near && o.on === n.on && o.pal === n.pal ? o : n))
       const b = { near: g.boatNear(), on: g.ctl.inBoat, pal: !!g.mp?.remoteInBoat, rowing: g.rowing }
       setBt((o) => (o.near === b.near && o.on === b.on && o.pal === b.pal && o.rowing === b.rowing ? o : b))
+      const k = { near: g.carNear(), on: g.ctl.inCar, drv: g.driving, pal: g.mp?.remote?.carSeat === 1 || (g.mp?.remote?.carSeat === 2 && !g.ctl.inCar), kmh: g.ctl.inCar ? g.car.kmh : 0, lights: g.car.lights }
+      setCr((o) => (o.near === k.near && o.on === k.on && o.drv === k.drv && o.pal === k.pal && o.kmh === k.kmh && o.lights === k.lights ? o : k))
       const ci = g.benchNear(), c = { i: ci, on: g.ctl.onBench, pal: ci >= 0 && g.partnerOnBench(ci) }
       setBn((o) => (o.i === c.i && o.on === c.on && o.pal === c.pal ? o : c))
       setFlying(g.ctl.flying && g.ctl.flyPhase !== 'landing')
@@ -196,7 +200,7 @@ export default function App() {
         </div>
       )}
 
-      <nav aria-label="Things to do" className={`nav-chips absolute inset-x-0 bottom-0 flex flex-wrap justify-end gap-2 pl-[148px] pr-3 transition-all duration-700 sm:justify-center sm:gap-2.5 sm:px-4 ${ui ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-6 opacity-0'}`} style={{ paddingBottom: 'max(1.1rem, env(safe-area-inset-bottom))' }}>
+      <nav aria-label="Things to do" className={`nav-chips absolute inset-x-0 bottom-0 flex flex-wrap justify-end gap-2 pl-[148px] pr-3 transition-all duration-700 sm:justify-center sm:gap-2.5 sm:px-4 ${ui && !cr.on ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-6 opacity-0'}`} style={{ paddingBottom: 'max(1.1rem, env(safe-area-inset-bottom))' }}>
         <button className="chip" onClick={act(() => game.current?.ctl.pond())}>Sit by the pond</button>
         <button className="chip" onClick={act(() => game.current?.ctl.treeRest())}>Rest under a tree</button>
         <button className="chip" onClick={act(() => game.current?.ctl.hilltop())}>Climb a hill</button>
@@ -208,7 +212,8 @@ export default function App() {
 
       <div className={`transition-opacity duration-700 ${ui ? 'opacity-100' : 'pointer-events-none opacity-0'}`}>
         <Joystick onMove={(x, y) => { if (game.current) { game.current.input.stick.x = x; game.current.input.stick.y = y } }} />
-        <FlightPad flying={flying} onToggle={() => game.current?.toggleFlight()} onLift={(v) => { if (game.current) game.current.input.lift = v }} />
+        {cr.on && cr.drv && <DrivePad kmh={cr.kmh} lights={cr.lights} onBrake={(v) => { if (game.current) game.current.input.lift = v }} onHorn={() => game.current?.horn()} onLights={() => game.current?.toggleLights()} />}
+        {!cr.on && <FlightPad flying={flying} onToggle={() => game.current?.toggleFlight()} onLift={(v) => { if (game.current) game.current.input.lift = v }} />}
       </div>
 
       {coupled && ui && (
@@ -242,7 +247,16 @@ export default function App() {
         </div>
       )}
 
-      {ui && !sw.near && !sw.on && !bt.near && !bt.on && bn.i >= 0 && (
+      {ui && !sw.near && !sw.on && !bt.near && !bt.on && (cr.near || cr.on) && (
+        <div className="absolute left-1/2 top-[24%] flex -translate-x-1/2 flex-col items-center gap-2" role="group" aria-label="Car">
+          {cr.on ? <>
+            <button className="chip" onClick={() => game.current?.carLeave()}>Step out of the car</button>
+            <span className="rounded-full bg-cream/90 px-3 py-1 text-center text-xs font-semibold text-moss">{cr.drv ? 'W / S gas and brake · A / D steer · Space handbrake · H horn' : `${sit} is driving`}</span>
+          </> : <button className="chip" onClick={act(() => game.current?.carBoard())}>{cr.pal ? `Ride with ${sit}` : 'Get in the Maybach'}</button>}
+        </div>
+      )}
+
+      {ui && !sw.near && !sw.on && !bt.near && !bt.on && !cr.near && !cr.on && bn.i >= 0 && (
         <div className="absolute left-1/2 top-[24%] flex -translate-x-1/2 flex-col items-center gap-2" role="group" aria-label="Bench">
           {bn.on ? <>
             <button className="chip" onClick={() => game.current?.ctl.leaveSeat()}>Stand up</button>

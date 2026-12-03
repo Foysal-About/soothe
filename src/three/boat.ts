@@ -9,6 +9,8 @@ export interface Ride {
   rootPos(slot: number, hipDrop: number, out: THREE.Vector3): THREE.Vector3
   standPoint(slot: number, out: THREE.Vector3): THREE.Vector3
   readonly hello?: string // said once you are seated
+  /** the seat is bolted to something that turns quickly (the car): the rider's heading is copied, not eased */
+  readonly rigid?: boolean
 }
 
 // the route is a fixed polyline on the level stretch of the river; the boat's whole state is one distance along it

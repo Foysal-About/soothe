@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { rng } from './noise'
-import { POND, RIVER, RIVER_W, height, pondLevel, waterDepth, waterLevel } from './terrain'
+import { LAKES, POND, RIVER, RIVER_W, height, pondLevel, waterDepth, waterLevel } from './terrain'
 
 const N_RIPPLES = 8
 export interface Water { group: THREE.Group; ripple(x: number, z: number, strength?: number): void; update(t: number): void; sky(sun: THREE.Vector3, horizon: THREE.Color, zenith: THREE.Color, light: number, night: number, glow: THREE.Color): void }
@@ -71,22 +71,23 @@ export function buildWater(sun: THREE.Vector3, horizon: THREE.Color, zenith: THR
         #include <fog_fragment>
       }`,
   })
-  const pondMat = make(1), riverMat = make(2)
+  const pondMat = make(1), riverMat = make(2), lakeMat = make(3) // PART 3: no cut at all (the lakes are their own bodies of water)
   void fogDensity
 
   const group = new THREE.Group()
-  const addGrid = (cx: number, cz: number, half: number, step: number) => {
+  const addGrid = (cx: number, cz: number, half: number, step: number, mat: THREE.Material = pondMat, flat = pondLevel) => {
     const n = Math.round((half * 2) / step) + 1, pos: number[] = [], dep: number[] = [], idx: number[] = []
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
       const x = cx - half + i * step, z = cz - half + j * step, w = waterLevel(x, z)
-      pos.push(x, w > -1e5 ? w : pondLevel, z); dep.push(w > -1e5 ? w - height(x, z) : -1)
+      pos.push(x, w > -1e5 ? w : flat, z); dep.push(w > -1e5 ? w - height(x, z) : -1)
     }
     for (let j = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++) { const a = j * n + i; idx.push(a, a + n, a + 1, a + 1, a + n, a + n + 1) }
     const g = new THREE.BufferGeometry()
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('aDepth', new THREE.Float32BufferAttribute(dep, 1)); g.setIndex(idx)
-    const m = new THREE.Mesh(g, pondMat); m.frustumCulled = false; m.renderOrder = 2; group.add(m)
+    const m = new THREE.Mesh(g, mat); m.frustumCulled = true; m.renderOrder = 2; group.add(m)
   }
   addGrid(POND.x, POND.z, POND.r * 1.55, 0.7)
+  for (const L of LAKES) addGrid(L.x, L.z, L.r * 2.4, 1.2, lakeMat, L.level)
   // river: one ribbon across the channel, so no water is drawn twice
   {
     const across = 2 * RIVER_W * 1.3, n = Math.ceil(across / 0.5) + 1, pos: number[] = [], dep: number[] = [], idx: number[] = []
