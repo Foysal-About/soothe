@@ -378,15 +378,18 @@ export class SkinnedHuman implements Rig {
       }
       ik('upperarm_l', 'lowerarm_l', 'hand_l', gl, -1); ik('upperarm_r', 'lowerarm_r', 'hand_r', gr, 1)
     }
-    // --- flight: hovering, the arms spread like wings; at speed the body lies flat, arms stretched ahead, legs trailing behind
+    // --- flight: hovering, arms loose and low, elbows soft, one knee drawn up (arms held level read as a T-pose);
+    // at speed the body lies flat, arms stretched ahead, legs trailing behind
     const fk = clamp(f.fly ?? 0, 0, 1), lean = clamp(this.root.rotation.x, 0, 1.5)
     if (fk > 0.01) {
-      const ca = Math.cos(lean), sa = Math.sin(lean), ahead = clamp((lean - 0.55) / 0.6, 0, 1), flap = Math.sin(this.clock * 2.4) * 0.1 * (1 - ahead)
+      const ca = Math.cos(lean), sa = Math.sin(lean), ahead = clamp((lean - 0.55) / 0.6, 0, 1), hov = 1 - ahead
+      const drift = Math.sin(this.clock * 1.6) * 0.08 * hov
       for (const [side, sx] of [['l', -1], ['r', 1]] as const) {
-        aim(`upperarm_${side}`, `lowerarm_${side}`, toWorld(sx * (0.85 * (1 - ahead) + 0.16 * ahead), 0.18 * (1 - ahead) + ca * ahead + flap, 0.32 * (1 - ahead) + sa * ahead), fk)
-        aim(`lowerarm_${side}`, `hand_${side}`, toWorld(sx * (0.88 * (1 - ahead) + 0.14 * ahead), 0.15 * (1 - ahead) + ca * ahead + flap * 1.3, 0.3 * (1 - ahead) + sa * ahead), fk)
-        aim(`thigh_${side}`, `calf_${side}`, toWorld(sx * 0.07, -ca, -sa), fk)
-        aim(`calf_${side}`, `foot_${side}`, toWorld(sx * 0.05, -ca + 0.22 + flap * 0.5, -sa), fk)
+        const knee = side === 'l' ? 0.45 : 0.18 // uneven knees look relaxed, not posed
+        aim(`upperarm_${side}`, `lowerarm_${side}`, toWorld(sx * (0.62 * hov + 0.16 * ahead), -0.6 * hov + ca * ahead + drift, 0.18 * hov + sa * ahead), fk)
+        aim(`lowerarm_${side}`, `hand_${side}`, toWorld(sx * (0.32 * hov + 0.14 * ahead), -0.45 * hov + ca * ahead + drift, 0.6 * hov + sa * ahead), fk)
+        aim(`thigh_${side}`, `calf_${side}`, toWorld(sx * 0.07, -ca, -sa + knee * hov), fk)
+        aim(`calf_${side}`, `foot_${side}`, toWorld(sx * 0.05, -ca + 0.22 * ahead, -sa - knee * 1.4 * hov), fk)
       }
     }
     // --- gaze and lean (springs, so the head follows through)
