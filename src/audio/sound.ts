@@ -179,6 +179,17 @@ class Sound {
     o.start(t0); vib.start(t0); ns.start(t0); o.stop(t0 + dur + 0.05); vib.stop(t0 + dur + 0.05); ns.stop(t0 + dur + 0.05)
   }
 
+  /** a soft two-note chime (a step of the climb done) or a deep bronze bell (the summit) */
+  chime(kind: 'soft' | 'bell') {
+    const ctx = this.ctx; if (!ctx || this.scene !== 'world') return
+    const t0 = ctx.currentTime
+    const notes = kind === 'bell' ? [[196, 0, 4, 0.12], [392, 0, 3, 0.05], [541, 0, 2.2, 0.04], [1058, 0, 1.2, 0.02]] : [[784, 0, 1.2, 0.05], [1175, 0.13, 1.5, 0.04]]
+    for (const [f, d, len, v] of notes) {
+      const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = f
+      const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t0 + d); g.gain.exponentialRampToValueAtTime(v, t0 + d + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t0 + d + len)
+      o.connect(g); g.connect(this.sfxBus); o.start(t0 + d); o.stop(t0 + d + len + 0.05)
+    }
+  }
 
   /* ---- the car: a low, smooth engine, road and wind noise, a two-tone horn, a thump when it hits something ---- */
   private eng: { o: OscillatorNode[]; g: GainNode; f: BiquadFilterNode; n: GainNode; nf: BiquadFilterNode } | null = null

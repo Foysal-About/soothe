@@ -88,3 +88,20 @@ begin
 end $$;
 
 revoke all on function public.guard_couple(), public.is_couple(uuid), public.couple_world() from public, anon, authenticated;
+
+-- same as 0001, plus Heart Peak's climb progress (kb: bit mask of tasks done, ke: which climb), so a new sign-in resumes it
+create or replace function public.save_state(p_state jsonb) returns void
+language plpgsql security definer set search_path = '' as $$
+declare uid uuid := public.need_user(); s jsonb;
+  num constant text := '^-?[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?$';
+begin
+  if p_state is null or jsonb_typeof(p_state) <> 'object' then return; end if;
+  if coalesce(p_state ->> 'x', '') !~ num or coalesce(p_state ->> 'y', '') !~ num or coalesce(p_state ->> 'z', '') !~ num or coalesce(p_state ->> 'yaw', '') !~ num then return; end if;
+  s := jsonb_build_object(
+    'x', greatest(-400, least(400, (p_state ->> 'x')::float8)), 'y', greatest(-50, least(200, (p_state ->> 'y')::float8)),
+    'z', greatest(-400, least(400, (p_state ->> 'z')::float8)), 'yaw', greatest(-10, least(10, (p_state ->> 'yaw')::float8)),
+    'po', case when p_state ->> 'po' in ('stand','crouch','sit','lie') then p_state ->> 'po' else 'stand' end,
+    'kb', case when coalesce(p_state ->> 'kb', '') ~ '^[0-9]{1,4}$' then least(4095, (p_state ->> 'kb')::int) else 0 end,
+    'ke', case when coalesce(p_state ->> 'ke', '') ~ '^[0-9]{1,6}$' then (p_state ->> 'ke')::int else 0 end);
+  update public.members set last_state = s, last_seen = now() where user_id = uid;
+end $$;

@@ -1,4 +1,4 @@
-import { HILLS, LAKES, POND, RIVER, RIVER_LEVEL, RIVER_W, ROADS, FIELDS, addWalk, height, pathDist, roadDist, setPad, slope, waterDepth, waterLevel } from './terrain'
+import { HILLS, LAKES, PEAK, POND, RIVER, RIVER_LEVEL, RIVER_W, ROADS, FIELDS, addWalk, height, nearPeak, pathDist, roadDist, setPad, slope, waterDepth, waterLevel } from './terrain'
 
 /** Hand-placed spots that must be identical on every device. They depend only on the analytic terrain. */
 function findSwingSpot() {
@@ -188,7 +188,10 @@ export const BENCHES: BenchSpot[] = (() => {
   return out
 })()
 
-export const KEEP_CLEAR = [{ x: SWING.x, z: SWING.z, r: 7 }, { x: DOCK.x, z: DOCK.z, r: 6 }, { x: PASTURE.x, z: PASTURE.z, r: PASTURE.r + 2 },
+/** Heart Peak's summit: the plateau's middle, facing back over the meadow (yaw), and a bench there to sit together */
+export const SUMMIT = (() => { const yaw = Math.atan2(-PEAK.x, -PEAK.z); return { x: PEAK.x, z: PEAK.z, y: height(PEAK.x, PEAK.z), yaw } })()
+
+export const KEEP_CLEAR = [{ x: PEAK.x, z: PEAK.z, r: PEAK.rim + 3 }, { x: SWING.x, z: SWING.z, r: 7 }, { x: DOCK.x, z: DOCK.z, r: 6 }, { x: PASTURE.x, z: PASTURE.z, r: PASTURE.r + 2 },
   { x: GARDEN.x, z: GARDEN.z, r: GARDEN.r + 1.5 }, { x: COTTAGE.x, z: COTTAGE.z, r: 11 }, ...BENCHES.map((b) => ({ x: b.x, z: b.z, r: 2.6 }))]
 export const inKeepClear = (x: number, z: number) => KEEP_CLEAR.some((k) => (x - k.x) ** 2 + (z - k.z) ** 2 < k.r * k.r)
 
@@ -236,8 +239,13 @@ export const inKeepClearAll = (x: number, z: number) => inKeepClear(x, z) || SCE
 
 /** no meadow grass here: the garden's gravel and beds, and the ground under each bench */
 export function noGrass(x: number, z: number) {
+  if (nearPeak(x, z, PEAK.rim - PEAK.out)) return true // Heart Peak: bare rock and a gravel trail
   if ((x - GARDEN.x) ** 2 + (z - GARDEN.z) ** 2 < 13 * 13) { const { lx, lz } = gardenLocal(x, z); if (gardenKind(lx, lz)) return true }
   if ((x - COTTAGE.x) ** 2 + (z - COTTAGE.z) ** 2 < 6.4 * 6.4) return true
   for (const s of SCENIC) if ((x - s.x) ** 2 + (z - s.z) ** 2 < (s.kind === 'lookout' ? 4.2 : 3.2) ** 2) return true // the lookout deck and the picnic blanket // the house, its porch and the lawn round it are a clean carpet of ground
   return BENCHES.some((b) => (x - b.x) ** 2 + (z - b.z) ** 2 < 1.6 * 1.6)
 }
+
+/** the summit bench (last, so the other benches keep their places in the list) */
+export const SUMMIT_BENCH: BenchSpot = { x: SUMMIT.x + Math.sin(SUMMIT.yaw) * 4.2, z: SUMMIT.z + Math.cos(SUMMIT.yaw) * 4.2, y: SUMMIT.y, yaw: SUMMIT.yaw }
+BENCHES.push(SUMMIT_BENCH)
