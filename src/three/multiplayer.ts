@@ -3,7 +3,7 @@ import { Blink, POSTURES, applyEmote, applySwingLegs, clone, springPose, swimNow
 import type { Member, NetState, Presence, ServerMsg } from '../net/state'
 import type { NetLike } from '../net/loopback'
 import type { Game } from './game'
-import { defaultLook, hipPivot, type Rig } from '../character/rig'
+import { defaultLook, hipPivot, type AvatarFrame, type Rig } from '../character/rig'
 import { makeRig } from './skinned'
 import { gait } from '../character/gait'
 import { height as groundY, waterDepth } from './terrain'
@@ -41,6 +41,9 @@ export class RemotePlayer {
   private walkW = 0; private phase = 0; private t = Math.random() * 10; private blink = new Blink()
   private label!: THREE.Sprite; private last = new THREE.Vector3()
   private breath = 0; private gs = 0; private rev = false
+  /** what they are doing on the mountain (see adventure.ts) */
+  adv = { am: 0, aq: 0, hh: 0, ac: 0, rd: 0 }
+  get speed() { return this.gs }
   private swimming = false; private swimW = 0; private swimCycle = 0; private swimSpeed = 0; private ripT = 0
 
   get seatSlot() { return this.tgt.sg - 1 }
@@ -100,6 +103,7 @@ export class RemotePlayer {
       this.game.car.receive({ x: s.cx, z: s.cz, yaw: s.cw ?? 0, v: s.cv ?? 0, steer: s.cs ?? 0, brake: s.cb ?? 0 })
       if (this.game.carOwner !== 'me' || s.ct === 1) this.game.carOwner = 'remote'
     }
+    this.adv = { am: s.am ?? 0, aq: s.aq ?? 0, hh: s.hh ?? 0, ac: s.ac ?? 0, rd: s.rd ?? 0 }
     this.member.state = s
   }
 
@@ -144,8 +148,9 @@ export class RemotePlayer {
     else if (flying) this.tilt += (Math.min(1.4, 0.3 + 1.0 * Math.min(1, this.tgt.sp / 9)) - this.tilt) * (1 - Math.exp(-dt * 5))
     else this.tilt *= Math.exp(-dt * 8)
     this.flyW += ((flying ? 1 : 0) - this.flyW) * (1 - Math.exp(-dt * 3.5)); if (this.flyW < 0.003) this.flyW = 0
+    const mtn = this.adv.am > 0 && this.status === 'online' && !seated && !inBoat && !inCar
     const sitting = seated || inBoat || inCar || this.perched
-    if (!sitting) this.pos.y = this.pos.y * 0.5 + Math.max(this.pos.y, groundY(this.pos.x, this.pos.z)) * 0.5 // never sink into the hills
+    if (!sitting && !mtn) this.pos.y = this.pos.y * 0.5 + Math.max(this.pos.y, groundY(this.pos.x, this.pos.z)) * 0.5 // never sink into the hills
     const sp0 = Math.hypot(this.pos.x - this.last.x, this.pos.z - this.last.z) / Math.max(dt, 1e-4)
     this.rev = (this.pos.x - this.last.x) * Math.sin(this.yaw) + (this.pos.z - this.last.z) * Math.cos(this.yaw) < -1e-4 && sp0 > 0.3; this.last.copy(this.pos)
     this.gs += (sp0 - this.gs) * (1 - Math.exp(-dt * 18)); const sp = this.gs
@@ -156,7 +161,7 @@ export class RemotePlayer {
     this.swimSpeed += (Math.min(1, sp / 1.3) - this.swimSpeed) * (1 - Math.exp(-dt * 5)); this.swimCycle += (0.28 + 0.7 * this.swimSpeed) * dt
     this.ripT -= dt
     if (this.ripT <= 0 && (this.swimming || (depth > 0.04 && sp > 0.3))) { this.ripT = this.swimming ? (sp > 0.3 ? 0.28 : 0.9) : 0.33; this.game.ripple(this.pos.x, this.pos.z, this.swimming ? (sp > 0.3 ? 0.9 : 0.5) : 0.7) }
-    const moving = this.tgt.po === 'stand' && !sitting && sp > 0.25 && !this.swimming && !flying
+    const moving = this.tgt.po === 'stand' && !sitting && sp > 0.25 && !this.swimming && !flying && !mtn
     this.walkW += ((moving ? 1 : 0) - this.walkW) * (1 - Math.exp(-dt * (moving ? 7 : 9)))
     if (this.walkW < 0.003) this.walkW = 0
     const run = this.tgt.run
@@ -176,12 +181,14 @@ export class RemotePlayer {
 
     this.rig.root.rotation.order = 'YXZ'; this.rig.root.position.copy(this.pos); this.rig.root.rotation.y = this.yaw; this.rig.root.rotation.x = this.tilt
     hipPivot(this.rig.root, this.rig.height * 0.52, this.flyW * this.tilt, this.yaw)
-    this.rig.apply({
+    const fr: AvatarFrame = {
       p: this.pose, walkW: this.walkW, phase: this.phase, run: this.walkW * run, speed: flying ? 0 : this.gs, swim: this.swimW, swimCycle: this.swimCycle, swimSpeed: this.swimSpeed, t: this.t, blink: this.blink.value,
       idleBreath: Math.sin(this.t * (this.breath > 0 ? 0.6 : 1.7)) * 0.5 + 0.5,
       lookYaw: 0, lookPitch: 0, turnLean: 0, speedLean: Math.min(1, sp / 4), fly: this.flyW, grips: inCar && this.carSeat === 1 ? car.grips : inBoat && (!myBench || this.tgt.bt - 1 < myBench.slot) ? boat.grips : null,
       dt, post, rev: this.rev, emote: this.tgt.em && this.emoteT < this.tgt.ed ? { n: this.tgt.em, t: this.emoteT, d: this.tgt.ed } : null,
-    })
+    }
+    this.game.adventure?.remoteFrame(this, fr)
+    this.rig.apply(fr)
     this.label.position.set(this.pos.x, this.rig.headWorld.y + 0.38, this.pos.z); this.label.visible = this.rig.root.visible
   }
 
@@ -210,7 +217,6 @@ export class Multiplayer {
   onMsg(m: ServerMsg) {
     switch (m.t) {
       case 'welcome': // (re)connected: resync everything about the partner
-        if (m.partner?.state) this.game.climb.merge(m.partner.state)
         if (m.partner) { if (this.remote) { this.remote.setMember(m.partner); if (m.partner.state) this.remote.push(m.partner.state) } else this.remote = new RemotePlayer(this.game, m.partner); this.remote.setStatus(m.partner.status) }
         this.onPartner?.(this.remote?.member ?? null, this.status)
         this.lastKey = ''; break
@@ -223,7 +229,7 @@ export class Multiplayer {
         if (m.status === 'online') this.onNote?.(`${this.name} is here`)
         break
       case 'partner': if (this.remote) this.remote.setMember(m.partner); else this.remote = new RemotePlayer(this.game, m.partner); this.onPartner?.(m.partner, this.status); break
-      case 's': this.remote?.push(m.s); this.game.climb.merge(m.s); if (m.s.pt) this.game.paapie.receive(m.s, performance.now() / 1000); break
+      case 's': this.remote?.push(m.s); if (m.s.pt) this.game.paapie.receive(m.s, performance.now() / 1000); break
       case 'e': this.onEvent(m.n, m.d); break
     }
   }
@@ -249,6 +255,7 @@ export class Multiplayer {
       setTimeout(() => { this.game.flyFlower(from, this.ownHead()); this.game.ctl.delight() }, 800)
       this.onNote?.(`${this.name} gave you a flower`)
     }
+    else if (n === 'boost' || n === 'rope' || n === 'photo') this.game.adventure?.onEvent(n, d)
     else if (n === 'horn') { const far = Math.hypot(this.game.camera.position.x - r.pos.x, this.game.camera.position.z - r.pos.z); sound.horn(Math.max(0.15, 1 - far / 90)) }
     else if (n === 'pet') { this.game.paapie.pet(2.6); this.game.spawnHeart(this.game.paapie.headPos()) }
     else if (n === 'whistle') { // they whistled: we hear it, and Paapie (if this screen runs it) answers them
@@ -273,10 +280,10 @@ export class Multiplayer {
     const c = this.game.ctl
     this.sendAcc += dt
     const sg = c.onSwing ? c.seat!.slot + 1 : 0, bt = c.inBoat ? c.seat!.slot + 1 : 0, b = this.game.boat, ct = c.inCar ? c.seat!.slot + 1 : 0, car = this.game.car
-    const key = `${sg}|${bt}|${ct}|${c.flying ? 1 : 0}|${c.posture}|${c.emote?.n ?? ''}|${c.emoteSeq}|${c.breathing ? 1 : 0}`
+    const key = `${sg}|${bt}|${ct}|${this.game.adventure?.mode ?? 0}|${this.game.adventure?.hh ? 1 : 0}|${this.game.adventure?.ac ?? 0}|${c.flying ? 1 : 0}|${c.posture}|${c.emote?.n ?? ''}|${c.emoteSeq}|${c.breathing ? 1 : 0}`
     if (this.sendAcc >= 1 / 15 || key !== this.lastKey) { // 15 Hz, plus instantly on any posture/emote change
       this.sendAcc = 0; this.lastKey = key
-      this.net.send({ t: 's', s: { x: c.pos.x, y: c.pos.y, z: c.pos.z, yaw: c.yaw, sp: c.speed, run: c.run, po: c.posture, em: c.emote?.n ?? null, ed: c.emote?.d ?? 0, ei: c.emoteSeq, br: c.breathing ? 1 : 0, sg, sa: sg ? c.swing!.angle : 0, sv: sg ? c.swing!.vel : 0, bt, bp: b.p, bv: b.v, bd: b.dir, bl: b.lat, fl: c.flying ? 1 : 0, ...this.carFields(ct, car), ...this.game.paapie.payload(performance.now() / 1000), ...this.game.climb.payload() } })
+      this.net.send({ t: 's', s: { x: c.pos.x, y: c.pos.y, z: c.pos.z, yaw: c.yaw, sp: c.speed, run: c.run, po: c.posture, em: c.emote?.n ?? null, ed: c.emote?.d ?? 0, ei: c.emoteSeq, br: c.breathing ? 1 : 0, sg, sa: sg ? c.swing!.angle : 0, sv: sg ? c.swing!.vel : 0, bt, bp: b.p, bv: b.v, bd: b.dir, bl: b.lat, fl: c.flying ? 1 : 0, ...this.carFields(ct, car), ...this.game.adventure?.payload(), ...this.game.paapie.payload(performance.now() / 1000) } })
     }
   }
 

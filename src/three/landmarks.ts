@@ -1,4 +1,5 @@
-import { HILLS, LAKES, PEAK, POND, RIVER, RIVER_LEVEL, RIVER_W, ROADS, FIELDS, addWalk, height, nearPeak, pathDist, roadDist, setPad, slope, waterDepth, waterLevel } from './terrain'
+import { BASE_CAMP, FORD_TRAIL, inRidge, ridgeDeck } from './ridge'
+import { HILLS, LAKES, POND, RIVER, RIVER_LEVEL, RIVER_W, ROADS, FIELDS, addWalk, height, pathDist, roadDist, setPad, slope, waterDepth, waterLevel } from './terrain'
 
 /** Hand-placed spots that must be identical on every device. They depend only on the analytic terrain. */
 function findSwingSpot() {
@@ -188,12 +189,10 @@ export const BENCHES: BenchSpot[] = (() => {
   return out
 })()
 
-/** Heart Peak's summit: the plateau's middle, facing back over the meadow (yaw), and a bench there to sit together */
-export const SUMMIT = (() => { const yaw = Math.atan2(-PEAK.x, -PEAK.z); return { x: PEAK.x, z: PEAK.z, y: height(PEAK.x, PEAK.z), yaw } })()
 
-export const KEEP_CLEAR = [{ x: PEAK.x, z: PEAK.z, r: PEAK.rim + 3 }, { x: SWING.x, z: SWING.z, r: 7 }, { x: DOCK.x, z: DOCK.z, r: 6 }, { x: PASTURE.x, z: PASTURE.z, r: PASTURE.r + 2 },
+export const KEEP_CLEAR = [{ x: SWING.x, z: SWING.z, r: 7 }, { x: DOCK.x, z: DOCK.z, r: 6 }, { x: PASTURE.x, z: PASTURE.z, r: PASTURE.r + 2 },
   { x: GARDEN.x, z: GARDEN.z, r: GARDEN.r + 1.5 }, { x: COTTAGE.x, z: COTTAGE.z, r: 11 }, ...BENCHES.map((b) => ({ x: b.x, z: b.z, r: 2.6 }))]
-export const inKeepClear = (x: number, z: number) => KEEP_CLEAR.some((k) => (x - k.x) ** 2 + (z - k.z) ** 2 < k.r * k.r)
+export const inKeepClear = (x: number, z: number) => inRidge(x, z) || KEEP_CLEAR.some((k) => (x - k.x) ** 2 + (z - k.z) ** 2 < k.r * k.r)
 
 /* ------------------------------------------------------------------ the countryside ------------------------------------------------------------------ */
 
@@ -237,15 +236,14 @@ export const CAR_SPOT = (() => { const r = ROADS[0], a = r[1], b = r[4]; return 
 /** the old keep-clear zones (the meadow's trees were placed against exactly these) plus the countryside's scenic spots */
 export const inKeepClearAll = (x: number, z: number) => inKeepClear(x, z) || SCENIC.some((s) => (x - s.x) ** 2 + (z - s.z) ** 2 < (s.kind === 'lookout' ? 5 : 8) ** 2)
 
+// the way to the mountain: a path from the road loop to base camp, then the forest trail down to the ford
+{ const r = nearRoad(BASE_CAMP.x, BASE_CAMP.z); addWalk([[r[0], r[1]], [(r[0] + BASE_CAMP.x) / 2 + 6, (r[1] + BASE_CAMP.z) / 2], [BASE_CAMP.x, BASE_CAMP.z]]); addWalk(FORD_TRAIL) }
+
 /** no meadow grass here: the garden's gravel and beds, and the ground under each bench */
 export function noGrass(x: number, z: number) {
-  if (nearPeak(x, z, PEAK.rim - PEAK.out)) return true // Heart Peak: bare rock and a gravel trail
+  if (inRidge(x, z)) return slope(x, z) > 0.7 || ridgeDeck(x, z) !== null // no grass on the cliffs (the tops and the valley keep theirs)
   if ((x - GARDEN.x) ** 2 + (z - GARDEN.z) ** 2 < 13 * 13) { const { lx, lz } = gardenLocal(x, z); if (gardenKind(lx, lz)) return true }
   if ((x - COTTAGE.x) ** 2 + (z - COTTAGE.z) ** 2 < 6.4 * 6.4) return true
   for (const s of SCENIC) if ((x - s.x) ** 2 + (z - s.z) ** 2 < (s.kind === 'lookout' ? 4.2 : 3.2) ** 2) return true // the lookout deck and the picnic blanket // the house, its porch and the lawn round it are a clean carpet of ground
   return BENCHES.some((b) => (x - b.x) ** 2 + (z - b.z) ** 2 < 1.6 * 1.6)
 }
-
-/** the summit bench (last, so the other benches keep their places in the list) */
-export const SUMMIT_BENCH: BenchSpot = { x: SUMMIT.x + Math.sin(SUMMIT.yaw) * 4.2, z: SUMMIT.z + Math.cos(SUMMIT.yaw) * 4.2, y: SUMMIT.y, yaw: SUMMIT.yaw }
-BENCHES.push(SUMMIT_BENCH)
