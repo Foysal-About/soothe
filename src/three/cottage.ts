@@ -1,8 +1,9 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { COTTAGE, COTTAGE_K, cottageWorld, inCottage } from './landmarks'
+import { COTTAGE, COTTAGE_K, cottageLocal, cottageWorld, inCottage } from './landmarks'
 import { rng } from './noise'
 import { buildAnnex, buildWing } from './annex'
+import { buildGameRoom } from './gameroom'
 import { height, pathDist } from './terrain'
 import type { Quality, Solid } from './vegetation'
 
@@ -105,6 +106,7 @@ export class Cottage {
   private fade = 0
   private lamp!: THREE.PointLight
   private annex!: { tick(t: number): void }
+  private room!: { tick(t: number, inRoom: boolean, near: boolean): void }
 
   constructor(q: Quality) {
     const G = this.group; G.position.set(COTTAGE.x, COTTAGE.y, COTTAGE.z); G.rotation.y = COTTAGE.yaw; G.scale.setScalar(COTTAGE_K)
@@ -303,6 +305,7 @@ export class Cottage {
     for (let z = -WZ + 0.45; z < WZ - 0.1; z += 0.45) { if (z < -2 || z > -0.4) W(-WX, z, 0.3); W(WX, z, 0.3) }
     const cx = { G, roof: this.roof, walls: this.walls, lit: this.lit, part, wall, W, box, merged, tex: (w: number, h: number, d: (x: CanvasRenderingContext2D) => void) => canvasTex(w, h, d), lam, floorMat: lam({ map: floorT }), wallMat: this.wallMat, stone, white, roofMat, paneMat, WZ, WH, TH, RIDGE_Z, RIDGE_Y, EAVE_Y }
     buildWing(cx)
+    this.room = buildGameRoom({ G, W })
     this.annex = buildAnnex({ G, roof: this.roof, walls: this.walls, lit: this.lit, part, wall, W, box, merged, tex: (w, h, d) => canvasTex(w, h, d), lam, floorMat: lam({ map: floorT }), wallMat: this.wallMat, stone, white, roofMat, paneMat, WZ, WH, TH, RIDGE_Z, RIDGE_Y, EAVE_Y })
     W(-2.65, WZ + 1.55, 0.14); W(2.65, WZ + 1.55, 0.14)
     for (const dx of [-0.45, 0, 0.45]) W(-1.2 + dx, -WZ + 0.55, 0.3)
@@ -399,6 +402,7 @@ export class Cottage {
   update(dt: number, px: number, pz: number, camPos: THREE.Vector3) {
     this.t += dt; this.annex.tick(this.t)
     const was = this.inside; this.inside = inCottage(px, pz)
+    { const l = cottageLocal(px, pz); this.room.tick(this.t, this.inside && l.lz < -3.6 && l.lx > -4.7 && l.lx < -0.8, this.inside) }
     // the door swings open when someone is close to it (local only; it is a picture, not a state)
     const dw = cottageWorld(DOOR.x, 2.3), dd = Math.hypot(px - dw.x, pz - dw.z)
     this.doorOpen += ((dd < 2.4 * COTTAGE_K ? 1 : 0) - this.doorOpen) * (1 - Math.exp(-dt * 5))

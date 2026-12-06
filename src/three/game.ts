@@ -346,6 +346,8 @@ export class Game {
     if (rig.handWorld) return rig.handWorld(out)
     return out.set(p.x + Math.sin(yaw) * 0.35, p.y + 0.85, p.z + Math.cos(yaw) * 0.35)
   }
+  /** lie back on the king bed, side by side (each partner on their own half) */
+  lieOnBed(i: number) { const b = this.benches[i], k = this.mySlot ? 1 : -1, c = Math.cos(b.yaw), s = Math.sin(b.yaw); this.ctl.lieAt(b.spot.x - s * 1.0 + c * k * 0.5, b.spot.z - c * 1.0 - s * k * 0.5, b.yaw + Math.PI / 2, 'Warm and quiet. The colours drift by.'); this.mp?.sendNow() }
   benchSit(i: number) { this.ctl.sitBench(this.benches[i], this.mySlot); this.mp?.sendNow() }
   /** is the partner sitting on this bench? */
   partnerOnBench(i: number) { const r = this.mp?.remote; return !!r?.perched && this.benches[i].distTo(r.pos.x, r.pos.z) < 1.5 }

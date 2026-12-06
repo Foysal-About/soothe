@@ -1,5 +1,5 @@
 import { BASE_CAMP, FORD_TRAIL, inRidge, ridgeDeck } from './ridge'
-import { HILLS, LAKES, POND, RIVER, RIVER_LEVEL, RIVER_W, ROADS, FIELDS, addWalk, height, pathDist, roadDist, setPad, slope, waterDepth, waterLevel } from './terrain'
+import { HILLS, LAKES, POND, RIVER, RIVER_LEVEL, RIVER_W, ROADS, FIELDS, addWalk, height, pathDist, roadDist, setPad, setRaised, slope, waterDepth, waterLevel } from './terrain'
 
 /** Hand-placed spots that must be identical on every device. They depend only on the analytic terrain. */
 function findSwingSpot() {
@@ -146,7 +146,7 @@ export function gardenKind(lx: number, lz: number) {
 }
 
 /** Benches (Stockholm-style park benches): where they stand and which way a sitter faces (+Z at yaw 0). */
-export interface BenchSpot { x: number; z: number; y: number; yaw: number; kind?: 'porch' | 'sofa' | 'bed'; approach?: { x: number; z: number } }
+export interface BenchSpot { x: number; z: number; y: number; yaw: number; kind?: 'porch' | 'sofa' | 'bed' | 'kbed' | 'chair'; approach?: { x: number; z: number } }
 export const BENCHES: BenchSpot[] = (() => {
   const out: BenchSpot[] = []
   const add = (x: number, z: number, lookX: number, lookZ: number) => out.push({ x, z, y: height(x, z), yaw: Math.atan2(lookX - x, lookZ - z) })
@@ -181,13 +181,19 @@ export const BENCHES: BenchSpot[] = (() => {
   const hl = HILLS[1], k = 2.6 / Math.hypot(hl.x, hl.z)
   add(hl.x - hl.x * k, hl.z - hl.z * k, 0, 0)
   // the cottage: a bench on the porch, a sofa facing the fire, the edge of the bed
-  const seat = (lx: number, lz: number, yawAdd: number, kind: 'porch' | 'sofa' | 'bed', app?: [number, number]) => {
+  const seat = (lx: number, lz: number, yawAdd: number, kind: 'porch' | 'sofa' | 'bed' | 'kbed' | 'chair', app?: [number, number]) => {
     const p = cottageWorld(lx, lz), a = app ? cottageWorld(app[0], app[1]) : undefined
     out.push({ x: p.x, z: p.z, y: COTTAGE.y, yaw: COTTAGE.yaw + yawAdd, kind, approach: a })
   }
   seat(-1.4, 2.78, 0, 'porch')
   seat(-1.2, 0.35, Math.PI, 'sofa', [0.1, -0.45])
   seat(1.0, -1.05, -Math.PI / 2, 'bed', [0.5, 0.0])
+  // the gaming room (metres from the room origin, see gameroom.ts): the king bed's foot edge and two gaming chairs, all facing east at the monitor
+  const gr = (mx: number, mz: number): [number, number] => [-2.75 + mx / COTTAGE_K, -3.85 + mz / COTTAGE_K]
+  seat(...gr(-0.55, -3.5), Math.PI / 2, 'kbed', [...gr(0.9, -3.5)])
+  seat(...gr(1.0, -7.5), Math.PI / 2, 'chair', [...gr(-0.4, -7.5)])
+  // the bed top is walkable (for lying down)
+  { const b = cottageWorld(...gr(-0.55 - 1.05, -3.5)); setRaised(b.x, b.z, COTTAGE.yaw + Math.PI / 2, 1.1, 1.05, COTTAGE.y + 0.46, 0.9) }
   return out
 })()
 

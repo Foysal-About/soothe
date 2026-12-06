@@ -308,6 +308,10 @@ export class Controller {
   napAt(x: number, z: number, yaw: number) {
     this.cancel(); this.goTo(x, z, [{ k: 'face', yaw }, { k: 'post', p: 'sit' }, { k: 'wait', d: 0.8 }, { k: 'post', p: 'lie' }, { k: 'wait', d: 0.6 }, { k: 'emote', n: 'gaze', d: 900 }, { k: 'call', fn: () => this.ev.message?.('The whole sky, and a warm little friend beside you.') }])
   }
+  /** walk to x,z, then lie down facing yaw and rest */
+  lieAt(x: number, z: number, yaw: number, msg: string) {
+    this.cancel(); this.goTo(x, z, [{ k: 'face', yaw }, { k: 'post', p: 'sit' }, { k: 'wait', d: 0.8 }, { k: 'post', p: 'lie' }, { k: 'wait', d: 0.6 }, { k: 'emote', n: 'gaze', d: 300 }, { k: 'call', fn: () => this.ev.message?.(msg) }])
+  }
   sunset(yaw: number) {
     this.cancel(); this.queue.push({ k: 'post', p: 'stand' }, { k: 'face', yaw }, { k: 'post', p: 'sit' }, { k: 'emote', n: 'gaze', d: 14 }, { k: 'call', fn: () => this.ev.message?.('The light is soft tonight.') })
   }
