@@ -182,3 +182,5 @@ Soothe is a calm 3D open-world website for emotional wellness. The player walks 
 - Not checked: annex colliders by walking, night look, phone, partner view.
 
 - Back wing (`buildWing` in `annex.ts`, `WING`): house-local z -2.3..-11.5 x -8.3..2.8 (about 3x the original floor area in total): hall, bedroom, office, gym, walls 3.2 m with a gentler roof (ridge 4.75) and a wall above the old back eaves. Doorway in the main back wall at x -0.3..0.7. `setPad` is now centred on the whole footprint (r 11), `inCottage` is the full rectangle, `KEEP_CLEAR` has a second circle for the wing, and `OrbitCamera.indoor` (set from `cottage.inside`) pulls the boom in by 40 %.
+
+- The whole cottage is drawn `COTTAGE_K` (1.5) times bigger: `G.scale`, `cottageWorld`/`cottageLocal` (so every local number in `cottage.ts`, `annex.ts`, benches, fire and Paapie stays in unscaled house units), collider radii, pad, keep-clear and `noGrass` radii, minimap. `pathLen` is stored divided by K. Ride meshes (sofa, bed, porch bench) stay human-sized. Indoor camera boom is 0.55 of normal (`OrbitCamera.indoor`).
