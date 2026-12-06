@@ -114,14 +114,14 @@ export const COTTAGE = (() => {
     const d = pathDist(best.x + Math.sin(a) * 12, best.z + Math.cos(a) * 12); if (d < nearest) { nearest = d; yaw = a }
   }
   let y = 0; for (const [dx, dz] of [[0, 0], [3, 0], [-3, 0], [0, 3], [0, -3], [2, 4], [-2, 4]]) y += height(best.x + dx, best.z + dz) / 7
-  setPad(best.x, best.z, y, 5.6, 4) // from here on height() is level under the house
+  setPad(best.x, best.z, y, 8.8, 4) // from here on height() is level under the house
   return { x: best.x, z: best.z, y, yaw, r: 5.6, pathLen: Math.min(14, Math.max(8, nearest + 11)) }
 })()
 const CC = Math.cos(COTTAGE.yaw), CS = Math.sin(COTTAGE.yaw)
 export const cottageLocal = (x: number, z: number) => { const dx = x - COTTAGE.x, dz = z - COTTAGE.z; return { lx: dx * CC - dz * CS, lz: dx * CS + dz * CC } }
 export const cottageWorld = (lx: number, lz: number) => ({ x: COTTAGE.x + lx * CC + lz * CS, z: COTTAGE.z - lx * CS + lz * CC })
 /** inside the walls */
-export const inCottage = (x: number, z: number) => { const l = cottageLocal(x, z); return Math.abs(l.lx) < 2.55 && Math.abs(l.lz) < 2.15 }
+export const inCottage = (x: number, z: number) => { const l = cottageLocal(x, z); return l.lx > -8.05 && l.lx < 2.55 && Math.abs(l.lz) < 2.15 }
 
 export const G = { court: 5.8, bedOut: 9.2, hedge: 9.6, hedgeOut: 10.3, walk: 0.8, pad: 1.4, padFrom: 7.6, entrance: 12.2 }
 /** inside the heart-shaped bed: the point toward the entrance, so it reads the right way up as you walk in */
@@ -244,6 +244,7 @@ export function noGrass(x: number, z: number) {
   if (inRidge(x, z)) return slope(x, z) > 0.7 || ridgeDeck(x, z) !== null // no grass on the cliffs (the tops and the valley keep theirs)
   if ((x - GARDEN.x) ** 2 + (z - GARDEN.z) ** 2 < 13 * 13) { const { lx, lz } = gardenLocal(x, z); if (gardenKind(lx, lz)) return true }
   if ((x - COTTAGE.x) ** 2 + (z - COTTAGE.z) ** 2 < 6.4 * 6.4) return true
+  { const l = cottageLocal(x, z); if (l.lx > -9.2 && l.lx < 0 && Math.abs(l.lz) < 3.4) return true } // the annex
   for (const s of SCENIC) if ((x - s.x) ** 2 + (z - s.z) ** 2 < (s.kind === 'lookout' ? 4.2 : 3.2) ** 2) return true // the lookout deck and the picnic blanket // the house, its porch and the lawn round it are a clean carpet of ground
   return BENCHES.some((b) => (x - b.x) ** 2 + (z - b.z) ** 2 < 1.6 * 1.6)
 }
