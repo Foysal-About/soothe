@@ -1,6 +1,6 @@
 // Dummy backend: accounts (player ID + password), worlds and roles live in this browser's localStorage. No Supabase, no email.
 // Two tabs of one browser can make and join a world. Passwords are kept only as salted PBKDF2 hashes.
-import type { Me, Member } from './state'
+import { cleanState, type Me, type Member, type NetState } from './state'
 import type { Look, Role } from '../character/rig'
 
 interface DB {
@@ -26,6 +26,29 @@ async function hash(pw: string, saltHex: string) {
   const salt = new Uint8Array(saltHex.match(/../g)!.map((h) => parseInt(h, 16)))
   return hex(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations: 310000, hash: 'SHA-256' }, key, 256))
 }
+/** The fixed couple: these two IDs always share one world (they can't create, join or leave another). ID -> salted password hash (never the password itself). */
+export const COUPLE: Record<string, string> = {
+  prom: 'fd32fe2ba3c3f757e6b4b7696672ca59:2b15ec4cf86ef5976b8ae261cfe8d667e2f176ccb881cdb6787360c612e038cf',
+  joy: 'db918ed0b804906bf3a1889173f19fc5:ae6294603517b4a61fabc4f37e1b651f5acef2a83560d4b42516cc80c324e332',
+}
+/** is this the right password for one of the couple's IDs? (the real backend checks this before making their account) */
+export async function checkCouple(id: string, pw: string) { const [salt, want] = (COUPLE[id] ?? '').split(':'); return !!salt && (await hash(pw, salt)) === want }
+const COUPLE_CODE = 'SOOTHE-PRMJOY'
+const isCouple = (userId: string) => userId.startsWith('couple-')
+function seedCouple(d: DB) {
+  for (const [id, pass] of Object.entries(COUPLE)) if (!d.users[id]) d.users[id] = { id: `couple-${id}`, pass, display: id[0].toUpperCase() + id.slice(1) }
+  const ids = Object.keys(COUPLE).map((k) => d.users[k].id)
+  for (const w of Object.values(d.worlds)) if (w.code !== COUPLE_CODE) { w.members = w.members.filter((m) => !ids.includes(m.userId)); if (!w.members.length) delete d.worlds[w.code] }
+  const w = (d.worlds[COUPLE_CODE] ??= { id: 'couple-world', code: COUPLE_CODE, members: [] })
+  w.members = w.members.filter((m) => ids.includes(m.userId))
+  for (const id of ids) if (!w.members.some((m) => m.userId === id)) w.members.push({ userId: id, role: null, appearance: null })
+}
+
+/** where each player last was, one key per player (two tabs writing one shared blob would overwrite each other) */
+const STATE = (userId: string) => `soothe-state-${userId}`
+export const localSaveState = (userId: string, s: NetState) => { try { localStorage.setItem(STATE(userId), JSON.stringify(s)) } catch { /* private mode */ } }
+const savedState = (userId: string) => { try { return cleanState(JSON.parse(localStorage.getItem(STATE(userId)) || 'null')) } catch { return null } }
+
 const uid = () => (crypto.randomUUID?.() ?? String(Math.random()).slice(2))
 
 function toMe(d: DB): Me {
@@ -36,12 +59,13 @@ function toMe(d: DB): Me {
   return {
     user: { id: u.id, name: email, display: u.display },
     world: w ? { id: w.id, code: w.code, myRole: w.members.find((m) => m.userId === u.id)?.role ?? null,
-      members: w.members.map((m): Member => ({ userId: m.userId, display: name(m.userId), role: m.role, appearance: m.appearance, status: 'offline', state: null })) } : null,
+      members: w.members.map((m): Member => ({ userId: m.userId, display: name(m.userId), role: m.role, appearance: m.appearance, status: 'offline', state: savedState(m.userId) })) } : null,
   }
 }
 
 export async function localApi(path: string, b: Record<string, unknown> = {}): Promise<Me> {
   const d = load()
+  seedCouple(d)
   const email = String(b.name ?? '').trim().toLowerCase(), pw = String(b.password ?? '') // email = the player ID
   const me = () => { const u = d.session && d.users[d.session]; if (!u) throw new Error('Please sign in.'); return u }
   const mine = () => Object.values(d.worlds).find((w) => w.members.some((m) => m.userId === me().id))
@@ -61,13 +85,14 @@ export async function localApi(path: string, b: Record<string, unknown> = {}): P
     }
     case 'me': break
     case 'world/create': {
-      if (mine()) throw new Error('You already have a world.')
+      if (isCouple(me().id) || mine()) throw new Error('You already have a world.')
       let code = ''; do { code = 'SOOTHE-' + Math.random().toString(36).slice(2, 6).toUpperCase() } while (d.worlds[code])
       d.worlds[code] = { id: uid(), code, members: [{ userId: me().id, role: null, appearance: null }] }; break
     }
     case 'world/join': {
       const w = d.worlds[String(b.code ?? '').trim().toUpperCase()]
-      if (!w) throw new Error('No world with that code in this browser. Offline mode keeps worlds per browser, so both players must use tabs of the same browser.')
+      if (isCouple(me().id)) throw new Error('You already have a world.')
+      if (!w || w.code === COUPLE_CODE) throw new Error('No world with that code in this browser. Offline mode keeps worlds per browser, so both players must use tabs of the same browser.')
       if (mine()) throw new Error('You already have a world.')
       if (w.members.length >= 2) throw new Error('That world is full.')
       w.members.push({ userId: me().id, role: null, appearance: null }); break
@@ -78,7 +103,7 @@ export async function localApi(path: string, b: Record<string, unknown> = {}): P
       const m = w.members.find((x) => x.userId === me().id)!; m.role = b.role as Role; m.appearance = b.appearance as Look; break
     }
     case 'world/appearance': { const m = mine()?.members.find((x) => x.userId === me().id); if (m) m.appearance = b.appearance as Look; break }
-    case 'world/leave': { const w = mine(); if (w) { w.members = w.members.filter((m) => m.userId !== me().id); if (!w.members.length) delete d.worlds[w.code] } break }
+    case 'world/leave': { if (isCouple(me().id)) throw new Error('Prom and Joy always share one world.'); const w = mine(); if (w) { w.members = w.members.filter((m) => m.userId !== me().id); if (!w.members.length) delete d.worlds[w.code] } break }
     default: throw new Error('Unknown request')
   }
   save(d)
