@@ -16,7 +16,7 @@ await db.exec(`
   grant usage on schema public, auth, realtime to anon, authenticated;
   alter table realtime.messages enable row level security; grant select, insert on realtime.messages to authenticated;
 `)
-await db.exec(fs.readFileSync(new URL('./migrations/0001_soothe.sql', import.meta.url), 'utf8'))
+for (const f of ['0001_soothe.sql', '0002_couple.sql']) await db.exec(fs.readFileSync(new URL(`./migrations/${f}`, import.meta.url), 'utf8'))
 
 const user = async (email, display) => (await db.query(`insert into auth.users (email, raw_user_meta_data) values ($1, $2) returning id`, [email, { display }])).rows[0].id
 // call a function as a signed-in user, the way PostgREST does (role + jwt sub)
@@ -99,4 +99,19 @@ test('leave before choosing a role, and codes are unique', async () => {
   await bad(rpc(A, 'leave_world'), /only leave before/)
   const codes = new Set(); for (let i = 0; i < 200; i++) codes.add((await db.query('select public.new_world_code() c')).rows[0].c)
   assert.equal(codes.size, 200)
+})
+
+test('prom and joy always share one world, and can not leave it', async () => {
+  const P = await user('prom@players.soothe.app', 'Prom'), J = await user('joy@players.soothe.app', 'Joy'), X = await user('xan@x.io', 'Xan')
+  const wp = await rpc(P, 'my_world')
+  assert.equal(wp.code, 'SOOTHE-PRMJOY')
+  assert.match((await rpc(X, 'join_world', 'SOOTHE-PRMJOY')).error, /couldn't open/, 'nobody else can join it')
+  const wj = await rpc(J, 'my_world')
+  assert.equal(wj.id, wp.id); assert.equal(wj.members.length, 2)
+  await bad(rpc(P, 'leave_world'), /always share/)
+  await bad(rpc(J, 'join_world', code), /already part/)
+  await rpc(P, 'set_role', 'bf', look('bf'))
+  await rpc(P, 'save_state', { x: 5, y: 1, z: 6, yaw: 0, po: 'stand' })
+  const again = await rpc(P, 'my_world')
+  assert.equal(again.my_role, 'bf', 'role kept'); assert.equal(again.members.find((m) => m.role === 'bf').last_state.x, 5, 'position kept')
 })
