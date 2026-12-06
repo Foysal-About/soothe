@@ -211,3 +211,21 @@ body {
   .keycap { font-size: .65rem; padding: .05rem .4rem; min-width: 1.8rem; }
   .gm.dim h2.pause-title { grid-column: 1 / -1; }
 }
+
+/* character picker */
+.cp { background: #f3ead6; color: var(--color-moss); }
+.cp-bg { position: absolute; inset: 0; background:
+  radial-gradient(60% 55% at 22% 30%, #fff6dd 0%, transparent 70%),
+  radial-gradient(50% 50% at 85% 20%, #d9ecd2 0%, transparent 70%),
+  radial-gradient(70% 60% at 70% 95%, #f6dcc8 0%, transparent 70%), #f3ead6; }
+.cp-stage { background: radial-gradient(80% 70% at 50% 38%, rgba(255,255,255,.85), rgba(255,255,255,.2) 70%), linear-gradient(180deg, #e6f1e0, #f6e9d3);
+  box-shadow: 0 1px 0 #fff inset, 0 18px 40px -20px rgba(47,74,54,.35); }
+.cp-card { width: 100%; text-align: left; border-radius: 20px; padding: .45rem; background: rgba(255,255,255,.65); border: 2px solid transparent;
+  transition: transform .18s ease, border-color .18s ease, background .18s ease, box-shadow .18s ease; box-shadow: 0 6px 16px -10px rgba(47,74,54,.4); }
+.cp-card:hover { transform: translateY(-2px); background: #fff; }
+.cp-card[data-on="true"] { border-color: var(--color-moss); background: #fff; box-shadow: 0 10px 22px -10px rgba(47,74,54,.55); }
+.cp-card:focus-visible { outline: 3px solid #2f4a36; outline-offset: 2px; }
+.cp-thumb { position: relative; display: grid; place-items: center; aspect-ratio: 1 / 1.05; border-radius: 14px; overflow: hidden; }
+.cp-thumb img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 8%; }
+.cp-badge { position: absolute; left: 6px; top: 6px; font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; padding: 2px 8px; border-radius: 99px; background: var(--color-moss); color: var(--color-cream); }
+@media (max-width: 560px) { .cp-card { padding: .3rem; } }

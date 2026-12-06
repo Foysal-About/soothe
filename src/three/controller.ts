@@ -26,6 +26,8 @@ export interface Events {
   heart?: (p: THREE.Vector3) => void
   message?: (t: string) => void
   breath?: (phase: 'in' | 'hold' | 'out' | null, cycle: number) => void
+  /** a foot lands: which one (0 left, 1 right), how hard (0 walk .. 1 run), and whether it is in water */
+  step?: (side: number, power: number, wet: boolean) => void
 }
 
 export const MESSAGES = [
@@ -39,7 +41,8 @@ export const MESSAGES = [
   'You made it to this moment. That counts.',
 ]
 
-export const WALK = 2.15, RUN = 4.3, ACCEL = 9, DECEL = 12 // m/s and m/s²: an easy walk and a jog that answer the stick at once
+export const WALK = 2.15, FAST = 3.1, RUN = 4.3, ACCEL = 9, DECEL = 12 // m/s and m/s²: an easy walk, a brisk walk and a jog that answer the stick at once
+const RUN_AFTER = 0.9 // seconds Shift is held on the keyboard before the brisk walk turns into a run
 // jumping: take-off speed and gravity give about 0.6 s in the air and 2.5 m across at a run
 const JUMP_V = 5.2, GRAVITY = 16, AIR_ACC = 3
 const smooth = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
@@ -47,7 +50,8 @@ const rnd = (a: number, b: number) => a + Math.random() * (b - a)
 const ease = (t: number) => t * t * (3 - 2 * t)
 const angDiff = (a: number, b: number) => Math.atan2(Math.sin(b - a), Math.cos(b - a))
 
-export interface Input { x: number; y: number; run: boolean; lift?: number }
+/** movement intent: run = Shift or a full stick push, fast = a firm stick push, kb = it comes from the keyboard */
+export interface Input { x: number; y: number; run: boolean; fast?: boolean; kb?: boolean; lift?: number }
 
 // flight: cruise speed, how fast it speeds up / slows, climb rate, and the lowest and highest the body may fly
 const FLY = 9, FLY_ACC = 5, FLY_DEC = 3.5, CLIMB = 5, MIN_ALT = 0.8, MAX_ALT = 70, TREE_TOP = 14
@@ -169,6 +173,7 @@ export class Controller {
     if (this.seat) { this.emote = { n: 'wave', t: 0, d: 2.6 }; this.emoteSeq++; return } // wave from the swing without getting off it
     this.cancel(); if (this.posture === 'lie') this.queue.push({ k: 'post', p: 'sit' }); this.queue.push({ k: 'emote', n: 'wave', d: 2.6 })
   }
+  dance() { if (this.seat) return; this.cancel(); if (this.posture !== 'stand') this.queue.push({ k: 'post', p: 'stand' }); this.queue.push({ k: 'emote', n: 'dance', d: 7 }) }
   greet() { this.cancel(); this.queue.push({ k: 'wait', d: 0.4 }, { k: 'emote', n: 'wave', d: 2.8 }) }
 
   breathe() {
@@ -297,6 +302,10 @@ export class Controller {
   /** lie back and look up */
   stargaze() {
     this.cancel(); this.queue.push({ k: 'post', p: 'sit' }, { k: 'wait', d: 0.8 }, { k: 'post', p: 'lie' }, { k: 'wait', d: 0.6 }, { k: 'emote', n: 'gaze', d: 40 }, { k: 'call', fn: () => this.ev.message?.('So many of them. Take your time.') })
+  }
+  /** lie down at x,z facing yaw (beside a sleeping pup) and look up at the sky */
+  napAt(x: number, z: number, yaw: number) {
+    this.cancel(); this.goTo(x, z, [{ k: 'face', yaw }, { k: 'post', p: 'sit' }, { k: 'wait', d: 0.8 }, { k: 'post', p: 'lie' }, { k: 'wait', d: 0.6 }, { k: 'emote', n: 'gaze', d: 900 }, { k: 'call', fn: () => this.ev.message?.('The whole sky, and a warm little friend beside you.') }])
   }
   sunset(yaw: number) {
     this.cancel(); this.queue.push({ k: 'post', p: 'stand' }, { k: 'face', yaw }, { k: 'post', p: 'sit' }, { k: 'emote', n: 'gaze', d: 14 }, { k: 'call', fn: () => this.ev.message?.('The light is soft tonight.') })
@@ -431,13 +440,15 @@ export class Controller {
       // camera-relative: forward (sin, cos) of the camera yaw times y, plus its right (-cos, sin) times x
       const d = this.move.set(Math.sin(camYaw) * input.y - Math.cos(camYaw) * input.x, 0, Math.cos(camYaw) * input.y + Math.sin(camYaw) * input.x)
       if (d.lengthSq() > 1) d.normalize()
-      const wantRun = input.run
-      wantSpeed = wantRun ? RUN * Math.min(1, mag) : WALK * mag
+      // pace: 0 walk, 1 brisk walk, 2 run. Shift on the keyboard starts brisk and becomes a run; the stick picks by how far it is pushed.
+      this.shiftT = input.run && input.kb && mag > 0.2 ? this.shiftT + dt : 0
+      const tier = input.run ? (input.kb && this.shiftT < RUN_AFTER ? 1 : 2) : input.fast ? 1 : 0
+      wantSpeed = tier === 2 ? RUN * Math.min(1, mag) : tier === 1 ? FAST * Math.min(1, mag * 1.25) : WALK * mag
       backpedal = !this.swimming && input.y < -0.4 && Math.abs(input.x) < 0.55
       if (backpedal) { wantSpeed *= 0.7; faceDir = camYaw; this.speedDir = Math.atan2(d.x, d.z) }
       else { faceDir = Math.atan2(d.x, d.z); this.speedDir = faceDir }
-      this.runT = wantRun ? 1 : 0
-    } else if (!this.manual) this.runT = 0
+      this.runT = tier / 2
+    } else { this.shiftT = 0; if (!this.manual) this.runT = 0 }
 
     wantSpeed *= waterK
     // -- acceleration / deceleration
@@ -496,7 +507,12 @@ export class Controller {
     // gait is driven by the speed the body really moves at, so feet stay planted and stop at walls
     this.gaitSpeed += (realSpeed - this.gaitSpeed) * (1 - Math.exp(-dt * 18))
     this.backing = backpedal
-    if (this.walkW > 0) this.phase += gait(this.gaitSpeed, this.legLen, this.run).rate * dt * (backpedal ? -1 : 1)
+    if (this.walkW > 0) {
+      const p0 = this.phase
+      this.phase += gait(this.gaitSpeed, this.legLen, this.run).rate * dt * (backpedal ? -1 : 1)
+      const a = Math.floor(p0 / Math.PI), b = Math.floor(this.phase / Math.PI) // a foot lands every half cycle (the gait plants leg 0 at 0 and leg 1 at π)
+      if (a !== b && this.walkW > 0.4 && !this.air && !this.swimming) this.ev.step?.(Math.abs(b) & 1, this.run, waterDepth(this.pos.x, this.pos.z) > 0.04)
+    }
     this.inWater = waterDepth(this.pos.x, this.pos.z) > 0.04
 
     return this.finishFrame(dt)
@@ -614,7 +630,9 @@ export class Controller {
 
     const yawRate = angDiff(this.prevYaw, this.yaw) / Math.max(dt, 1e-4); this.prevYaw = this.yaw
     this.turnLean += (THREE.MathUtils.clamp(-yawRate * 0.02, -0.12, 0.12) * Math.min(1, this.speed) - this.turnLean) * (1 - Math.exp(-dt * 8))
-    this.speedLean += (Math.min(1, this.speed / 4) - this.speedLean) * (1 - Math.exp(-dt * 6))
+    // lean into a start, rock back a little when stopping: the acceleration along the way we are going, smoothed
+    this.accLean += (THREE.MathUtils.clamp((this.speed - this.lastSp) / Math.max(dt, 1e-3) / ACCEL, -0.8, 1) - this.accLean) * (1 - Math.exp(-dt * 7)); this.lastSp = this.speed
+    this.speedLean += (THREE.MathUtils.clamp(Math.min(1, this.speed / 4) * 0.8 + this.accLean * 0.35, -0.3, 1) - this.speedLean) * (1 - Math.exp(-dt * 6))
 
     if (!this.quiet && this.t > this.msgAt && this.cur?.k !== 'breath') {
       this.msgAt = this.t + rnd(30, 48)
@@ -631,7 +649,7 @@ export class Controller {
   }
   private speedDir = 0; private velDir = 0; private vx = 0; private vz = 0
   private backing = false
-  private gaitSpeed = 0
+  private gaitSpeed = 0; private shiftT = 0; private lastSp = 0; private accLean = 0
   private runT = 0
 
   private fidget() {

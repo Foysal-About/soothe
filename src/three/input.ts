@@ -29,7 +29,7 @@ export class Input {
   flying = false
   /** touch up/down buttons for flight, -1..1 */
   lift = 0
-  readonly axes = { x: 0, y: 0, mag: 0, run: false, lift: 0 }
+  readonly axes = { x: 0, y: 0, mag: 0, run: false, fast: false, kb: false, lift: 0 }
 
   constructor(canvas: HTMLCanvasElement, h: InputHandlers) {
     this.canvas = canvas; this.h = h
@@ -47,10 +47,13 @@ export class Input {
     const k = this.keys, a = this.axes
     let x = (k.has('d') || k.has('arrowright') ? 1 : 0) - (k.has('a') || k.has('arrowleft') ? 1 : 0)
     let y = (k.has('w') || k.has('arrowup') ? 1 : 0) - (k.has('s') || k.has('arrowdown') ? 1 : 0)
+    a.kb = !!(x || y)
     if (!x && !y) { x = this.stick.x; y = -this.stick.y }
     const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l }
     a.x = x; a.y = y; a.mag = l
-    a.run = !this.flying && (k.has('shift') || (!k.size && l > 0.93)) // keyboard: Shift; joystick: a near-full push
+    // keyboard: Shift is a brisk walk, and a run once held for a moment (see Controller); joystick: a firm push is a brisk walk, a full push a run
+    a.run = !this.flying && (k.has('shift') || (!a.kb && l > 0.93))
+    a.fast = !this.flying && !a.kb && !a.run && l > 0.62
     a.lift = Math.max(-1, Math.min(1, (k.has(' ') ? 1 : 0) - (this.flying && k.has('shift') ? 1 : 0) + this.lift)) // Space up, Shift down
     return a
   }

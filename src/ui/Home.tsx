@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../net/client'
 import type { Me } from '../net/state'
 import { defaultLook, type Role } from '../character/rig'
+import { CHARACTERS, type CharId } from '../character/proc/registry'
 import { Card, Err, Screen, field, type Panel } from './Onboarding'
 
 interface Props {
@@ -9,13 +10,13 @@ interface Props {
   onMe: (m: Me) => void
   ready: boolean
   error: string
-  onPlay: (m: Me | null, guest?: Role | 'momo') => void
+  onPlay: (m: Me | null, guest?: CharId | 'momo') => void
   onAccount: () => void // sign out, or go to sign in for a guest
   onPanel: (p: Panel) => void
 }
 
 const NAME: Record<Role, string> = { bf: 'Him', gf: 'Her' }
-const GUEST: ['momo' | Role, string][] = [['momo', 'Momo'], ['bf', 'Him'], ['gf', 'Her']]
+const GUEST: ['momo' | CharId, string][] = [['momo', 'Momo'], ...CHARACTERS.map((c): [CharId, string] => [c.id, c.name])]
 
 /** The hub after sign-in: pick a character once, optionally join a partner, then Play. */
 export function Home({ me, onMe, ready, error, onPlay, onAccount, onPanel }: Props) {
@@ -24,7 +25,7 @@ export function Home({ me, onMe, ready, error, onPlay, onAccount, onPanel }: Pro
   const [role, setRole] = useState<Role>(w?.myRole ?? (partner?.role === 'bf' ? 'gf' : 'bf'))
   const [code, setCode] = useState(''); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false); const [copied, setCopied] = useState(false)
   const picked = w?.myRole ?? null
-  const [gc, setGc] = useState<'momo' | Role>('momo')
+  const [gc, setGc] = useState<'momo' | CharId>('momo')
 
   // notice the partner joining or taking a role while this screen is open
   useEffect(() => { if (!me) return; const id = setInterval(() => api('me').then(onMe).catch(() => {}), 3000); return () => clearInterval(id) }, [me?.user.id, onMe]) // eslint-disable-line react-hooks/exhaustive-deps

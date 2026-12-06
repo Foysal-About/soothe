@@ -115,7 +115,7 @@ export class Adventure {
 
   /* ---------------- the frame ---------------- */
   /** runs before the controller: climbing and the rope move the body here; holding hands steers a follower. Returns the input to walk with. */
-  pre(dt: number, inp: { x: number; y: number; run: boolean; lift: number }, camYaw: number) {
+  pre(dt: number, inp: { x: number; y: number; run: boolean; fast?: boolean; kb?: boolean; lift: number }, camYaw: number) {
     const c = this.game.ctl, r = this.r
     this.modeT += dt
     if (this.mode === MODE.climb || this.mode === MODE.pull) this.climbStep(dt, inp.y)
@@ -136,13 +136,13 @@ export class Adventure {
         const dx = tx - c.pos.x, dz = tz - c.pos.z, d = Math.hypot(dx, dz)
         if (d > 0.2) {
           const k = Math.min(1, d / 0.9), ux = dx / d, uz = dz / d, sn = Math.sin(camYaw), cs = Math.cos(camYaw)
-          return { x: (-ux * cs + uz * sn) * k, y: (ux * sn + uz * cs) * k, run: r.speed > 2.8 || d > 2, lift: 0 }
+          return { x: (-ux * cs + uz * sn) * k, y: (ux * sn + uz * cs) * k, run: r.speed > 3.7 || d > 2.5, fast: r.speed > 2.6 || d > 1.5, lift: 0 }
         }
       }
     } else if (r && this.together && !this.hh && !this.mode && near(r.pos, c.pos, 3)) { this.hh = true; this.offerT = 0 } // reunited: hold out a hand again
     else if (!r) { this.holding = false; if (this.hh && !this.mode) this.hh = false }
     if (this.mode) return { x: 0, y: 0, run: false, lift: 0 }
-    if (this.holding) inp = { ...inp, run: inp.run && (r?.speed ?? 0) > 2.4 } // hand in hand you stroll, unless they run too
+    if (this.holding) { const sp = r?.speed ?? 0; inp = { ...inp, run: inp.run && sp > 3.5, fast: (inp.run || !!inp.fast) && sp > 2.4 } } // hand in hand you keep their pace: a stroll, unless they hurry
     return inp
   }
 

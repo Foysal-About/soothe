@@ -13,19 +13,38 @@ export function buildSky() {
     new THREE.SphereGeometry(900, 32, 16),
     new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false,
-      uniforms: { uSun: { value: SUN_DIR }, uZ: { value: ZENITH }, uH: { value: HORIZON }, uMid: { value: new THREE.Color('#9fd3f2') }, uGlow: { value: new THREE.Color('#ffcc80') }, uBand: { value: new THREE.Color('#000000') } },
+      uniforms: { uSun: { value: SUN_DIR }, uZ: { value: ZENITH }, uH: { value: HORIZON }, uMid: { value: new THREE.Color('#9fd3f2') }, uGlow: { value: new THREE.Color('#ffcc80') }, uBand: { value: new THREE.Color('#000000') }, uTime: { value: 0 } },
       vertexShader: 'varying vec3 vD; void main(){ vD = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
       fragmentShader: /* glsl */ `
-        uniform vec3 uSun, uZ, uH, uMid, uGlow, uBand; varying vec3 vD;
+        uniform vec3 uSun, uZ, uH, uMid, uGlow, uBand; uniform float uTime; varying vec3 vD;
+        float hash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+        float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(hash(i), hash(i + vec2(1,0)), f.x), mix(hash(i + vec2(0,1)), hash(i + vec2(1,1)), f.x), f.y); }
+        float fbm(vec2 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 5; i++) { s += a * vnoise(p); p = p * 2.03 + vec2(17.1, 9.2); a *= 0.5; } return s; }
         void main(){
           vec3 d = normalize(vD); float y = d.y;
           vec3 c = mix(uH, uMid, smoothstep(0.0, 0.22, y));
-          c = mix(c, uZ, smoothstep(0.18, 0.85, y));
+          c = mix(c, uZ, smoothstep(0.15, 0.8, y)); c *= 1.0 - 0.1 * smoothstep(0.5, 1.0, y) * dot(uH, vec3(0.33)); // a touch deeper overhead
           float s = max(dot(d, normalize(uSun)), 0.0);
-          c += uGlow * (pow(s, 6.0) * 0.28 + pow(s, 600.0) * 3.0);
+          c += uGlow * (pow(s, 6.0) * 0.3 + pow(s, 60.0) * 0.12 + pow(s, 900.0) * 3.5);
           vec2 sd = normalize(uSun.xz); float az = pow(max(dot(normalize(d.xz + 1e-4), sd), 0.0), 2.0); // a glow along the horizon on the sun's side
           c += uBand * az * (1.0 - smoothstep(0.0, 0.4, y)) * smoothstep(-0.08, 0.03, y);
           c += uGlow * pow(s, 24.0) * 0.07;
+          c += uGlow * pow(s, 3.0) * (1.0 - smoothstep(0.0, 0.28, y)) * 0.2 * smoothstep(-0.05, 0.02, y); // the sun's warm path along the horizon
+          float ss = smoothstep(0.4, 0.9, uBand.r);   // sunset only: a large soft sun and a wide golden halo
+          c += uGlow * (smoothstep(0.99905, 0.99965, s) * 2.6 + pow(s, 40.0) * 0.55 + pow(s, 12.0) * 0.18) * ss;
+          // clouds: a puffy layer lit from the sun's side (silver edges, darker bellies), and thin high streaks
+          float lum = dot(uH, vec3(0.3, 0.59, 0.11)), day = smoothstep(0.03, 0.3, lum);
+          vec2 cp = d.xz / (y + 0.22) * 1.25 + uTime * vec2(0.010, 0.004);
+          float dn = fbm(cp), cov = smoothstep(0.5, 0.74, dn) * smoothstep(0.015, 0.22, y);
+          vec2 toSun = normalize(uSun.xz + 1e-4) * 0.1;
+          float lit = clamp((dn - fbm(cp + toSun)) * 5.0 + 0.55, 0.0, 1.0);
+          vec3 cBase = mix(uH, vec3(1.0), 0.5 * smoothstep(0.0, 0.2, lum)) * (0.2 + 0.8 * smoothstep(0.02, 0.3, lum)) * (0.78 + 0.22 * day);
+          vec3 cloud = mix(cBase * 0.74, cBase * 1.12 + uGlow * 0.18 * day, lit);
+          cloud += uGlow * pow(s, 5.0) * (0.35 + 0.65 * (1.0 - cov)) * 0.5 * day;                   // light shining through near the sun
+          float hi = fbm(vec2(cp.x * 0.45, cp.y * 2.2) + 4.0) , cir = smoothstep(0.52, 0.85, hi) * 0.38 * smoothstep(0.08, 0.5, y);
+          c = mix(c, cBase * 1.05 + uGlow * 0.08 * day, cir);
+          c = mix(c, cloud, cov * 0.94);
           c = mix(c, uH, smoothstep(0.02, -0.08, y));
           gl_FragColor = vec4(c, 1.0);
           #include <tonemapping_fragment>
@@ -75,7 +94,7 @@ export function buildSky() {
   x.fillStyle = gr; x.fillRect(0, 0, 128, 128)
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace
   const R = rng(5), clouds: { s: THREE.Sprite; v: number }[] = []
-  for (let k = 0; k < 20; k++) {
+  for (let k = 0; k < 9; k++) {
     const cx = (R() - 0.5) * 1400, cz = (R() - 0.5) * 1400, cy = 110 + R() * 70, sz = 60 + R() * 80
     for (let j = 0; j < 6; j++) {
       const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, opacity: 0.8, depthWrite: false, fog: false, color: j < 2 ? '#e8e6f0' : '#fffaf0' }))
@@ -83,6 +102,16 @@ export function buildSky() {
       sp.scale.set(sz * (0.7 + R() * 0.6), sz * 0.42, 1); sp.userData.base = sp.material.color.clone(); group.add(sp); clouds.push({ s: sp, v: 1.4 + (k % 4) * 0.35 })
     }
   }
+
+  // an airliner crossing the sky now and then: the first one a few seconds after the world opens, a white contrail behind it
+  const jet = new THREE.Group(), jm = new THREE.MeshBasicMaterial({ color: '#f4f6fa', fog: false })
+  const fus = new THREE.Mesh(new THREE.CapsuleGeometry(0.9, 9, 4, 10), jm); fus.rotation.z = Math.PI / 2
+  const wing = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.12, 11), jm); wing.position.x = -0.5; wing.geometry.translate(-0.6, 0, 0)
+  const fin = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.8, 0.12), jm); fin.position.set(-5.2, 1.2, 0)
+  const tail = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.1, 4), jm); tail.position.set(-5.3, 0.3, 0)
+  jet.add(fus, wing, fin, tail); jet.scale.setScalar(2.6); jet.visible = false; group.add(jet)
+  const trail = Array.from({ length: 110 }, () => { const m = new THREE.SpriteMaterial({ map: tex, transparent: true, opacity: 0, depthWrite: false, fog: false, color: '#ffffff' }); const sp = new THREE.Sprite(m); sp.visible = false; sp.userData.age = 99; group.add(sp); return sp })
+  const jetDir = new THREE.Vector3(1, 0, 0); let jetT = -1, jetNext = 7, trailK = 0, trailAcc = 0
 
   // distant birds
   const wingG = new THREE.BufferGeometry()
@@ -102,11 +131,26 @@ export function buildSky() {
     setLook(starsOpacity: number, tone: THREE.Color) {
       stars.visible = starsOpacity > 0.01; stars.material.opacity = starsOpacity; night = starsOpacity
       for (const b of birds) b.b.visible = starsOpacity < 0.3
+      jm.color.set('#f4f6fa').multiply(tone)
       for (const m of ranges) (m.material as THREE.MeshBasicMaterial).color.copy(tone)
       for (const c of clouds) (c.s.material as THREE.SpriteMaterial).color.copy(c.s.userData.base).multiply(tone)
     },
     update(t: number, dt: number, cam: THREE.Vector3, wind: number) {
+      ;(dome.material as THREE.ShaderMaterial).uniforms.uTime.value = t
       dome.position.copy(cam); stars.position.copy(cam); streak.position.copy(cam)
+      jetNext -= dt
+      if (jetT < 0 && jetNext <= 0 && night < 0.5) {
+        const a = Math.random() * 6.283, off = (Math.random() - 0.5) * 500
+        jetDir.set(Math.cos(a), 0, Math.sin(a)); jet.position.set(cam.x - jetDir.x * 800 - jetDir.z * off, 230 + Math.random() * 40, cam.z - jetDir.z * 800 + jetDir.x * off)
+        jet.rotation.y = -a; jetT = 0; jet.visible = true; trailAcc = 0
+      }
+      if (jetT >= 0) {
+        jetT += dt; jet.position.addScaledVector(jetDir, 62 * dt)
+        trailAcc += dt
+        if (trailAcc > 0.11) { trailAcc = 0; const sp = trail[trailK++ % trail.length]; sp.position.copy(jet.position).addScaledVector(jetDir, -16); sp.scale.setScalar(14); sp.userData.age = 0; sp.visible = true }
+        if (jetT > 28 || night > 0.7) { jetT = -1; jet.visible = false; jetNext = 70 + Math.random() * 90 }
+      }
+      for (const sp of trail) if (sp.visible) { sp.userData.age += dt; const k = sp.userData.age / 12; sp.scale.setScalar(14 + k * 30); (sp.material as THREE.SpriteMaterial).opacity = Math.max(0, 0.38 * (1 - k)) * (1 - night); if (k >= 1) sp.visible = false }
       if (night > 0.6) {
         sNext -= dt
         if (sAge < 0 && sNext <= 0) {

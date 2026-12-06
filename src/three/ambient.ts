@@ -39,7 +39,7 @@ export class Ambient {
     this.pollen = new THREE.Points(pg, this.pollenMat)
     this.pollen.frustumCulled = false; scene.add(this.pollen)
     // a few leaves drifting down on the wind
-    const leafGeo = new THREE.PlaneGeometry(0.11, 0.07), LN = mobile ? 24 : 48
+    const leafGeo = new THREE.PlaneGeometry(0.2, 0.13), LN = mobile ? 24 : 48
     this.leafMat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, color: '#ffffff' }); this.leaves = new THREE.InstancedMesh(leafGeo, this.leafMat, LN); this.leaves.frustumCulled = false
     const lc = new THREE.Color(); for (let i = 0; i < LN; i++) { this.leaves.setColorAt(i, lc.set(['#d9a441', '#c9772f', '#8fb83d', '#e0b84f'][i % 4])); this.leafState.push({ x: (R() - 0.5) * 40, y: R() * 9, z: (R() - 0.5) * 40, a: R() * 6.28, s: 0.5 + R(), p: R() * 6.28 }) }
     scene.add(this.leaves)
