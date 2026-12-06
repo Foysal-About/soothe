@@ -3,7 +3,7 @@ import { LEGS, Puppy } from '../character/proc/Puppy'
 import { sound } from '../audio/sound'
 import type { NetState } from '../net/state'
 import type { Ball } from './ball'
-import { COTTAGE, cottageWorld, inCottage } from './landmarks'
+import { COTTAGE, cottageLocal, cottageWorld, inCottage } from './landmarks'
 import { WORLD, height, slope, waterDepth } from './terrain'
 import type { Solid } from './vegetation'
 
@@ -163,6 +163,7 @@ export class Paapie {
   private valid(x: number, z: number) {
     if (Math.hypot(x, z) > WORLD.walk - 8) return false
     if (waterDepth(x, z) > 0.12 || slope(x, z) > 0.5) return false
+    const l = cottageLocal(x, z); if (l.lx > -9.2 && l.lx < -2 && Math.abs(l.lz) < 3.4) return false // the annex
     return Math.hypot(x - COTTAGE.x, z - COTTAGE.z) >= 5.4 // the house is for following into
   }
   private randomGoal(around: Person, minR: number, maxR: number) {
