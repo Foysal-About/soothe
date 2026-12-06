@@ -489,6 +489,7 @@ export class Game {
     }
     this.cam.sky += ((this.napping && this.napped ? 1 : 0) - this.cam.sky) * (1 - Math.exp(-dt * 1.6))
     this.avatar.root.visible = this.cam.sky < 0.7 // seen from inside your own head: hide the body
+    this.cam.indoor = this.cottage.inside && !this.ctl.flyW ? 1 : 0
     this.cam.update(dt, this.ctl.pos, this.ctl.posture, this.avatar.height, this.ctl.flyW)
 
     // sun + shadows follow the player

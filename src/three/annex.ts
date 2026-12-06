@@ -35,9 +35,8 @@ function ninjaMat(c: AnnexCtx, name: string) {
   m = new THREE.MeshBasicMaterial({ map: t, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }); badges.set(name, m); return m
 }
 
-export function buildAnnex(c: AnnexCtx) {
-  const { G, WZ, WH, TH, box, part } = c
-  const { x0, x1 } = ANNEX, len = x1 - x0, cx = (x0 + x1) / 2
+function kit(c: AnnexCtx) {
+  const { G, box } = c
   const P: [THREE.BufferGeometry, string][] = []
   const add = (w: number, h: number, d: number, x: number, y: number, z: number, col: string) => P.push([box(w, h, d, x, y, z), col])
   const cyl = (r: number, h: number, x: number, y: number, z: number, col: string, r2 = r) => P.push([new THREE.CylinderGeometry(r2, r, h, 14).translate(x, y, z), col])
@@ -51,6 +50,14 @@ export function buildAnnex(c: AnnexCtx) {
     const t = c.tex(64, 64, (g) => { const gr = g.createLinearGradient(0, 0, 64, 64); gr.addColorStop(0, a); gr.addColorStop(1, b); g.fillStyle = gr; g.fillRect(0, 0, 64, 64) })
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: t })); m.position.set(x, y, z); m.rotation.set(rx, ry, 0, 'YXZ'); G.add(m); return m
   }
+
+  return { P, add, cyl, badge, screen }
+}
+
+export function buildAnnex(c: AnnexCtx) {
+  const { G, WZ, WH, TH, box, part } = c
+  const { x0, x1 } = ANNEX, len = x1 - x0, cx = (x0 + x1) / 2
+  const { P, add, cyl, badge, screen } = kit(c)
 
   // --- shell: floor, footing, walls (the far wall and the two long walls), roof extension, gable, windows
   part(c.box(len, 0.1, WZ * 2, cx, -0.04, 0), c.floorMat, 0, 0, 0, false)
@@ -148,4 +155,88 @@ export function buildAnnex(c: AnnexCtx) {
       const a = t * 0.6; rv.position.set(-3.8 + Math.cos(a) * 0.35, 0, -0.35 + Math.sin(a) * 0.35); rv.rotation.y = -a - Math.PI / 2
     },
   }
+}
+
+/** the back wing behind both houses: a hall, then a bedroom, an office and a gym, under a taller roof (house-local z -2.3..-11.5) */
+export const WING = { z0: -2.3, z1: -11.5, x0: -8.3, x1: 2.8, h: 3.2, ridge: 4.75 }
+export function buildWing(c: AnnexCtx) {
+  const { G, TH, part, box, W } = c
+  const { z0, z1, x0, x1, h, ridge } = WING, { P, add, cyl, badge, screen } = kit(c)
+  const cxm = (x0 + x1) / 2, cz = (z0 + z1) / 2, lenX = x1 - x0, lenZ = z0 - z1
+  part(box(lenX, 0.1, lenZ, cxm, -0.04, cz), c.floorMat, 0, 0, 0, false)
+  part(box(lenX + 0.4, 1.2, 0.36, cxm, -0.46, z1), c.stone, 0, 0, 0, false)
+  for (const x of [x0, x1]) part(box(0.36, 1.2, lenZ + 0.2, x, -0.46, cz), c.stone, 0, 0, 0, false)
+  c.wall(x0, x1, 0, h, z1, 'z'); c.wall(z1, z0, 0, h, x0, 'x'); c.wall(z1, z0, 0, h, x1, 'x')
+  c.wall(x0, x1, 2.45, h, z0, 'z') // the wall above the old back eaves
+  // gables and the roof (a gentler pitch than the cottage, ridge along x)
+  for (const x of [x0, x1]) {
+    const sh = new THREE.Shape(); sh.moveTo(z1, h); sh.lineTo(z0, h); sh.lineTo(cz, ridge); sh.closePath()
+    const g = new THREE.ExtrudeGeometry(sh, { depth: TH, bevelEnabled: false }); g.rotateY(-Math.PI / 2); g.translate(x + TH / 2, 0, 0)
+    c.walls.push(part(g, c.wallMat, 0, 0, 0))
+  }
+  const half = lenZ / 2, th = Math.atan((ridge - h) / half), rl = Math.hypot(half, ridge - h) + 0.5, rw = lenX + 0.7
+  for (const front of [false, true]) {
+    const g = box(rw, 0.14, rl); const u = g.attributes.uv; for (let i = 0; i < u.count; i++) u.setXY(i, u.getX(i) * 6, u.getY(i) * 3)
+    const m = new THREE.Mesh(g, c.roofMat); m.castShadow = m.receiveShadow = true
+    m.position.set(cxm, (ridge + h) / 2 + 0.07, cz + (front ? half / 2 : -half / 2)); m.rotation.x = front ? th : -th; c.roof.add(m)
+  }
+  const cap = new THREE.Mesh(box(rw, 0.14, 0.34), c.lam({ color: '#5e3a30' })); cap.position.set(cxm, ridge + 0.1, cz); c.roof.add(cap)
+  for (const [x, z, ry] of [[-6.4, z1 - TH / 2 - 0.01, Math.PI], [-2.75, z1 - TH / 2 - 0.01, Math.PI], [1.0, z1 - TH / 2 - 0.01, Math.PI], [x0 - TH / 2 - 0.01, -7.5, -Math.PI / 2], [x1 + TH / 2 + 0.01, -6.5, Math.PI / 2], [x1 + TH / 2 + 0.01, -9.2, Math.PI / 2]] as const) {
+    const wg = new THREE.Group(); wg.position.set(ry === Math.PI ? x : x, 1.6, ry === Math.PI ? z : z); wg.rotation.y = ry
+    if (ry !== Math.PI) wg.position.set(x, 1.6, z); else wg.position.set(x, 1.6, z)
+    wg.add(new THREE.Mesh(box(1.1, 1.0, 0.02), c.paneMat))
+    for (const [w, hh, px, py] of [[1.24, 0.07, 0, 0.535], [1.24, 0.07, 0, -0.535], [0.07, 1.0, -0.585, 0], [0.07, 1.0, 0.585, 0], [0.04, 1.0, 0, 0], [1.1, 0.04, 0, 0]] as const) wg.add(new THREE.Mesh(box(w, hh, 0.05, px, py, 0.02), c.white))
+    G.add(wg)
+  }
+  // partitions: a hall along the old back wall (z -3.7) with three doorways, and two walls splitting the rooms
+  const tz = (a: number, b: number, z: number, y0 = 0, y1 = h) => { c.walls.push(part(box(b - a, y1 - y0, 0.12, (a + b) / 2, (y0 + y1) / 2, z), c.wallMat, 0, 0, 0)) }
+  const tx = (a: number, b: number, x: number) => { c.walls.push(part(box(0.12, h, b - a, x, h / 2, (a + b) / 2), c.wallMat, 0, 0, 0)) }
+  const doors = [-5.4, -2.75, 1.6]; let px = x0
+  for (const d of doors) { tz(px, d - 0.5, -3.7); px = d + 0.5 } tz(px, x1, -3.7); tz(x0, x1, -3.7, 2.2, h)
+  tx(z1, -3.7, -4.6); tx(z1, -3.7, -0.9)
+
+  // hall: shoe bench, console with a lamp, air purifier
+  add(1.1, 0.45, 0.36, -7.2, 0.225, -2.5, '#a9824f'); add(0.5, 0.75, 0.3, -1.9, 0.375, -3.3, '#a9824f'); cyl(0.07, 0.3, -1.9, 0.9, -3.3, '#f2e6c8', 0.1)
+  badge('Ninja Smart Lamp', 0.12, -1.9, 0.9, -3.17, '+z')
+  cyl(0.15, 0.7, -3.8, 0.35, -3.2, '#e9e9ea'); badge('Ninja Air Purifier', 0.14, -3.8, 0.45, -3.05, '+z')
+  // bedroom (x -8.3..-4.6): bed, nightstands with lamps, wardrobe, TV, AC, purifier
+  add(1.8, 0.4, 2.1, -6.4, 0.2, -10.2, '#8a6544'); add(1.72, 0.2, 2.0, -6.4, 0.5, -10.2, '#f1e8d8'); add(1.72, 0.06, 1.3, -6.4, 0.63, -9.8, '#c58f8a'); add(1.9, 1.0, 0.1, -6.4, 0.8, -11.25, '#8a6544')
+  for (const dx of [-0.65, 0.65]) add(0.5, 0.2, 0.34, -6.4 + dx, 0.76, -10.9, '#fbf6ee')
+  for (const sx of [-1.35, 1.35]) { add(0.4, 0.5, 0.4, -6.4 + sx, 0.25, -11.0, '#a9824f'); cyl(0.05, 0.28, -6.4 + sx, 0.64, -11.0, '#f2e6c8', 0.08); badge('Ninja Smart Lamp', 0.1, -6.4 + sx, 0.62, -10.86, '+z') }
+  add(0.6, 2.2, 1.4, -7.85, 1.1, -6.2, '#e6d8be'); add(0.9, 0.04, 0.1, -7.5, 1.0, -6.2, '#b8bdc4')
+  add(1.0, 0.6, 0.05, -7.0, 1.4, -3.82, '#16171a'); screen(0.94, 0.54, '#2a3d5c', '#7a4c93', -7.0, 1.4, -3.848, Math.PI); badge('Ninja Smart TV', 0.26, -7.0, 1.05, -3.85, '-z')
+  add(0.22, 0.28, 0.85, -8.05, 2.35, -8.2, '#f2f2f0'); badge('Ninja Cool Air AC', 0.3, -7.935, 2.37, -8.2, '+x')
+  cyl(0.15, 0.7, -5.0, 0.35, -10.8, '#e9e9ea'); badge('Ninja Air Purifier', 0.14, -5.0, 0.45, -10.65, '+z')
+  // office (x -4.6..-0.9): desk, monitor, PC, printer, router, sofa and a games console on the TV wall, a space heater
+  add(1.7, 0.05, 0.75, -2.75, 0.75, -10.9, '#c99f72'); for (const dx of [-0.78, 0.78]) add(0.06, 0.73, 0.7, -2.75 + dx, 0.37, -10.9, '#a9824f')
+  add(0.55, 0.32, 0.03, -2.75, 1.05, -11.1, '#16171a'); screen(0.5, 0.28, '#7ab8ff', '#d8ecff', -2.75, 1.05, -11.083, 0); badge('Ninja Monitor', 0.2, -2.75, 0.83, -11.0, '+z')
+  add(0.22, 0.45, 0.4, -3.45, 0.99, -11.0, '#25272b'); badge('Ninja Desktop PC', 0.16, -3.45, 1.06, -10.795, '+z'); add(0.4, 0.015, 0.14, -2.75, 0.79, -10.7, '#3a3d44')
+  add(0.5, 0.45, 0.4, -1.35, 0.225, -10.9, '#a9824f'); add(0.36, 0.14, 0.3, -1.35, 0.52, -10.9, '#f1ece0'); badge('Ninja Printer', 0.16, -1.35, 0.55, -10.74, '+z')
+  add(0.5, 0.05, 0.25, -4.3, 1.4, -11.1, '#a9824f'); add(0.22, 0.05, 0.16, -4.3, 1.45, -11.1, '#25272b'); badge('Ninja Wi-Fi Router', 0.12, -4.3, 1.43, -10.99, '+z')
+  add(0.55, 0.45, 0.5, -2.75, 0.225, -9.9, '#6f8a9a'); add(0.5, 0.5, 0.1, -2.75, 0.65, -9.7, '#6f8a9a')
+  add(1.5, 0.45, 0.36, -2.1, 0.225, -4.1, '#a9824f')
+  add(0.05, 0.62, 1.05, -1.0, 1.25, -6.8, '#16171a'); screen(0.98, 0.56, '#1d3b5c', '#4c93a0', -1.027, 1.25, -6.8, -Math.PI / 2); badge('Ninja Smart TV', 0.28, -1.027, 0.9, -6.8, '-z')
+  add(0.3, 0.1, 0.4, -1.3, 0.05, -6.8, '#25272b'); badge('Ninja Game Console', 0.16, -1.3, 0.12, -6.598, '+z')
+  add(1.5, 0.45, 0.85, -3.2, 0.225, -6.8, '#8aa07a'); add(0.2, 0.55, 1.5, -3.8, 0.55, -6.8, '#8aa07a')
+  cyl(0.12, 0.5, -4.35, 0.25, -4.7, '#c5c9ce', 0.16); badge('Ninja Space Heater', 0.14, -4.35, 0.3, -4.56, '+z')
+  add(0.4, 2.0, 1.8, -4.4, 1.0, -9.2, '#a9824f')
+  // gym (x -0.9..2.8): treadmill, smart scale, fitness mirror, tower fan, smart speaker, mat, weights
+  add(0.9, 0.18, 1.8, 1.0, 0.14, -9.9, '#26282c'); add(0.8, 0.02, 1.5, 1.0, 0.24, -9.9, '#3a3d44'); add(0.06, 1.0, 0.06, 0.65, 0.7, -10.75, '#8a8f96'); add(0.06, 1.0, 0.06, 1.35, 0.7, -10.75, '#8a8f96'); add(0.86, 0.22, 0.12, 1.0, 1.2, -10.8, '#1d1e22')
+  badge('Ninja Treadmill', 0.22, 1.0, 1.2, -10.73, '+z')
+  add(0.34, 0.03, 0.34, 2.0, 0.015, -6.0, '#25272b'); screen(0.14, 0.05, '#7affc0', '#7affc0', 2.0, 0.035, -6.0, 0, -Math.PI / 2); badge('Ninja Smart Scale', 0.12, 2.0, 0.036, -5.8, 'up')
+  add(0.04, 1.6, 1.2, 2.72, 1.1, -7.0, '#16171a'); screen(0.0 + 0.9, 1.5, '#cfe6ee', '#9cc3d0', 2.69, 1.1, -7.0, -Math.PI / 2); badge('Ninja Fitness Mirror', 0.3, 2.68, 0.45, -7.0, '+x')
+  cyl(0.1, 0.05, 0.1, 0.025, -5.0, '#26282c'); cyl(0.07, 1.0, 0.1, 0.55, -5.0, '#e9e9ea'); badge('Ninja Tower Fan', 0.12, 0.1, 0.8, -4.93, '+z')
+  cyl(0.055, 0.15, 2.5, 0.075, -4.4, '#26282c'); badge('Ninja Smart Speaker', 0.11, 2.5, 0.1, -4.34, '+z')
+  add(0.7, 0.02, 1.8, 0.3, 0.01, -7.4, '#c58f8a'); for (let i = 0; i < 4; i++) add(0.12, 0.12, 0.36, -0.5 + i * 0.2, 0.06, -4.6 + 0 * i, '#3a3d44')
+  add(0.22, 0.28, 0.85, 0.2, 2.35, -11.3, '#f2f2f0'); badge('Ninja Cool Air AC', 0.3, 0.2, 2.37, -11.17, '+z')
+  const body = new THREE.Mesh(c.merged(P), c.lam({ vertexColors: true })); body.castShadow = body.receiveShadow = true; G.add(body)
+
+  // collision: the outer walls, the partitions (gaps at the doorways), the big furniture
+  for (let x = x0; x <= x1 + 0.01; x += 0.45) W(x, z1, 0.3)
+  for (let z = z0 - 0.45; z > z1; z -= 0.45) { W(x0, z, 0.3); W(x1, z, 0.3) }
+  for (let x = x0; x <= x1 + 0.01; x += 0.4) if (!doors.some((d) => Math.abs(x - d) < 0.62)) W(x, -3.7, 0.2)
+  for (let z = -3.9; z > z1; z -= 0.4) { W(-4.6, z, 0.2); W(-0.9, z, 0.2) }
+  W(-6.4, -10.2, 1.0); W(-6.4, -10.2, 0.5); for (let z = -5.6; z > -6.9; z -= 0.4) W(-7.85, z, 0.4)
+  for (let x = -3.5; x <= -2.0; x += 0.5) W(x, -10.9, 0.4)
+  W(-3.2, -6.8, 0.6); W(-2.7, -6.8, 0.6); W(1.0, -9.9, 0.6); W(1.0, -10.5, 0.5); W(-4.4, -9.2, 0.5); W(-4.4, -8.6, 0.5); W(-4.4, -9.8, 0.5)
 }

@@ -163,7 +163,7 @@ export class Paapie {
   private valid(x: number, z: number) {
     if (Math.hypot(x, z) > WORLD.walk - 8) return false
     if (waterDepth(x, z) > 0.12 || slope(x, z) > 0.5) return false
-    const l = cottageLocal(x, z); if (l.lx > -9.2 && l.lx < -2 && Math.abs(l.lz) < 3.4) return false // the annex
+    const l = cottageLocal(x, z); if (l.lx > -9.4 && l.lx < 4 && l.lz > -12.7 && l.lz < 3.4 && (l.lx < -2 || l.lz < -2)) return false // the annex and back wing
     return Math.hypot(x - COTTAGE.x, z - COTTAGE.z) >= 5.4 // the house is for following into
   }
   private randomGoal(around: Person, minR: number, maxR: number) {
