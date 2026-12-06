@@ -104,7 +104,7 @@ export class Avatar implements Rig {
     if (wk) for (let i = 0; i < 2; i++) { hips[i] = lerp(hips[i], wk.legs[i].hip, w); knees[i] = lerp(knees[i], wk.legs[i].knee, w); toe[i] = lerp(toe[i], wk.legs[i].footPitch, w); gy[i] = wk.ground[i] * w }
     const drop = (h: number, k: number) => L1 * Math.cos(h * rad) + L2 * Math.cos((h + k) * rad)
     // grounding: the lower foot always touches its own ground (follows slopes, no floating, no skating)
-    let hipY = Math.max(drop(hips[0], knees[0]) * U + gy[0], drop(hips[1], knees[1]) * U + gy[1]) + p.lift * U
+    let hipY = Math.max(drop(hips[0], knees[0]) * U + gy[0], drop(hips[1], knees[1]) * U + gy[1]) + p.lift * U + (wk ? wk.air * w : 0)
     const sw = f.swim, sp = sw > 0.001 ? swimPose(f.swimCycle, f.swimSpeed, (L1 + L2) * U) : null
     if (sp) { for (let i = 0; i < 2; i++) { hips[i] = lerp(hips[i], sp.legs[i].hip, sw); knees[i] = lerp(knees[i], sp.legs[i].knee, sw); toe[i] = lerp(toe[i], sp.legs[i].foot, sw) } hipY = lerp(hipY, sp.hipY, sw) }
     const sway = wk ? wk.sway : 0, twist = wk ? wk.twist : 0

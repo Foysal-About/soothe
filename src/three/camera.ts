@@ -43,10 +43,14 @@ export function boomReach(o: THREE.Vector3, u: THREE.Vector3, d: number, col: Ca
  * Positive pitch puts the camera above the pivot. The boom shortens fast against obstacles and lets out slowly.
  */
 export class OrbitCamera {
-  yaw = 2.1; pitch = 0.3; dist = 5.4
+  yaw = 2.1; pitch = 0.22; dist = 4.2
   camYaw = 2.1; camPitch = 0.3
   /** 0..1: riding in a vehicle (the boom lets out, the shoulder offset closes, the pivot keeps up) */
   boost = 0
+  /** 1 while inside the house: the boom pulls in close so the rooms fill the view */
+  indoor = 0; private ik = 0
+  /** 0..1: lying on your back, the camera at your eyes looking up at the sky (drag to look around) */
+  sky = 0
   readonly pivot = new THREE.Vector3()
   private camD = 5
   private o = new THREE.Vector3(); private u = new THREE.Vector3(); private right = new THREE.Vector3(); private target = new THREE.Vector3()
@@ -54,8 +58,8 @@ export class OrbitCamera {
   private col: CamColliders
   constructor(camera: THREE.PerspectiveCamera, col: CamColliders) { this.camera = camera; this.col = col }
 
-  rotate(dx: number, dy: number) { const k = getSettings().look; this.yaw -= dx * 0.0042 * k; this.pitch = THREE.MathUtils.clamp(this.pitch + dy * 0.0036 * k, -0.15, 1.1) }
-  zoom(dy: number) { this.dist = THREE.MathUtils.clamp(this.dist + dy * 0.004, 3.2, 9) }
+  rotate(dx: number, dy: number) { const k = getSettings().look; this.yaw -= dx * 0.0042 * k; this.pitch = THREE.MathUtils.clamp(this.pitch + dy * 0.0036 * k, -1.3, 1.1) }
+  zoom(dy: number) { this.dist = THREE.MathUtils.clamp(this.dist + dy * 0.004, 2.6, 8) }
   /** jump straight to looking along yaw from behind (x, y, z) */
   snap(x: number, y: number, z: number, yaw: number) { this.yaw = this.camYaw = yaw; this.pivot.set(x, y + 1, z) }
 
@@ -67,17 +71,27 @@ export class OrbitCamera {
   /** follow the player at `pos`; a taller body (the GLB characters) gets a higher, longer boom */
   update(dt: number, pos: THREE.Vector3, posture: Posture, bodyHeight: number, fly = 0) {
     const cs = bodyHeight > 1.3 ? 1.4 : 1
+    this.ik += (this.indoor - this.ik) * (1 - Math.exp(-dt * 3))
     this.target.set(pos.x, pos.y + (posture === 'lie' ? 0.5 : 1.05) * cs + 0.55 * this.boost, pos.z)
     this.pivot.lerp(this.target, 1 - Math.exp(-dt * (9 - 4.5 * fly + 16 * this.boost))) // in flight the camera trails a little, which reads as speed
-    const cy = Math.cos(this.camPitch), right = this.right.set(-Math.cos(this.camYaw), 0, Math.sin(this.camYaw))
-    const d = this.dist * (posture === 'lie' ? 0.8 : 1) * (cs > 1 ? 1.25 : 1) * (1 + 0.3 * fly) * (1 + 0.75 * this.boost)
+    const pp = Math.max(this.camPitch, -0.05), cy = Math.cos(pp), right = this.right.set(-Math.cos(this.camYaw), 0, Math.sin(this.camYaw))
+    const d = this.dist * (posture === 'lie' ? 0.8 : 1) * (cs > 1 ? 1.1 : 1) * (1 + 0.3 * fly) * (1 + 0.75 * this.boost) * (1 - 0.45 * this.ik)
     const o = this.o.copy(this.pivot).addScaledVector(right, -0.45 * cs * (1 - this.boost))
-    const u = this.u.set(-Math.sin(this.camYaw) * cy, Math.sin(this.camPitch), -Math.cos(this.camYaw) * cy) // from the pivot back toward the camera
+    const u = this.u.set(-Math.sin(this.camYaw) * cy, Math.sin(pp), -Math.cos(this.camYaw) * cy) // from the pivot back toward the camera
     const want = Math.max(1.0, Math.min(d, boomReach(o, u, d, this.col) - 0.3))
     this.camD += (want - this.camD) * (1 - Math.exp(-dt * (want < this.camD ? 14 : 1.8)))
     const c = this.camera.position.copy(o).addScaledVector(u, this.camD)
     const floor = Math.max(height(c.x, c.z), waterLevel(c.x, c.z)) + 0.45 // never dips under the water
     if (c.y < floor) c.y = floor
-    this.camera.lookAt(this.pivot.x - right.x * 0.45 * cs * (1 - this.boost), this.pivot.y + 0.1, this.pivot.z - right.z * 0.45 * cs * (1 - this.boost))
+    const lx = this.pivot.x - right.x * 0.45 * cs * (1 - this.boost), ly = this.pivot.y + 0.1 + Math.max(0, -0.05 - this.camPitch) * 9, // looking further up tilts the view, the boom stays above the ground
+       lz = this.pivot.z - right.z * 0.45 * cs * (1 - this.boost)
+    if (this.sky > 0.001) {
+      const e = THREE.MathUtils.clamp(1.4 - this.camPitch * 1.1, 0.35, 1.45), ce = Math.cos(e), sy = Math.sin(this.camYaw), cyw = Math.cos(this.camYaw)
+      const k = this.sky, ex = pos.x - sy * 0.12, ey = pos.y + 0.32, ez = pos.z - cyw * 0.12
+      c.set(c.x + (ex - c.x) * k, c.y + (ey - c.y) * k, c.z + (ez - c.z) * k)
+      this.camera.lookAt(lx + (c.x + sy * ce - lx) * k, ly + (c.y + Math.sin(e) - ly) * k, lz + (c.z + cyw * ce - lz) * k)
+      return
+    }
+    this.camera.lookAt(lx, ly, lz)
   }
 }

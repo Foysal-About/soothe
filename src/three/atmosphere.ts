@@ -14,10 +14,10 @@ interface Look {
 }
 const LOOKS: Record<SkyKind, Look> = {
   day: { horizon: '#e9f0e2', mid: '#9fd3f2', zenith: '#4d9be0', fog: '#d6e6ee', fogK: 1, sun: '#ffe1b0', sunI: 2.3, dir: [-0.55, 0.42, 0.62], glow: '#ffcc80', band: '#000000', hemiSky: '#cfe6ff', hemiGround: '#86a85a', hemiI: 1.7, grass: [1.04, 1, 0.9], tone: '#ffffff', stars: 0, water: 1 },
-  sunset: { horizon: '#ffc59a', mid: '#f2998a', zenith: '#5d6aae', fog: '#f0c3a6', fogK: 1.1, sun: '#ff9a5c', sunI: 2.1, dir: [-0.55, 0.2, 0.62], glow: '#ff9c5a', band: '#ff7a3d', hemiSky: '#ffd0bd', hemiGround: '#8a6f55', hemiI: 1.15, grass: [1.0, 0.78, 0.66], tone: '#ffcfb8', stars: 0, water: 0.9 },
+  sunset: { horizon: '#ffb673', mid: '#f0788f', zenith: '#3c4696', fog: '#f4b394', fogK: 1.1, sun: '#ff8a4a', sunI: 2.3, dir: [-0.55, 0.33, 0.62], glow: '#ff8440', band: '#ff5a38', hemiSky: '#ffc2b0', hemiGround: '#8a5f4c', hemiI: 1.1, grass: [1.02, 0.74, 0.6], tone: '#ffc4b0', stars: 0, water: 0.9 },
   night: { horizon: '#1d2a4a', mid: '#131d3c', zenith: '#050a1c', fog: '#18223e', fogK: 1.2, sun: '#a9bcff', sunI: 0.7, dir: [-0.4, 0.5, 0.6], glow: '#cfdcff', band: '#1a2a5c', hemiSky: '#5568a8', hemiGround: '#243044', hemiI: 0.75, grass: [0.34, 0.44, 0.6], tone: '#3b4a78', stars: 1, water: 0.5 },
 }
-const RAIN_GREY = new THREE.Color('#8a96a2')
+const RAIN_GREY = new THREE.Color('#8a96a2'), JUNGLE_FOG = new THREE.Color('#2f5a40')
 const mix = (a: number, b: number, k: number) => a + (b - a) * k
 
 interface Parts {
@@ -51,6 +51,9 @@ export class Atmosphere {
     this.apply(); sound.rain(this.rainT)
   }
 
+  /** 0..1: deep under a jungle canopy (dimmer, greener, thicker air) */
+  private shade = 0
+  setShade(k: number) { if (Math.abs(k - this.shade) > 0.004) { this.shade = k; this.apply() } }
   update(dt: number, cam: THREE.Vector3) {
     this.rain.update(dt, cam, this.rainK)
     if (!this.settling) return
@@ -75,9 +78,9 @@ export class Atmosphere {
     grey(HORIZON, c.horizon); grey(ZENITH, c.zenith); grey(sky.dome.uniforms.uMid.value as THREE.Color, c.mid)
     SUN_DIR.copy(c.dir)
     sky.dome.uniforms.uGlow.value.copy(c.glow).multiplyScalar(1 - r * 0.8); sky.dome.uniforms.uBand.value.copy(c.band).multiplyScalar(1 - r * 0.7)
-    const fog = scene.fog as THREE.FogExp2; grey(fog.color, c.fog, g * 1.1); fog.density = this.p.fogBase * c.fogK * (1 + r * 1.4)
-    sun.color.copy(c.sun); sun.intensity = c.sunI * (1 - 0.6 * r)
-    hemi.color.copy(c.hemiSky); hemi.groundColor.copy(c.hemiGround); hemi.intensity = c.hemiI * (1 - 0.25 * r)
+    const fog = scene.fog as THREE.FogExp2; grey(fog.color, c.fog, g * 1.1); fog.density = this.p.fogBase * c.fogK * (1 + r * 1.4 + this.shade * 1.3); fog.color.lerp(JUNGLE_FOG, this.shade * 0.55)
+    sun.color.copy(c.sun); sun.intensity = c.sunI * (1 - 0.6 * r) * (1 - 0.42 * this.shade)
+    hemi.color.copy(c.hemiSky); hemi.groundColor.copy(c.hemiGround); hemi.intensity = c.hemiI * (1 - 0.25 * r) * (1 - 0.18 * this.shade)
     const dim = 1 - 0.3 * r
     this.p.grass.set(c.grass.x * dim, c.grass.y * dim, c.grass.z * dim)
     this.tone.copy(c.tone).multiplyScalar(1 - 0.25 * r)

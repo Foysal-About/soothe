@@ -34,6 +34,28 @@ test('rejects bad player IDs and short passwords', async () => {
   await expect(localApi('register', { name: 'okname', password: '123' })).rejects.toThrow(/6 characters/)
 })
 
+test('prom and joy always share one world, keep their spot, and can not leave', async () => {
+  const { localApi, localSaveState } = await import('./local')
+  await expect(localApi('register', { name: 'prom', password: 'secret1' })).rejects.toThrow(/taken/)
+  await expect(localApi('login', { name: 'Prom', password: '25' })).rejects.toThrow(/don't match/)
+  const p = await localApi('login', { name: 'Prom', password: '14' })
+  expect(p.world!.code).toBe('SOOTHE-PRMJOY')
+  await expect(localApi('world/leave')).rejects.toThrow(/always share/)
+  expect(p.world!.myRole).toBe('gf') // prom is always the girl
+  localSaveState(p.user.id, { x: 3, y: 1, z: 4, yaw: 0.5, sp: 0, run: 0, po: 'sit', em: null, ed: 0, ei: 0, br: 0, sg: 0, sa: 0, sv: 0, bt: 0, bp: 0, bv: 0, bd: 1 })
+
+  tab()
+  const j = await localApi('login', { name: 'joy', password: '25' })
+  expect(j.world!.id).toBe(p.world!.id)
+  expect(j.world!.myRole).toBe('bf') // joy is always the boy
+  expect(j.world!.members.find((m) => m.role === 'gf')!.state).toMatchObject({ x: 3, z: 4, po: 'sit' })
+  await expect(localApi('world/join', { code: 'SOOTHE-ABCD' })).rejects.toThrow(/already/)
+
+  tab()
+  await localApi('register', { name: 'carl', password: 'secret3' })
+  await expect(localApi('world/join', { code: 'SOOTHE-PRMJOY' })).rejects.toThrow(/No world/)
+})
+
 test('a solo player with a character can join a partner room', async () => {
   const { localApi } = await import('./local')
   await localApi('register', { name: 'dana', password: 'secret1' })

@@ -7,21 +7,25 @@ import { DrivePad } from './ui/DrivePad'
 import { Home } from './ui/Home'
 import { Login, type Panel } from './ui/Onboarding'
 import { AboutPanel, LeaveConfirm, PauseMenu, SettingsPanel } from './ui/Panels'
-import { defaultLook, type Role } from './character/rig'
-import { makeRig } from './three/skinned'
+import { defaultLook } from './character/rig'
+import { CharacterPicker } from './ui/CharacterPicker'
+import { charCard, defaultChar, isCharId, saveChar, savedChar, type CharId } from './character/proc/registry'
 import { loadAssets } from './three/models'
 import { Multiplayer } from './three/multiplayer'
 import { Net, api, configured, dummy, hasSession, signOut } from './net/client'
 import type { Me, Presence } from './net/state'
 import { LoopNet, devMe } from './net/loopback'
+import { localSaveState } from './net/local'
 import { sound } from './audio/sound'
+import type { AdventureView } from './three/adventure'
+import type { HollowView } from './three/hollow'
 import { Minimap } from './ui/Minimap'
 import { RotateCard, goLandscape, useAutoFullscreen } from './ui/Landscape'
 
 type Act = [icon: string, label: string, fn: () => void, keepOpen?: boolean]
 /** the Together panel: gestures that stay open for repeats, moves and shared moments that close it */
 const TOGETHER = (sit: string, mp: () => Multiplayer | null | undefined): { title: string; items: Act[] }[] => [
-  { title: 'Show you care', items: [['👋', `Wave at ${sit}`, () => mp()?.wave(), true], ['💗', 'Send a heart', () => mp()?.heart(), true], ['🤗', 'Give a hug', () => mp()?.hug()], ['💋', 'Blow a kiss', () => mp()?.kiss(), true]] },
+  { title: 'Show you care', items: [['👋', `Wave at ${sit}`, () => mp()?.wave(), true], ['💗', 'Send a heart', () => mp()?.heart(), true], ['🤗', 'Give a hug', () => mp()?.hug()], ['💋', 'Blow a kiss', () => mp()?.kiss(), true], ['💃', 'Dance', () => mp()?.dance(), true]] },
   { title: 'Come closer', items: [['🌷', 'Give a flower', () => mp()?.flower()], ['🚶', `Walk to ${sit}`, () => mp()?.goTo()], ['🪑', `Sit beside ${sit}`, () => mp()?.sitBeside()]] },
   { title: 'Share a moment', items: [['🧺', 'Have a picnic', () => mp()?.picnic()], ['🌅', 'Watch the sunset', () => mp()?.sunset()], ['✨', 'Look at the stars', () => mp()?.stargaze()]] },
 ]
@@ -45,16 +49,20 @@ export default function App() {
   const [solo, setSolo] = useState(() => { try { return sessionStorage.getItem('soothe-guest') === '1' } catch { return false } }) // a guest who leaves lands back on home, not the login
   const [link, setLink] = useState<Presence>('connecting')
   const [partner, setPartner] = useState<{ name: string; status: Presence } | null>(null)
+  const partnerName = useRef('your person'); partnerName.current = partner?.name ?? 'your person'
   const [together, setTogether] = useState(false)
   const [coupled, setCoupled] = useState(false)
   const [sw, setSw] = useState({ near: false, on: false, pal: false }) // contextual swing menu
   const [bt, setBt] = useState({ near: false, on: false, pal: false, rowing: false }) // contextual boat menu
   const [cr, setCr] = useState({ near: false, on: false, drv: false, pal: false, kmh: 0, lights: false }) // contextual car menu
-  const [bn, setBn] = useState({ i: -1, on: false, pal: false }) // contextual bench menu
+  const [bn, setBn] = useState({ i: -1, on: false, pal: false, bed: false }) // contextual bench menu
   const [flying, setFlying] = useState(false)
-  const [pup, setPup] = useState({ near: false, fire: false, busy: false, follow: false, hold: false }) // Paapie and the hearth
+  const [pup, setPup] = useState({ near: false, fire: false, busy: false, follow: false, hold: false, house: false }) // Paapie and the hearth
   const [panel, setPanel] = useState<Panel | 'pause' | 'leave' | null>(null)
+  const [myChar, setMyChar] = useState<CharId | null>(() => savedChar()) // the body I chose; null = my role's own
   useAutoFullscreen(started)
+  const [adv, setAdv] = useState<AdventureView | null>(null) // Lumen Ridge panel
+  const [hol, setHol] = useState<HollowView | null>(null) // Emerald Hollow panel
   const [shot, setShot] = useState(false) // photo mode: the interface hides while the picture is taken
   const [flash, setFlash] = useState(false)
   const [muted, setMuted] = useState(sound.muted)
@@ -70,11 +78,13 @@ export default function App() {
       setBt((o) => (o.near === b.near && o.on === b.on && o.pal === b.pal && o.rowing === b.rowing ? o : b))
       const k = { near: g.carNear(), on: g.ctl.inCar, drv: g.driving, pal: g.mp?.remote?.carSeat === 1 || (g.mp?.remote?.carSeat === 2 && !g.ctl.inCar), kmh: g.ctl.inCar ? g.car.kmh : 0, lights: g.car.lights }
       setCr((o) => (o.near === k.near && o.on === k.on && o.drv === k.drv && o.pal === k.pal && o.kmh === k.kmh && o.lights === k.lights ? o : k))
-      const ci = g.benchNear(), c = { i: ci, on: g.ctl.onBench, pal: ci >= 0 && g.partnerOnBench(ci) }
-      setBn((o) => (o.i === c.i && o.on === c.on && o.pal === c.pal ? o : c))
+      { const v = g.adventure.view(), j = JSON.stringify(v); setAdv((o) => (o && JSON.stringify(o) === j ? o : v.inRegion ? v : null)) }
+      { const v = g.hollow.view(g.ctl.pos, g.mp?.remote ? g.mp.name : null), j = JSON.stringify(v); setHol((o) => (o && JSON.stringify(o) === j ? o : v.inRegion ? v : null)) }
+      const ci = g.benchNear(), c = { i: ci, on: g.ctl.onBench, pal: ci >= 0 && g.partnerOnBench(ci), bed: ci >= 0 && g.benches[ci].spot.kind === 'kbed' }
+      setBn((o) => (o.i === c.i && o.on === c.on && o.pal === c.pal && o.bed === c.bed ? o : c))
       setFlying(g.ctl.flying && g.ctl.flyPhase !== 'landing')
-      const u = { near: g.pupNear(), fire: g.fireNear(), busy: g.paapie.fetching, follow: g.paapie.following, hold: g.holdingBall }
-      setPup((o) => (o.near === u.near && o.fire === u.fire && o.busy === u.busy && o.follow === u.follow && o.hold === u.hold ? o : u))
+      const u = { near: g.pupNear(), fire: g.fireNear(), busy: g.paapie.fetching, follow: g.paapie.following, hold: g.holdingBall, house: g.houseNear() }
+      setPup((o) => (o.near === u.near && o.fire === u.fire && o.busy === u.busy && o.follow === u.follow && o.hold === u.hold && o.house === u.house ? o : u))
     }, 250)
     return () => clearInterval(id)
   }, [])
@@ -111,10 +121,12 @@ export default function App() {
   const enter = (g: Game, me: Me) => {
     const w = me.world!, mine = w.members.find((m) => m.userId === me.user.id)!, other = w.members.find((m) => m.userId !== me.user.id) ?? null
     g.mySlot = w.myRole === 'gf' ? 1 : 0
-    g.setRig(makeRig(w.myRole!, mine.appearance ?? defaultLook(w.myRole!)))
+    const url = dev ? new URLSearchParams(location.search).get('char') : null
+    g.equip(isCharId(url) ? url : savedChar() ?? defaultChar(w.myRole!))
     const s = mine.state
     if (s) g.teleport(s.x, s.z, s.yaw, s.po === 'perch' ? 'stand' : s.po); else g.teleport(0, 0, 2.1)
-    const loop = dev || dummy, net = loop ? new LoopNet(mine, w.code) : new Net(me), mp = new Multiplayer(g, net, loop ? null : other)
+    g.adventure.load(s, other?.state)
+    const loop = dev || dummy, net = loop ? new LoopNet(mine, w.code, dev ? undefined : (st) => localSaveState(me.user.id, st)) : new Net(me), mp = new Multiplayer(g, net, dev ? null : other)
     mp.onNote = say
     mp.onPartner = (m, st) => setPartner(m ? { name: m.display, status: st } : null)
     net.onStatus = (s, why) => { setLink(s); if (why === 'kicked') say('Soothe is open somewhere else, so this window has gone quiet.') }
@@ -122,7 +134,7 @@ export default function App() {
     g.mp = mp; setCoupled(true)
   }
 
-  const begin = (m: Me | null, guest: Role | 'momo' = 'momo') => {
+  const begin = (m: Me | null, guest: CharId | 'momo' = 'momo') => {
     setStarted(true)
     const g = game.current!
     g.input.active = true
@@ -130,8 +142,9 @@ export default function App() {
     void goLandscape() // phones: fullscreen + sideways where the browser allows (Play is a tap, so it may)
     if (m?.world?.myRole) enter(g, m)
     else if (guest !== 'momo') { // a guest can walk as either character (solo, no account)
-      g.mySlot = guest === 'gf' ? 1 : 0
-      void loadAssets().then(() => { if (game.current === g && state.current.started) g.setRig(makeRig(guest, defaultLook(guest))) }).catch(() => say('That character could not load, so Momo is here instead.'))
+      g.mySlot = charCard(guest).role === 'gf' ? 1 : 0
+      if (charCard(guest).kind === 'proc') g.equip(guest)
+      else void loadAssets().then(() => { if (game.current === g && state.current.started) g.equip(guest) }).catch(() => say('That character could not load, so Momo is here instead.'))
     }
   }
   const devBegun = useRef(false)
@@ -140,6 +153,8 @@ export default function App() {
   const panelRef = useRef(panel); panelRef.current = panel
   const open = (p: typeof panel) => { setPanel(p); game.current?.input.hold(!!p) }
   const resume = () => open(null)
+  /** wear a character: remembered for next time, and swapped at once when the world is running */
+  const equip = (id: CharId) => { saveChar(id); setMyChar(id); const g = game.current; if (state.current.started && g) { if (!g.mp) g.mySlot = charCard(id).role === 'gf' ? 1 : 0; g.equip(id) } }
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && state.current.started && !panelRef.current && !document.pointerLockElement) open('pause') }
     addEventListener('keydown', k); return () => removeEventListener('keydown', k)
@@ -200,12 +215,38 @@ export default function App() {
         </div>
       )}
 
+      {hol && !adv && ui && (
+        <aside aria-label="Emerald Hollow" className="absolute left-3 top-28 max-w-[15rem] rounded-2xl bg-cream/90 p-3 text-sm text-moss shadow">
+          <p className="font-serif text-xs uppercase tracking-wide opacity-70">Emerald Hollow{hol.done ? ' · complete' : ''}</p>
+          <ul className="mt-1 space-y-0.5">
+            {hol.lines.map((l) => <li key={l.label} className={l.done ? 'opacity-60 line-through' : ''}>{l.label}{l.of > 1 ? ` · ${l.n}/${l.of}` : ''}</li>)}
+          </ul>
+          <p className="mt-1.5 text-xs opacity-80">{hol.hint}</p>
+          {hol.partner && <p className="mt-1 text-xs opacity-70">Walk with {hol.partner}. Q holds hands.</p>}
+        </aside>
+      )}
+      {adv && ui && (
+        <aside aria-label="Lumen Ridge" className="absolute left-3 top-16 max-w-[15rem] rounded-2xl bg-cream/90 p-3 text-sm text-moss shadow">
+          <p className="font-serif text-xs uppercase tracking-wide opacity-70">{adv.place} · {adv.done ? 'complete' : `chapter ${adv.chapter + 1} of 6`}</p>
+          <p className="font-serif text-base">{adv.done ? 'You crossed the whole ridge.' : adv.title}</p>
+          {!adv.done && <p className="mt-1 opacity-80">{adv.goal}</p>}
+          {adv.partner && <p className="mt-1 text-xs opacity-70">{adv.partner}</p>}
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {adv.prompt && <button className="chip !min-h-9 !px-3 !text-xs" onClick={() => game.current?.interact()}>{adv.prompt.key ? `${adv.prompt.key} · ` : ''}{adv.prompt.text}</button>}
+            {adv.hand && <button className="chip !min-h-9 !px-3 !text-xs" onClick={() => game.current?.hand()}>Q · {adv.hand}</button>}
+            {adv.chapter === 5 && !adv.done && adv.place === 'Lumen Summit' && <button className="chip !min-h-9 !px-3 !text-xs" onClick={() => game.current?.adventure.onPhoto()}>Summit photo</button>}
+          </div>
+        </aside>
+      )}
+
       <nav aria-label="Things to do" className={`nav-chips absolute inset-x-0 bottom-0 flex flex-wrap justify-end gap-2 pl-[148px] pr-3 transition-all duration-700 sm:justify-center sm:gap-2.5 sm:px-4 ${ui && !cr.on ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-6 opacity-0'}`} style={{ paddingBottom: 'max(1.1rem, env(safe-area-inset-bottom))' }}>
         <button className="chip" onClick={act(() => game.current?.ctl.pond())}>Sit by the pond</button>
         <button className="chip" onClick={act(() => game.current?.ctl.treeRest())}>Rest under a tree</button>
         <button className="chip" onClick={act(() => game.current?.ctl.hilltop())}>Climb a hill</button>
         <button className="chip" aria-pressed={breathing} onClick={act(() => (mp() ? mp()!.breathe() : game.current?.ctl.breathe()))}>{breathing ? 'Stop breathing' : 'Breathe together'}</button>
         <button className="chip" onClick={act(() => game.current?.boatBoard())}>Row on the river</button>
+        <button className="chip" onClick={act(() => game.current?.toMountain())}>Lumen Ridge</button>
+        <button className="chip" onClick={act(() => game.current?.toHollow())}>Emerald Hollow</button>
         {coupled && <button className="chip" aria-pressed={together} aria-expanded={together} onClick={() => setTogether(!together)}>Together</button>}
         <button className="chip" onClick={() => { game.current?.ctl.cancel(); setQuiet(true); setMsg(null) }}>Just watch</button>
       </nav>
@@ -261,7 +302,10 @@ export default function App() {
           {bn.on ? <>
             <button className="chip" onClick={() => game.current?.ctl.leaveSeat()}>Stand up</button>
             {bn.pal && <span className="rounded-full bg-cream/90 px-3 py-1 text-xs font-semibold text-moss">Sitting together</span>}
-          </> : <button className="chip" onClick={act(() => game.current?.benchSit(bn.i))}>{bn.pal ? `Sit with ${sit}` : 'Sit on the bench'}</button>}
+          </> : <>
+            <button className="chip" onClick={act(() => game.current?.benchSit(bn.i))}>{bn.pal ? `Sit with ${sit}` : 'Sit on the bench'}</button>
+            {bn.bed && <button className="chip" onClick={act(() => game.current?.lieOnBed(bn.i))}>Lie down</button>}
+          </>}
         </div>
       )}
 
@@ -279,11 +323,13 @@ export default function App() {
       )}
       {ui && started && pup.hold && <AimPad onAim={(x, y) => game.current?.setAim(x, y)} onEnd={(fire) => game.current?.endAim(fire)} />}
 
-      {ui && !sw.on && !bt.on && !bn.on && (pup.near || pup.fire) && (
+      {ui && !sw.on && !bt.on && !bn.on && (pup.near || pup.fire || pup.house) && (
         <div className="absolute bottom-[26%] left-1/2 flex -translate-x-1/2 flex-wrap items-center justify-center gap-2" role="group" aria-label="Paapie and the fire">
           {pup.near && <>
             <button className="chip" onClick={act(() => game.current?.petPup())}>Pet Paapie</button>
+            <button className="chip" onClick={act(() => game.current?.sleepWithPup())}>Sleep beside Paapie</button>
           </>}
+          {pup.house && <button className="chip" onClick={act(() => game.current?.enterHouse())}>Go into the house</button>}
           {pup.fire && <button className="chip" onClick={act(() => game.current?.fireSit())}>Sit by the fire</button>}
         </div>
       )}
@@ -318,7 +364,8 @@ export default function App() {
         {started && <button aria-label="Take a photo" title="Photo (P)" className="chip !min-h-10 !px-3.5 !text-sm" onClick={() => void photo()}>📷 Photo</button>}
         {started && <button aria-label="Menu" className="chip !min-h-10 !px-3.5 !text-sm" onClick={() => open('pause')}>☰ Menu</button>}
       </div>
-      {panel === 'pause' && <PauseMenu coupled={coupled} code={me?.world?.code} onResume={resume} onSettings={() => setPanel('settings')} onHome={() => (coupled ? setPanel('leave') : goHome())} />}
+      {panel === 'pause' && <PauseMenu coupled={coupled} code={me?.world?.code} onResume={resume} onSettings={() => setPanel('settings')} onCharacters={() => setPanel('characters')} onHome={() => (coupled ? setPanel('leave') : goHome())} />}
+      {panel === 'characters' && <CharacterPicker current={myChar ?? defaultChar(me?.world?.myRole ?? 'bf')} onEquip={equip} onClose={() => (started ? setPanel('pause') : setPanel(null))} />}
       {panel === 'leave' && <LeaveConfirm code={me?.world?.code} onStay={() => setPanel('pause')} onLeave={goHome} />}
       {panel === 'settings' && <SettingsPanel onClose={() => (started ? setPanel('pause') : setPanel(null))} />}
       {panel === 'about' && <AboutPanel onClose={() => setPanel(null)} />}
