@@ -47,6 +47,8 @@ export class OrbitCamera {
   camYaw = 2.1; camPitch = 0.3
   /** 0..1: riding in a vehicle (the boom lets out, the shoulder offset closes, the pivot keeps up) */
   boost = 0
+  /** 1 while inside the house: the boom pulls in close so the rooms fill the view */
+  indoor = 0; private ik = 0
   /** 0..1: lying on your back, the camera at your eyes looking up at the sky (drag to look around) */
   sky = 0
   readonly pivot = new THREE.Vector3()
@@ -69,10 +71,11 @@ export class OrbitCamera {
   /** follow the player at `pos`; a taller body (the GLB characters) gets a higher, longer boom */
   update(dt: number, pos: THREE.Vector3, posture: Posture, bodyHeight: number, fly = 0) {
     const cs = bodyHeight > 1.3 ? 1.4 : 1
+    this.ik += (this.indoor - this.ik) * (1 - Math.exp(-dt * 3))
     this.target.set(pos.x, pos.y + (posture === 'lie' ? 0.5 : 1.05) * cs + 0.55 * this.boost, pos.z)
     this.pivot.lerp(this.target, 1 - Math.exp(-dt * (9 - 4.5 * fly + 16 * this.boost))) // in flight the camera trails a little, which reads as speed
     const pp = Math.max(this.camPitch, -0.05), cy = Math.cos(pp), right = this.right.set(-Math.cos(this.camYaw), 0, Math.sin(this.camYaw))
-    const d = this.dist * (posture === 'lie' ? 0.8 : 1) * (cs > 1 ? 1.1 : 1) * (1 + 0.3 * fly) * (1 + 0.75 * this.boost)
+    const d = this.dist * (posture === 'lie' ? 0.8 : 1) * (cs > 1 ? 1.1 : 1) * (1 + 0.3 * fly) * (1 + 0.75 * this.boost) * (1 - 0.4 * this.ik)
     const o = this.o.copy(this.pivot).addScaledVector(right, -0.45 * cs * (1 - this.boost))
     const u = this.u.set(-Math.sin(this.camYaw) * cy, Math.sin(pp), -Math.cos(this.camYaw) * cy) // from the pivot back toward the camera
     const want = Math.max(1.0, Math.min(d, boomReach(o, u, d, this.col) - 0.3))

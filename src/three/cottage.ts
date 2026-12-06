@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { COTTAGE, cottageWorld, inCottage } from './landmarks'
 import { rng } from './noise'
-import { buildAnnex } from './annex'
+import { buildAnnex, buildWing } from './annex'
 import { height, pathDist } from './terrain'
 import type { Quality, Solid } from './vegetation'
 
@@ -134,7 +134,7 @@ export class Cottage {
       lin.receiveShadow = true
     }
     const dl = DOOR.x - DOOR.w / 2, dr = DOOR.x + DOOR.w / 2
-    wall(-WX, WX, 0, WH, -WZ, 'z')                       // back
+    wall(-WX, -0.3, 0, WH, -WZ, 'z'); wall(0.7, WX, 0, WH, -WZ, 'z'); wall(-0.3, 0.7, 2.2, WH, -WZ, 'z') // back, with a doorway into the wing
     wall(-WZ, WZ, 0, WH, WX, 'x')
     wall(-WZ, -1.7, 0, WH, -WX, 'x'); wall(-0.7, WZ, 0, WH, -WX, 'x'); wall(-1.7, -0.7, 2.2, WH, -WX, 'x') // left wall opens into the annex
     wall(-WX, dl, 0, FRONT_H, WZ, 'z'); wall(dr, WX, 0, FRONT_H, WZ, 'z'); wall(dl, dr, DOOR.h, FRONT_H, WZ, 'z') // front around the doorway
@@ -299,8 +299,10 @@ export class Cottage {
 
     // --- collision: wall circles all round the house (a gap at the door), the posts, the fireplace, the bed
     const W = (lx: number, lz: number, r: number) => this.solids.push({ ...cottageWorld(lx, lz), r })
-    for (let x = -WX; x <= WX + 0.01; x += 0.45) { W(x, -WZ, 0.3); if (x < DOOR.x - DOOR.w / 2 - 0.15 || x > DOOR.x + DOOR.w / 2 + 0.15) W(x, WZ, 0.3) }
+    for (let x = -WX; x <= WX + 0.01; x += 0.45) { if (x < -0.5 || x > 0.8) W(x, -WZ, 0.3); if (x < DOOR.x - DOOR.w / 2 - 0.15 || x > DOOR.x + DOOR.w / 2 + 0.15) W(x, WZ, 0.3) }
     for (let z = -WZ + 0.45; z < WZ - 0.1; z += 0.45) { if (z < -2 || z > -0.4) W(-WX, z, 0.3); W(WX, z, 0.3) }
+    const cx = { G, roof: this.roof, walls: this.walls, lit: this.lit, part, wall, W, box, merged, tex: (w: number, h: number, d: (x: CanvasRenderingContext2D) => void) => canvasTex(w, h, d), lam, floorMat: lam({ map: floorT }), wallMat: this.wallMat, stone, white, roofMat, paneMat, WZ, WH, TH, RIDGE_Z, RIDGE_Y, EAVE_Y }
+    buildWing(cx)
     this.annex = buildAnnex({ G, roof: this.roof, walls: this.walls, lit: this.lit, part, wall, W, box, merged, tex: (w, h, d) => canvasTex(w, h, d), lam, floorMat: lam({ map: floorT }), wallMat: this.wallMat, stone, white, roofMat, paneMat, WZ, WH, TH, RIDGE_Z, RIDGE_Y, EAVE_Y })
     W(-2.65, WZ + 1.55, 0.14); W(2.65, WZ + 1.55, 0.14)
     for (const dx of [-0.45, 0, 0.45]) W(-1.2 + dx, -WZ + 0.55, 0.3)
