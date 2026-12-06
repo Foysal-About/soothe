@@ -4,12 +4,14 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { PGlite } from '@electric-sql/pglite'
+import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto'
 
-const db = new PGlite()
+const db = new PGlite({ extensions: { pgcrypto } })
 await db.exec(`
+  create schema extensions; create extension pgcrypto schema extensions;
   create role anon nologin; create role authenticated nologin;
   create schema auth; create schema realtime;
-  create table auth.users (id uuid primary key default gen_random_uuid(), email text, raw_user_meta_data jsonb default '{}');
+  create table auth.users (id uuid primary key default gen_random_uuid(), email text, encrypted_password text, raw_user_meta_data jsonb default '{}');
   create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
   create table realtime.messages (id serial primary key);
   create function realtime.topic() returns text language sql stable as $$ select current_setting('realtime.topic', true) $$;
@@ -102,7 +104,10 @@ test('leave before choosing a role, and codes are unique', async () => {
 })
 
 test('prom and joy always share one world, and can not leave it', async () => {
-  const P = await user('prom@players.soothe.app', 'Prom'), J = await user('joy@players.soothe.app', 'Joy'), X = await user('xan@x.io', 'Xan')
+  const couple = (email, pw) => db.query(`insert into auth.users (email, encrypted_password, raw_user_meta_data) values ($1, extensions.crypt($2, extensions.gen_salt('bf')), '{}') returning id`, [email, pw])
+  await bad(user('prom@players.soothe.app', 'Prom'), /reserved/)             // no password at all
+  await bad(couple('prom@players.soothe.app', 'soothe-couple:99'), /reserved/) // someone else trying to claim the ID
+  const P = (await couple('prom@players.soothe.app', 'soothe-couple:14')).rows[0].id, J = (await couple('joy@players.soothe.app', 'soothe-couple:25')).rows[0].id, X = await user('xan@x.io', 'Xan')
   const wp = await rpc(P, 'my_world')
   assert.equal(wp.code, 'SOOTHE-PRMJOY')
   assert.match((await rpc(X, 'join_world', 'SOOTHE-PRMJOY')).error, /couldn't open/, 'nobody else can join it')
