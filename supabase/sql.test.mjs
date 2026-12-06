@@ -4,12 +4,14 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { PGlite } from '@electric-sql/pglite'
+import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto'
 
-const db = new PGlite()
+const db = new PGlite({ extensions: { pgcrypto } })
 await db.exec(`
+  create schema extensions; create extension pgcrypto schema extensions;
   create role anon nologin; create role authenticated nologin;
   create schema auth; create schema realtime;
-  create table auth.users (id uuid primary key default gen_random_uuid(), email text, raw_user_meta_data jsonb default '{}');
+  create table auth.users (id uuid primary key default gen_random_uuid(), email text, encrypted_password text, raw_user_meta_data jsonb default '{}');
   create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
   create table realtime.messages (id serial primary key);
   create function realtime.topic() returns text language sql stable as $$ select current_setting('realtime.topic', true) $$;
@@ -68,7 +70,7 @@ test('browser can not touch tables directly', async () => {
 
 test('state is clamped, persisted, and visible to the partner only', async () => {
   await rpc(A, 'save_state', { x: 12.5, y: 0.2, z: -30, yaw: 1.2, po: 'sit' })
-  assert.deepEqual((await rpc(B, 'my_world')).members.find((m) => m.role === 'bf').last_state, { x: 12.5, y: 0.2, z: -30, yaw: 1.2, po: 'sit' })
+  assert.deepEqual((await rpc(B, 'my_world')).members.find((m) => m.role === 'bf').last_state, { x: 12.5, y: 0.2, z: -30, yaw: 1.2, po: 'sit', kb: 0, ke: 0 })
   await rpc(A, 'save_state', { x: 99999, y: 0, z: 0, yaw: 0, po: 'fly' })
   const s = (await rpc(A, 'my_world')).members.find((m) => m.role === 'bf').last_state
   assert.equal(s.x, 400); assert.equal(s.po, 'stand')
@@ -101,4 +103,24 @@ test('leaving, and code format', async () => {
   const F = await user('gus@x.io', 'Gus'); await rpc(F, 'create_world'); await rpc(F, 'set_role', 'bf', look('bf'))
   assert.equal(await rpc(F, 'leave_world'), null, 'alone with a role: may leave to join someone else')
   for (let i = 0; i < 200; i++) assert.match((await db.query('select public.new_world_code() c')).rows[0].c, /^[0-9]{3}$/)
+})
+
+test('prom and joy always share one world, and can not leave it', async () => {
+  const couple = (email, pw) => db.query(`insert into auth.users (email, encrypted_password, raw_user_meta_data) values ($1, extensions.crypt($2, extensions.gen_salt('bf')), '{}') returning id`, [email, pw])
+  await bad(user('prom@players.soothe.app', 'Prom'), /reserved/)             // no password at all
+  await bad(couple('prom@players.soothe.app', 'soothe-couple:99'), /reserved/) // someone else trying to claim the ID
+  const P = (await couple('prom@players.soothe.app', 'soothe-couple:14')).rows[0].id, J = (await couple('joy@players.soothe.app', 'soothe-couple:25')).rows[0].id, X = await user('xan@x.io', 'Xan')
+  const wp = await rpc(P, 'my_world')
+  assert.equal(wp.code, 'SOOTHE-PRMJOY')
+  assert.match((await rpc(X, 'join_world', 'SOOTHE-PRMJOY')).error, /couldn't open/, 'nobody else can join it')
+  const wj = await rpc(J, 'my_world')
+  assert.equal(wj.id, wp.id); assert.equal(wj.members.length, 2)
+  await bad(rpc(P, 'leave_world'), /always share/)
+  await bad(rpc(J, 'join_world', code), /already part/)
+  await bad(rpc(P, 'set_role', 'bf', look('bf')), /already chosen/) // roles are fixed: prom is gf, joy is bf
+  await rpc(P, 'save_state', { x: 5, y: 1, z: 6, yaw: 0, po: 'stand', kb: 37, ke: 2 })
+  const again = await rpc(P, 'my_world'), st = again.members.find((m) => m.role === 'gf').last_state
+  assert.equal(again.my_role, 'gf', 'role kept'); assert.equal(st.x, 5, 'position kept'); assert.equal(st.kb, 37, 'climb kept'); assert.equal(st.ke, 2)
+  await rpc(P, 'save_state', { x: 5, y: 1, z: 6, yaw: 0, po: 'stand', kb: '1; drop', ke: -3 })
+  assert.deepEqual([(await rpc(P, 'my_world')).members.find((m) => m.role === 'gf').last_state.kb, (await rpc(P, 'my_world')).members.find((m) => m.role === 'gf').last_state.ke], [0, 0], 'junk progress dropped')
 })

@@ -100,8 +100,8 @@ export function AboutPanel({ onClose }: { onClose: () => void }) {
 }
 
 /** the in-game menu: a dark fade from the left, a big title and a plain list; arrows and Enter work, Esc resumes */
-export function PauseMenu({ coupled, code, onResume, onSettings, onHome }: { coupled: boolean; code?: string; onResume: () => void; onSettings: () => void; onHome: () => void }) {
-  const items = [{ label: 'Resume', run: onResume }, { label: 'Settings', run: onSettings }, { label: coupled ? 'Leave room' : 'Quit to homepage', run: onHome }]
+export function PauseMenu({ coupled, code, onResume, onSettings, onCharacters, onHome }: { coupled: boolean; code?: string; onResume: () => void; onSettings: () => void; onCharacters: () => void; onHome: () => void }) {
+  const items = [{ label: 'Resume', run: onResume }, { label: 'Characters', run: onCharacters }, { label: 'Settings', run: onSettings }, { label: coupled ? 'Leave room' : 'Quit to homepage', run: onHome }]
   const [sel, setSel] = useState(0)
   useEffect(() => {
     const k = (e: KeyboardEvent) => {

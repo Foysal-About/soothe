@@ -26,6 +26,8 @@ export interface Events {
   heart?: (p: THREE.Vector3) => void
   message?: (t: string) => void
   breath?: (phase: 'in' | 'hold' | 'out' | null, cycle: number) => void
+  /** a foot lands: which one (0 left, 1 right), how hard (0 walk .. 1 run), and whether it is in water */
+  step?: (side: number, power: number, wet: boolean) => void
 }
 
 export const MESSAGES = [
@@ -39,13 +41,17 @@ export const MESSAGES = [
   'You made it to this moment. That counts.',
 ]
 
-const WALK = 1.15, RUN = 3.0, ACCEL = 2.6, DECEL = 4.5 // m/s and m/s²: a calm stroll and a light jog (relaxing world); the walk matches the stride of the walk clip
+export const WALK = 2.15, FAST = 3.1, RUN = 4.3, ACCEL = 9, DECEL = 12 // m/s and m/s²: an easy walk, a brisk walk and a jog that answer the stick at once
+const RUN_AFTER = 0.9 // seconds Shift is held on the keyboard before the brisk walk turns into a run
+// jumping: take-off speed and gravity give about 0.6 s in the air and 2.5 m across at a run
+const JUMP_V = 5.2, GRAVITY = 16, AIR_ACC = 3
 const smooth = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
 const rnd = (a: number, b: number) => a + Math.random() * (b - a)
 const ease = (t: number) => t * t * (3 - 2 * t)
 const angDiff = (a: number, b: number) => Math.atan2(Math.sin(b - a), Math.cos(b - a))
 
-export interface Input { x: number; y: number; run: boolean; lift?: number }
+/** movement intent: run = Shift or a full stick push, fast = a firm stick push, kb = it comes from the keyboard */
+export interface Input { x: number; y: number; run: boolean; fast?: boolean; kb?: boolean; lift?: number }
 
 // flight: cruise speed, how fast it speeds up / slows, climb rate, and the lowest and highest the body may fly
 const FLY = 9, FLY_ACC = 5, FLY_DEC = 3.5, CLIMB = 5, MIN_ALT = 0.8, MAX_ALT = 70, TREE_TOP = 14
@@ -64,6 +70,12 @@ export class Controller {
   emote: { n: string; t: number; d: number } | null = null
   ev: Events = {}
   solids: Solid[] = []; bigTrees: Solid[] = []
+  /** places past the usual world edge where walking is allowed (the mountain trail) */
+  inCorridor?: (x: number, z: number) => boolean
+  /** no wings here (the mountain is climbed on foot): flight is refused inside and pushed back at its edge */
+  noFly?: (x: number, z: number) => boolean
+  /** held by something else (a climbing wall, a rope): position and heading come from outside, nothing walks or falls */
+  held: { x: number; y: number; z: number; yaw: number } | null = null
   breathAmt = 0; breathing = false; breathPhase: string | null = null
   quiet = false
   legLen = 0.472 // metres; set from the rig so strides match the ground speed
@@ -89,7 +101,8 @@ export class Controller {
   /** wings on or off: a crouch and push-off up, or a slow descent to a soft landing */
   toggleFlight() {
     if (this.flyPhase === 'none') {
-      if (this.seat || this.swimming || this.cur?.k === 'mount' || this.cur?.k === 'dismount') return
+      if (this.seat || this.swimming || this.held || this.cur?.k === 'mount' || this.cur?.k === 'dismount') return
+      if (this.noFly?.(this.pos.x, this.pos.z)) { this.ev.message?.('The mountain is climbed on foot. Wings can wait for the meadow.'); return }
       this.cancel(); this.flyPhase = 'takeoff'; this.flyT = 0; this.posture = 'crouch'; this.emote = null
       this.vx *= 0.3; this.vz *= 0.3
       this.ev.message?.('Up is Space, down is Shift. Press F whenever you want to land.')
@@ -97,7 +110,15 @@ export class Controller {
     else this.flyPhase = this.flyPhase === 'air' ? 'landing' : 'air'
   }
   /** drop everything at once (a new world, a teleport) */
-  endFlight() { this.flyPhase = 'none'; this.flyW = 0; this.vy = 0; this.tilt = 0 }
+  endFlight() { this.flyPhase = 'none'; this.flyW = 0; this.vy = 0; this.tilt = 0; this.air = false; this.jvy = 0 }
+  /** in the air from a jump (not flying) */
+  air = false; jvy = 0; airT = 0; landT = 0
+  /** off the ground with a little spring; only on foot, standing, not swimming or seated. Set from outside: may the body jump here */
+  canJump = true
+  jump() {
+    if (this.air || this.flying || this.seat || this.held || this.swimming || this.posture !== 'stand' || !this.canJump || this.cur?.k === 'mount' || this.cur?.k === 'dismount') return false
+    this.cancel(); this.air = true; this.jvy = JUMP_V; this.airT = 0; return true
+  }
 
   constructor() { this.pos.y = height(0, 0) }
 
@@ -152,6 +173,7 @@ export class Controller {
     if (this.seat) { this.emote = { n: 'wave', t: 0, d: 2.6 }; this.emoteSeq++; return } // wave from the swing without getting off it
     this.cancel(); if (this.posture === 'lie') this.queue.push({ k: 'post', p: 'sit' }); this.queue.push({ k: 'emote', n: 'wave', d: 2.6 })
   }
+  dance() { if (this.seat) return; this.cancel(); if (this.posture !== 'stand') this.queue.push({ k: 'post', p: 'stand' }); this.queue.push({ k: 'emote', n: 'dance', d: 7 }) }
   greet() { this.cancel(); this.queue.push({ k: 'wait', d: 0.4 }, { k: 'emote', n: 'wave', d: 2.8 }) }
 
   breathe() {
@@ -215,6 +237,7 @@ export class Controller {
     this.goTo(t.x, t.z, [{ k: 'face', yaw: Math.atan2(px - t.x, pz - t.z) }])
   }
   /** sit down next to them, looking the same way */
+  walkTo(x: number, z: number) { this.cancel(); this.goTo(x, z) }
   sitBeside(px: number, pz: number, pyaw: number) {
     this.cancel()
     const x = px - Math.cos(pyaw) * 0.85, z = pz + Math.sin(pyaw) * 0.85
@@ -281,6 +304,14 @@ export class Controller {
   stargaze() {
     this.cancel(); this.queue.push({ k: 'post', p: 'sit' }, { k: 'wait', d: 0.8 }, { k: 'post', p: 'lie' }, { k: 'wait', d: 0.6 }, { k: 'emote', n: 'gaze', d: 40 }, { k: 'call', fn: () => this.ev.message?.('So many of them. Take your time.') })
   }
+  /** lie down at x,z facing yaw (beside a sleeping pup) and look up at the sky */
+  napAt(x: number, z: number, yaw: number) {
+    this.cancel(); this.goTo(x, z, [{ k: 'face', yaw }, { k: 'post', p: 'sit' }, { k: 'wait', d: 0.8 }, { k: 'post', p: 'lie' }, { k: 'wait', d: 0.6 }, { k: 'emote', n: 'gaze', d: 900 }, { k: 'call', fn: () => this.ev.message?.('The whole sky, and a warm little friend beside you.') }])
+  }
+  /** walk to x,z, then lie down facing yaw and rest */
+  lieAt(x: number, z: number, yaw: number, msg: string) {
+    this.cancel(); this.goTo(x, z, [{ k: 'face', yaw }, { k: 'post', p: 'sit' }, { k: 'wait', d: 0.8 }, { k: 'post', p: 'lie' }, { k: 'wait', d: 0.6 }, { k: 'emote', n: 'gaze', d: 300 }, { k: 'call', fn: () => this.ev.message?.(msg) }])
+  }
   sunset(yaw: number) {
     this.cancel(); this.queue.push({ k: 'post', p: 'stand' }, { k: 'face', yaw }, { k: 'post', p: 'sit' }, { k: 'emote', n: 'gaze', d: 14 }, { k: 'call', fn: () => this.ev.message?.('The light is soft tonight.') })
   }
@@ -297,9 +328,11 @@ export class Controller {
 
   /* ---------------- movement ---------------- */
   private canStand(x: number, z: number, from: THREE.Vector3) {
-    if (Math.hypot(x, z) > WORLD.walk + 26) return false
+    if (Math.hypot(x, z) > WORLD.walk + 26 && !this.inCorridor?.(x, z)) return false
     const dist = Math.hypot(x - from.x, z - from.z) || 1
-    if ((height(x, z) - height(from.x, from.z)) / dist > 0.9 || slope(x, z) > 1.1) return false // mountains are walls
+    const h = height(x, z), h0 = height(from.x, from.z)
+    if ((h - h0) / dist > 0.9 || slope(x, z) > 1.1) return false // mountains are walls
+    if ((h0 - h) / dist > 1.4) return false // and nobody walks off a ledge or a bridge deck (a jump can)
     return waterDepth(x, z) < 3 // deep water is swimmable, not a wall
   }
   private pushOut(x: number, z: number, r: number) {
@@ -308,6 +341,13 @@ export class Controller {
       if (dx * dx + dz * dz < m * m) { const d = Math.hypot(dx, dz) || 0.001; x = s.x + (dx / d) * m; z = s.z + (dz / d) * m }
     }
     return { x, z }
+  }
+  /** a move in the air: anything higher than the feet stops it (a cliff, the side of a stone); trees and walls still push */
+  private airStep(dx: number, dz: number) {
+    const o = this.pushOut(this.pos.x + dx, this.pos.z + dz, 0.34)
+    if (Math.hypot(o.x, o.z) > WORLD.walk + 26 && !this.inCorridor?.(o.x, o.z)) return false
+    if (height(o.x, o.z) > this.pos.y + 0.2) return false
+    this.pos.x = o.x; this.pos.z = o.z; return true
   }
   private step(dx: number, dz: number) {
     for (let k = 0; k < 3; k++) { // straight, then slide along x, then along z
@@ -350,6 +390,12 @@ export class Controller {
     this.lastPos.copy(this.pos)
 
     if (this.flyPhase !== 'none') return this.flyStep(dt, input, camYaw)
+    if (this.held) { // on the wall or the rope: the body is wherever the hold puts it
+      const h = this.held; this.pos.set(h.x, h.y, h.z); this.yaw = this.faceYaw = h.yaw
+      this.speed = 0; this.vx = this.vz = 0; this.moving = false; this.manual = false; this.idle = 0; this.air = false; this.swimming = false; this.posture = 'stand'
+      this.walkW *= Math.exp(-dt * 9); this.gaitSpeed = 0; this.swimW = 0; this.tilt *= Math.exp(-dt * 8); this.inWater = false; this.backing = false
+      return this.finishFrame(dt)
+    }
 
     // -- manual input takes over from any autonomous task
     const mag = Math.min(1, Math.hypot(input.x, input.y))
@@ -363,7 +409,7 @@ export class Controller {
 
     // -- swimming: derived from the water depth under us (the same maths runs on the partner's screen)
     const depth = waterDepth(this.pos.x, this.pos.z)
-    if (this.seat || tw) { /* sitting in the boat over deep water is not swimming */ }
+    if (this.seat || tw || this.air) { /* sitting in the boat over deep water is not swimming; nor is a jump over it */ }
     else if (swimNow(this.swimming, depth) !== this.swimming) {
       this.swimming = !this.swimming; this.ev.splash?.(this.pos.x, this.pos.z)
       if (this.swimming) { this.cancel(); this.posture = 'stand' }
@@ -399,24 +445,26 @@ export class Controller {
       // camera-relative: forward (sin, cos) of the camera yaw times y, plus its right (-cos, sin) times x
       const d = this.move.set(Math.sin(camYaw) * input.y - Math.cos(camYaw) * input.x, 0, Math.cos(camYaw) * input.y + Math.sin(camYaw) * input.x)
       if (d.lengthSq() > 1) d.normalize()
-      const wantRun = input.run
-      wantSpeed = wantRun ? RUN * Math.min(1, mag) : WALK * mag
+      // pace: 0 walk, 1 brisk walk, 2 run. Shift on the keyboard starts brisk and becomes a run; the stick picks by how far it is pushed.
+      this.shiftT = input.run && input.kb && mag > 0.2 ? this.shiftT + dt : 0
+      const tier = input.run ? (input.kb && this.shiftT < RUN_AFTER ? 1 : 2) : input.fast ? 1 : 0
+      wantSpeed = tier === 2 ? RUN * Math.min(1, mag) : tier === 1 ? FAST * Math.min(1, mag * 1.25) : WALK * mag
       backpedal = !this.swimming && input.y < -0.4 && Math.abs(input.x) < 0.55
       if (backpedal) { wantSpeed *= 0.7; faceDir = camYaw; this.speedDir = Math.atan2(d.x, d.z) }
       else { faceDir = Math.atan2(d.x, d.z); this.speedDir = faceDir }
-      this.runT = wantRun ? 1 : 0
-    } else if (!this.manual) this.runT = 0
+      this.runT = tier / 2
+    } else { this.shiftT = 0; if (!this.manual) this.runT = 0 }
 
     wantSpeed *= waterK
     // -- acceleration / deceleration
     // the velocity vector itself accelerates, so the heading can never jump: a turn bends the path instead of sliding sideways
-    if (wantSpeed > 0 && !backpedal) { // the body pivots toward the new heading before it picks up speed
+    if (wantSpeed > 0 && !backpedal && !this.air) { // the body pivots toward the new heading before it picks up speed
       const off = Math.abs(angDiff(this.yaw, Math.atan2(Math.sin(this.speedDir), Math.cos(this.speedDir))))
       wantSpeed *= 1 - 0.7 * smooth(0.7, 2.5, off) * (this.speed < RUN * 0.8 ? 1 : 0.5)
     }
     const dvx = Math.sin(this.speedDir) * wantSpeed, dvz = Math.cos(this.speedDir) * wantSpeed
     let ex = dvx - this.vx, ez = dvz - this.vz
-    const el = Math.hypot(ex, ez), lim = (wantSpeed > this.speed ? ACCEL : DECEL) * dt
+    const el = Math.hypot(ex, ez), lim = (this.air ? AIR_ACC : wantSpeed > this.speed ? ACCEL : DECEL) * dt
     if (el > lim && el > 1e-9) { ex *= lim / el; ez *= lim / el }
     this.vx += ex; this.vz += ez
     this.speed = Math.hypot(this.vx, this.vz)
@@ -433,12 +481,23 @@ export class Controller {
 
     if (this.speed > 0.01 && (this.posture === 'stand' || this.swimming)) {
       const sd = this.velDir
-      const moved = this.step(Math.sin(sd) * this.speed * dt, Math.cos(sd) * this.speed * dt)
+      const mx = Math.sin(sd) * this.speed * dt, mz = Math.cos(sd) * this.speed * dt, moved = this.air ? this.airStep(mx, mz) : this.step(mx, mz)
+      if (!moved && this.air) { this.vx *= 0.3; this.vz *= 0.3 } // bumped a wall in the air: drop down beside it
       this.stuck = moved || !this.cur ? 0 : this.stuck + dt
     }
     // on land the feet follow the ground; swimming, the body rides the water surface
-    const gy = this.swimming ? waterLevel(this.pos.x, this.pos.z) : height(this.pos.x, this.pos.z)
-    this.pos.y += (gy - this.pos.y) * (1 - Math.exp(-dt * (this.swimming || this.swimW > 0.01 ? 7 : 18)))
+    this.landT = Math.max(0, this.landT - dt)
+    if (this.air) { // a jump: plain ballistics, landing on whatever is underneath (ground, a stone, a deck, the water)
+      this.airT += dt; this.jvy -= GRAVITY * dt; this.pos.y += this.jvy * dt
+      const g = height(this.pos.x, this.pos.z), wl = waterLevel(this.pos.x, this.pos.z), floor = Math.max(g, wl - 0.5)
+      if (this.jvy < 0 && this.pos.y <= floor) {
+        this.pos.y = floor; this.air = false; this.jvy = 0; this.landT = 0.32
+        if (wl > g) this.ev.splash?.(this.pos.x, this.pos.z)
+      }
+    } else {
+      const gy = this.swimming ? waterLevel(this.pos.x, this.pos.z) : height(this.pos.x, this.pos.z)
+      this.pos.y += (gy - this.pos.y) * (1 - Math.exp(-dt * (this.swimming || this.swimW > 0.01 ? 7 : 18)))
+    }
 
     // -- on the swing: the body rides the seat (also while stepping on or off)
     if (this.seat || tw) { this.seatedStep(dt, mag); return this.finishFrame(dt) }
@@ -453,7 +512,12 @@ export class Controller {
     // gait is driven by the speed the body really moves at, so feet stay planted and stop at walls
     this.gaitSpeed += (realSpeed - this.gaitSpeed) * (1 - Math.exp(-dt * 18))
     this.backing = backpedal
-    if (this.walkW > 0) this.phase += gait(this.gaitSpeed, this.legLen, this.run).rate * dt * (backpedal ? -1 : 1)
+    if (this.walkW > 0) {
+      const p0 = this.phase
+      this.phase += gait(this.gaitSpeed, this.legLen, this.run).rate * dt * (backpedal ? -1 : 1)
+      const a = Math.floor(p0 / Math.PI), b = Math.floor(this.phase / Math.PI) // a foot lands every half cycle (the gait plants leg 0 at 0 and leg 1 at π)
+      if (a !== b && this.walkW > 0.4 && !this.air && !this.swimming) this.ev.step?.(Math.abs(b) & 1, this.run, waterDepth(this.pos.x, this.pos.z) > 0.04)
+    }
     this.inWater = waterDepth(this.pos.x, this.pos.z) > 0.04
 
     return this.finishFrame(dt)
@@ -502,6 +566,7 @@ export class Controller {
       if (alt < TREE_TOP) { const o = this.pushOut(nx, nz, 0.7); nx = o.x; nz = o.z }
       const r = Math.hypot(nx, nz), edge = WORLD.walk + 20
       if (r > edge) { nx *= edge / r; nz *= edge / r }
+      if (this.noFly?.(nx, nz)) { nx = x; nz = z; this.vx *= -0.3; this.vz *= -0.3 } // the mountain's airspace: turned back at its edge
       this.pos.x = nx; this.pos.z = nz
     }
     // altitude: never under the ground ahead (it looks 3 m forward so a hillside is cleared, not clipped), never above the ceiling
@@ -570,7 +635,9 @@ export class Controller {
 
     const yawRate = angDiff(this.prevYaw, this.yaw) / Math.max(dt, 1e-4); this.prevYaw = this.yaw
     this.turnLean += (THREE.MathUtils.clamp(-yawRate * 0.02, -0.12, 0.12) * Math.min(1, this.speed) - this.turnLean) * (1 - Math.exp(-dt * 8))
-    this.speedLean += (Math.min(1, this.speed / 4) - this.speedLean) * (1 - Math.exp(-dt * 6))
+    // lean into a start, rock back a little when stopping: the acceleration along the way we are going, smoothed
+    this.accLean += (THREE.MathUtils.clamp((this.speed - this.lastSp) / Math.max(dt, 1e-3) / ACCEL, -0.8, 1) - this.accLean) * (1 - Math.exp(-dt * 7)); this.lastSp = this.speed
+    this.speedLean += (THREE.MathUtils.clamp(Math.min(1, this.speed / 4) * 0.8 + this.accLean * 0.35, -0.3, 1) - this.speedLean) * (1 - Math.exp(-dt * 6))
 
     if (!this.quiet && this.t > this.msgAt && this.cur?.k !== 'breath') {
       this.msgAt = this.t + rnd(30, 48)
@@ -582,11 +649,12 @@ export class Controller {
       idleBreath: Math.sin(this.t * (this.breathAmt > 0 ? 0.6 : 1.7)) * 0.5 + 0.5,
       lookYaw: this.lookYaw, lookPitch: this.lookPitch, turnLean: this.turnLean, speedLean: this.speedLean,
       dt, post: this.posture, rev: this.backing, emote: this.emote, fly: this.flyW,
+      jump: this.air || this.landT > 0 ? { air: this.air, vy: this.jvy, t: this.airT, land: this.landT } : null,
     }
   }
   private speedDir = 0; private velDir = 0; private vx = 0; private vz = 0
   private backing = false
-  private gaitSpeed = 0
+  private gaitSpeed = 0; private shiftT = 0; private lastSp = 0; private accLean = 0
   private runT = 0
 
   private fidget() {

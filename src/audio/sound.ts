@@ -179,6 +179,31 @@ class Sound {
     o.start(t0); vib.start(t0); ns.start(t0); o.stop(t0 + dur + 0.05); vib.stop(t0 + dur + 0.05); ns.stop(t0 + dur + 0.05)
   }
 
+  /** a soft footfall: padded noise through a low filter (grass) or a wet slap (water); power 0 walk .. 1 run, dist metres from the listener */
+  private stepBuf: AudioBuffer | null = null; private stepLast = 0
+  step(kind: 'grass' | 'water', side: number, power: number, dist: number) {
+    const ctx = this.ctx; if (!ctx || this.scene !== 'world' || dist > 22) return
+    const t0 = ctx.currentTime; if (t0 - this.stepLast < 0.05) return; this.stepLast = t0 // two feet at nearly one moment sound as one
+    if (!this.stepBuf) { const b = ctx.createBuffer(1, Math.round(ctx.sampleRate * 0.25), ctx.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; this.stepBuf = b }
+    const wet = kind === 'water', near = (1 - dist / 22) ** 2, vol = (0.05 + 0.05 * power) * near * (wet ? 1.5 : 1) * (0.85 + Math.random() * 0.3)
+    const s = ctx.createBufferSource(); s.buffer = this.stepBuf; s.playbackRate.value = 0.9 + Math.random() * 0.25
+    const f = ctx.createBiquadFilter(); f.type = wet ? 'bandpass' : 'lowpass'; f.frequency.value = (wet ? 1400 : 520 + 220 * power) * (side ? 1.06 : 0.95); f.Q.value = wet ? 0.8 : 0.5
+    const g = ctx.createGain(), dur = wet ? 0.16 : 0.09
+    g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), t0 + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur)
+    s.connect(f); f.connect(g); g.connect(this.sfxBus); s.start(t0, Math.random() * 0.1, dur + 0.02)
+  }
+
+  /** a soft two-note chime (a step of the climb done) or a deep bronze bell (the summit) */
+  chime(kind: 'soft' | 'bell') {
+    const ctx = this.ctx; if (!ctx || this.scene !== 'world') return
+    const t0 = ctx.currentTime
+    const notes = kind === 'bell' ? [[196, 0, 4, 0.12], [392, 0, 3, 0.05], [541, 0, 2.2, 0.04], [1058, 0, 1.2, 0.02]] : [[784, 0, 1.2, 0.05], [1175, 0.13, 1.5, 0.04]]
+    for (const [f, d, len, v] of notes) {
+      const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = f
+      const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t0 + d); g.gain.exponentialRampToValueAtTime(v, t0 + d + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t0 + d + len)
+      o.connect(g); g.connect(this.sfxBus); o.start(t0 + d); o.stop(t0 + d + len + 0.05)
+    }
+  }
 
   /* ---- the car: a low, smooth engine, road and wind noise, a two-tone horn, a thump when it hits something ---- */
   private eng: { o: OscillatorNode[]; g: GainNode; f: BiquadFilterNode; n: GainNode; nf: BiquadFilterNode } | null = null

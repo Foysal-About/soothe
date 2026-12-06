@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { fbm, mix, smoothstep } from './noise'
+import { RB, inRidge, ridgeCarve, ridgeDeck, ridgeFlat, ridgeRise, ridgeWater } from './ridge'
 
 /** Everything the world needs to know about the shape of the land. All distances in metres. */
 export const WORLD = { size: 900, walk: 300 }
@@ -146,15 +147,28 @@ const PAD = { x: 0, z: 0, y: 0, r: 0, blend: 0 }
 export function setPad(x: number, z: number, y: number, r: number, blend: number) { PAD.x = x; PAD.z = z; PAD.y = y; PAD.r = r; PAD.blend = blend }
 /** the ground itself, without any bridge deck over it (what the terrain mesh is built from) */
 export function landHeight(x: number, z: number) {
-  const h = rawHeight(x, z)
+  let h = rawHeight(x, z)
+  if (x < -190 && x > -412 && z > -120 && z < 68) { // Lumen Ridge: the valley levelled, the massif raised, the water cut in
+    const k = ridgeFlat(x, z); if (k > 0) h = mix(h, RB, k)
+    h = ridgeCarve(x, z, Math.max(h, ridgeRise(x, z)))
+  }
   if (!PAD.r) return h
   const d = Math.hypot(x - PAD.x, z - PAD.z); if (d >= PAD.r + PAD.blend) return h
   return d <= PAD.r ? PAD.y : mix(PAD.y, h, smoothstep(PAD.r, PAD.r + PAD.blend, d))
 }
+/** a raised rectangle you can walk onto (the king bed): top at y, sloping down over `m` metres around it. f along yaw, r across. */
+const RAISED = { on: false, x: 0, z: 0, s: 0, c: 1, hl: 0, hw: 0, y: 0, m: 1 }
+export function setRaised(x: number, z: number, yaw: number, hl: number, hw: number, y: number, m: number) { Object.assign(RAISED, { on: true, x, z, s: Math.sin(yaw), c: Math.cos(yaw), hl, hw, y, m }) }
+function raisedAt(x: number, z: number, base: number) {
+  const dx = x - RAISED.x, dz = z - RAISED.z; if (dx * dx + dz * dz > 25) return -Infinity
+  const f = dx * RAISED.s + dz * RAISED.c, r = dx * RAISED.c - dz * RAISED.s
+  const d = Math.hypot(Math.max(Math.abs(r) - RAISED.hw, 0), Math.max(Math.abs(f) - RAISED.hl, 0)); if (d >= RAISED.m) return -Infinity
+  return base + (RAISED.y - base) * (1 - d / RAISED.m)
+}
 /** where you can stand: the ground, or a bridge deck over it */
 export function height(x: number, z: number) {
-  const h = landHeight(x, z)
-  return BRIDGES.length ? Math.max(h, deckAt(x, z)) : h
+  const h = landHeight(x, z), d = ridgeDeck(x, z)
+  return Math.max(h, deckAt(x, z), d ? d.y : -Infinity, RAISED.on ? raisedAt(x, z, h) : -Infinity)
 }
 function rawHeight(x: number, z: number) {
   const h = hNoStream(x, z), r = riverAt(x, z)
@@ -167,6 +181,7 @@ function rawHeight(x: number, z: number) {
 }
 /** water surface height at x,z if there is a pond or river there, else -Infinity */
 export function waterLevel(x: number, z: number) {
+  if (inRidge(x, z)) { const w = ridgeWater(x, z); if (w > -1e5) return w }
   if (pondT(x, z) < 1.8) return POND_LEVEL
   for (const L of LAKES) if ((x - L.x) ** 2 + (z - L.z) ** 2 < (L.r * 1.6) ** 2 && lakeT(L, x, z) < 1.8) return L.level
   const r = riverAt(x, z)
@@ -178,6 +193,7 @@ export const pondLevel = POND_LEVEL
 export { pondT }
 
 export function slope(x: number, z: number) {
+  if (ridgeDeck(x, z)) return 0 // stones, the log and the bridge are narrower than the probe; their edges are guarded by the drop rule
   const e = 0.6
   return Math.hypot(height(x + e, z) - height(x - e, z), height(x, z + e) - height(x, z - e)) / (2 * e)
 }
@@ -237,6 +253,13 @@ export function addWalk(pts: P2[]) { WALKS.push(spline(pts, 8)) }
 // the footbridge path: from the end of the west path, across the river, to the riverside meadow beyond
 addWalk([[-58, -26], [-54, -50], [-44, -68], [-33, -78], [-30.4, -81.4]])
 addWalk([[-37.6, -116.6], [-34, -126], [-26, -138], [-14, -148]])
+/** Emerald Hollow: a jungle valley east of the meadow, with a still pool crossed by a rope-and-plank footbridge and a dirt trail through the trees */
+export const HOLLOW = { x: 190, z: 10, r: 62 }
+export const POOL = { x: 205, z: 32 }
+LAKES.push({ x: POOL.x, z: POOL.z, r: 11, ph: 1.3, level: hBase(POOL.x, POOL.z) - 0.6, name: 'Hollow Pool' })
+addBridge(POOL.x, POOL.z, Math.PI / 2, 34, 2.4, 'foot', 1.2)
+addWalk([[128, 4], [140, -2], [152, -8], [164, -4], [172, 6], [178, 20], [184, 30], [188, 32], [205, 32], [222, 32], [230, 26], [236, 14], [236, 0], [230, -12], [224, -22], [218, -28]])
+export const HOLLOW_TRAIL = WALKS[WALKS.length - 1]
 const cellGrid = (polys: P2[][], reach: number, cell: number) => {
   const g = new Map<number, [number, number][]>()
   polys.forEach((pl, pi) => { for (let i = 0; i < pl.length - 1; i++) {
@@ -300,7 +323,7 @@ export function buildTerrain(seg: number) {
   for (let i = 0; i < pos.count; i++) pos.setXYZ(i, gridX(pos.getX(i)), 0, gridX(pos.getZ(i)))
   const col = new Float32Array(pos.count * 3)
   const grassA = C('#5fae48'), grassB = C('#9bd05a'), grassD = C('#357a3d'), sand = C('#d9c796'), rock = C('#8e9a7e'), peak = C('#c9ccd8'), path = C('#cdb88a'), mud = C('#7a6a4a'), wood = C('#2e6b3a'), bloom = C('#8fcf62')
-  const tmp = new THREE.Color()
+  const tmp = new THREE.Color(), jungle = C('#1f5a30'), dirt = C('#9c5b3b')
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), z = pos.getZ(i), y = landHeight(x, z)
     pos.setY(i, y)
@@ -314,6 +337,8 @@ export function buildTerrain(seg: number) {
     if (wd > -1e5) { tmp.lerp(sand, 0.85 * (1 - smoothstep(wd + 0.04, wd + 0.3, y))); if (y < wd) tmp.lerp(mud, 0.8) }
     const pd = Math.min(pathDist(x, z), walkDist(x, z))
     tmp.lerp(path, (1 - smoothstep(0.9, 2.1, pd)) * 0.9)
+    const hk = 1 - smoothstep(HOLLOW.r * 0.5, HOLLOW.r * 1.05, Math.hypot(x - HOLLOW.x, z - HOLLOW.z))
+    if (hk > 0) { tmp.lerp(jungle, hk * 0.62); tmp.lerp(dirt, (1 - smoothstep(0.8, 2.3, pd)) * Math.min(1, hk * 3)) } // deep jungle floor, a red-brown trail
     const mt = smoothstep(30, 62, y) + smoothstep(0.7, 1.3, sl)
     tmp.lerp(rock, Math.min(0.85, mt * 0.7)).lerp(peak, smoothstep(70, 110, y))
     col[i * 3] = tmp.r; col[i * 3 + 1] = tmp.g; col[i * 3 + 2] = tmp.b

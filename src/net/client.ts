@@ -3,7 +3,7 @@
 // the database (supabase/migrations/0001_soothe.sql); this file only calls it.
 import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js'
 import type { Look, Role } from '../character/rig'
-import { localApi, localSignOut } from './local'
+import { COUPLE, checkCouple, localApi, localSignOut } from './local'
 import { cleanEvent, cleanState, type Me, type NetState, type Presence, type ServerMsg } from './state'
 
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined
@@ -61,14 +61,22 @@ export async function api(path: string, body?: Record<string, unknown>): Promise
     case 'register': {
       const id = String(body!.name ?? '').trim().toLowerCase()
       if (!/^[a-z0-9_.-]{3,20}$/.test(id)) throw new Error('Player ID: 3 to 20 letters, numbers, dots, dashes or underscores.')
+      if (id in COUPLE) throw new Error('That player ID is taken. Try signing in, or pick another.')
       const { data, error } = await (await supa()).auth.signUp({ email: idEmail(id), password: String(body!.password), options: { data: { display: id } } })
       if (error) throw new Error(friendly(error.message))
       if (!data.session) throw new Error('Sign-up needs "Confirm email" turned off in Supabase Auth settings.')
       return toMe()
     }
     case 'login': {
-      const { error } = await (await supa()).auth.signInWithPassword({ email: idEmail(body!.name), password: String(body!.password) })
-      if (error) throw new Error(friendly(error.message))
+      const sb = await supa(), id = String(body!.name ?? '').trim().toLowerCase(), raw = String(body!.password)
+      // the fixed couple's passwords are shorter than Supabase allows, so they are padded the same way every time
+      const password = id in COUPLE ? `soothe-couple:${raw}` : raw
+      const { error } = await sb.auth.signInWithPassword({ email: idEmail(id), password })
+      if (error && id in COUPLE && /invalid login/i.test(error.message) && (await checkCouple(id, raw))) { // their first sign-in: make the account
+        const up = await sb.auth.signUp({ email: idEmail(id), password, options: { data: { display: id[0].toUpperCase() + id.slice(1) } } })
+        if (up.error) throw new Error(friendly(up.error.message))
+        if (!up.data.session) throw new Error('Sign-up needs "Confirm email" turned off in Supabase Auth settings.')
+      } else if (error) throw new Error(friendly(error.message))
       return toMe()
     }
     case 'me': return toMe()
@@ -168,7 +176,7 @@ export class Net {
     if (!this.dirty || !this.latest) return
     this.dirty = false
     const s = this.latest
-    await this.sb?.rpc('save_state', { p_state: { x: s.x, y: s.y, z: s.z, yaw: s.yaw, po: s.po } })
+    await this.sb?.rpc('save_state', { p_state: { x: s.x, y: s.y, z: s.z, yaw: s.yaw, po: s.po, kb: s.kb ?? 0 } })
   }
 
   close() {
