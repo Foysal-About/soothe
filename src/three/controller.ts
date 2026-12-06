@@ -237,6 +237,7 @@ export class Controller {
     this.goTo(t.x, t.z, [{ k: 'face', yaw: Math.atan2(px - t.x, pz - t.z) }])
   }
   /** sit down next to them, looking the same way */
+  walkTo(x: number, z: number) { this.cancel(); this.goTo(x, z) }
   sitBeside(px: number, pz: number, pyaw: number) {
     this.cancel()
     const x = px - Math.cos(pyaw) * 0.85, z = pz + Math.sin(pyaw) * 0.85

@@ -17,7 +17,7 @@ import { Car, carEnvironment } from './car'
 import { buildWorldProps } from './world'
 import { Flock } from './sheep'
 import { Bench, buildGarden, buildTulipPatches } from './garden'
-import { BENCHES, CAR_SPOT, COTTAGE, cottageWorld, inCottage } from './landmarks'
+import { BENCHES, CAR_SPOT, COTTAGE, cottageLocal, cottageWorld, inCottage } from './landmarks'
 import { Adventure } from './adventure'
 import { inRidge, ridgeWaterDist } from './ridge'
 import { Cottage } from './cottage'
@@ -293,6 +293,9 @@ export class Game {
   }
   /** Paapie, and the hearth rug, within reach? (the contextual chips) */
   pupNear() { return this.paapie.distTo(this.ctl.pos.x, this.ctl.pos.z) < 3.2 && !this.ctl.seat }
+  /** standing on the lawn in front of the porch */
+  houseNear() { if (this.cottage.inside || this.ctl.seat || this.ctl.posture !== 'stand' || this.ctl.flying) return false; const l = cottageLocal(this.ctl.pos.x, this.ctl.pos.z); return Math.abs(l.lx - 1) < 4.5 && l.lz > 3.5 && l.lz < 8.5 }
+  enterHouse() { const c = cottageWorld(0.3, 0.9); this.ctl.walkTo(c.x, c.z) }
   fireNear() { const c = cottageWorld(-1.2, -0.95); return this.cottage.inside && Math.hypot(this.ctl.pos.x - c.x, this.ctl.pos.z - c.z) < 2.6 && !this.ctl.seat && this.ctl.posture === 'stand' }
   /** sit on the rug, each of you on your own side, looking at the fire */
   fireSit() { const c = cottageWorld(-1.2 + (this.mySlot ? 0.45 : -0.45), -1.0); this.ctl.sitAt(c.x, c.z, COTTAGE.yaw - Math.PI); this.mp?.sendNow() }
