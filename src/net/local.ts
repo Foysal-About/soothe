@@ -42,6 +42,7 @@ function seedCouple(d: DB) {
   const w = (d.worlds[COUPLE_CODE] ??= { id: 'couple-world', code: COUPLE_CODE, members: [] })
   w.members = w.members.filter((m) => ids.includes(m.userId))
   for (const id of ids) if (!w.members.some((m) => m.userId === id)) w.members.push({ userId: id, role: null, appearance: null })
+  for (const m of w.members) m.role = m.userId === d.users.prom.id ? 'gf' : 'bf' // prom is the girl, joy is the boy, always
 }
 
 /** where each player last was, one key per player (two tabs writing one shared blob would overwrite each other) */

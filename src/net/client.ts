@@ -176,7 +176,7 @@ export class Net {
     if (!this.dirty || !this.latest) return
     this.dirty = false
     const s = this.latest
-    await this.sb?.rpc('save_state', { p_state: { x: s.x, y: s.y, z: s.z, yaw: s.yaw, po: s.po } })
+    await this.sb?.rpc('save_state', { p_state: { x: s.x, y: s.y, z: s.z, yaw: s.yaw, po: s.po, kb: s.kb ?? 0 } })
   }
 
   close() {

@@ -119,6 +119,7 @@ export default function App() {
     g.setRig(makeRig(w.myRole!, mine.appearance ?? defaultLook(w.myRole!)))
     const s = mine.state
     if (s) g.teleport(s.x, s.z, s.yaw, s.po === 'perch' ? 'stand' : s.po); else g.teleport(0, 0, 2.1)
+    g.adventure.load(s, other?.state)
     const loop = dev || dummy, net = loop ? new LoopNet(mine, w.code, dev ? undefined : (st) => localSaveState(me.user.id, st)) : new Net(me), mp = new Multiplayer(g, net, dev ? null : other)
     mp.onNote = say
     mp.onPartner = (m, st) => setPartner(m ? { name: m.display, status: st } : null)

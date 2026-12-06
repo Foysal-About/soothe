@@ -72,6 +72,8 @@ export class Adventure {
   q = 0
   /** offering or holding a hand */
   hh = false
+  /** we were hand in hand and neither let go on purpose: saved with the position, so signing back in puts you side by side again */
+  together = false
   private line = false; private dir = 1; private modeT = 0; private from = new THREE.Vector3()
   private zone: Zone = 'valley'; private lastZone: Zone = 'valley'; private wetT = 0; private heldOnce = false; private offerT = 0
   private holding = false; private wasIn = false; private bal = 0
@@ -104,7 +106,7 @@ export class Adventure {
   /** Q: offer a hand, take the one offered, or let go */
   hand() {
     const r = this.r, c = this.game.ctl
-    if (this.hh) { this.hh = false; if (this.holding) this.game.mp?.onNote?.('You let go.'); this.holding = false; return }
+    if (this.hh) { this.hh = false; this.together = false; if (this.holding) this.game.mp?.onNote?.('You let go.'); this.holding = false; return }
     if (!r) { this.game.mp?.onNote?.(`${this.name} isn't here right now.`); return }
     if (this.mode || c.seat || c.flying) return
     this.hh = true; this.offerT = 0
@@ -125,8 +127,8 @@ export class Adventure {
       this.offerT += dt
       const was = this.holding
       this.holding = !!r.adv.hh && near(r.pos, c.pos, 3.4) && !this.mode && !r.adv.am && !c.seat && !c.air && !c.flying && !c.swimming
-      if (this.holding && !was) { this.heldOnce = true; this.game.mp?.onNote?.(`Hand in hand with ${this.name}.`) }
-      if (was && !this.holding) { this.hh = false; if (r.adv.hh) this.game.mp?.onNote?.('Your hands slipped apart.') }
+      if (this.holding && !was) { this.heldOnce = true; this.together = true; this.game.mp?.onNote?.(`Hand in hand with ${this.name}.`) }
+      if (was && !this.holding) { this.hh = false; this.together = false; if (r.adv.hh) this.game.mp?.onNote?.('Your hands slipped apart.') }
       else if (!this.holding && this.offerT > 9) this.hh = false // nobody took it: lower the hand
       if (this.holding && Math.hypot(inp.x, inp.y) < 0.15 && r.speed > 0.4) { // they lead: walk at their side
         const side = this.game.mySlot === 0 ? -0.72 : 0.72, rx = -Math.cos(r.yaw), rz = Math.sin(r.yaw)
@@ -137,7 +139,8 @@ export class Adventure {
           return { x: (-ux * cs + uz * sn) * k, y: (ux * sn + uz * cs) * k, run: r.speed > 2.8 || d > 2, lift: 0 }
         }
       }
-    } else if (!r) { this.holding = false; if (this.hh && !this.mode) this.hh = false }
+    } else if (r && this.together && !this.hh && !this.mode && near(r.pos, c.pos, 3)) { this.hh = true; this.offerT = 0 } // reunited: hold out a hand again
+    else if (!r) { this.holding = false; if (this.hh && !this.mode) this.hh = false }
     if (this.mode) return { x: 0, y: 0, run: false, lift: 0 }
     if (this.holding) inp = { ...inp, run: inp.run && (r?.speed ?? 0) > 2.4 } // hand in hand you stroll, unless they run too
     return inp
@@ -317,7 +320,15 @@ export class Adventure {
   }
 
   /** the optional fields this screen adds to its state message */
-  payload() { return { am: this.mode, aq: this.q, hh: this.hh ? 1 : 0, ac: this.ac, ...(this.ropeDown ? { rd: 1 } : {}) } }
+  /** saved with the position (rides in the retired kb field): chapters 0..6 | rope down | together */
+  pack() { return this.ac | (this.ropeDown ? 8 : 0) | (this.together ? 16 : 0) }
+  /** sign-in: pick up the saved chapters (mine and theirs, the higher one) and, if we were together, stand beside them */
+  load(mine: { kb?: number } | null | undefined, other: { x: number; z: number; kb?: number } | null | undefined) {
+    const a = mine?.kb ?? 0, b = other?.kb ?? 0
+    this.ac = Math.min(6, Math.max(a & 7, b & 7)); this.ropeDown = !!((a | b) & 8)
+    if (a & 16 && other) { this.together = true; const c = this.game.ctl; this.game.teleport(other.x + (this.game.mySlot === 0 ? -0.8 : 0.8), other.z + 0.2, c.yaw) }
+  }
+  payload() { return { kb: this.pack(), am: this.mode, aq: this.q, hh: this.hh ? 1 : 0, ac: this.ac, ...(this.ropeDown ? { rd: 1 } : {}) } }
 
   /** the adventure panel */
   view(): AdventureView {
