@@ -11,14 +11,14 @@ test('register, create a world, a partner joins and picks the other role', async
   const a = await localApi('register', { name: 'Alex', password: 'secret1' })
   expect(a.user.display).toBe('alex')
   const w = (await localApi('world/create')).world!
-  expect(w.code).toMatch(/^SOOTHE-[A-Z0-9]{4}$/)
+  expect(w.code).toMatch(/^[0-9]{3}$/)
   await localApi('world/role', { role: 'bf', appearance: null })
   expect(local.getItem('soothe-dummy-db')).not.toContain('secret1') // only a salted hash is stored
 
   tab()
   await expect(localApi('login', { name: 'alex', password: 'wrong!!' })).rejects.toThrow(/don't match/)
   await localApi('register', { name: 'bea', password: 'secret2' })
-  const j = await localApi('world/join', { code: w.code.toLowerCase() })
+  const j = await localApi('world/join', { code: ` ${w.code} ` })
   expect(j.world!.members).toHaveLength(2)
   await expect(localApi('world/role', { role: 'bf', appearance: null })).rejects.toThrow(/taken/)
   expect((await localApi('world/role', { role: 'gf', appearance: null })).world!.myRole).toBe('gf')
@@ -32,4 +32,21 @@ test('rejects bad player IDs and short passwords', async () => {
   const { localApi } = await import('./local')
   await expect(localApi('register', { name: 'a b', password: 'secret1' })).rejects.toThrow(/Player ID/)
   await expect(localApi('register', { name: 'okname', password: '123' })).rejects.toThrow(/6 characters/)
+})
+
+test('a solo player with a character can join a partner room', async () => {
+  const { localApi } = await import('./local')
+  await localApi('register', { name: 'dana', password: 'secret1' })
+  const w = (await localApi('world/create')).world!
+  await localApi('world/role', { role: 'gf', appearance: null })
+  await expect(localApi('world/join', { code: w.code })).rejects.toThrow(/own room/)
+
+  tab()
+  await localApi('register', { name: 'eli', password: 'secret2' })
+  await localApi('world/create'); await localApi('world/role', { role: 'gf', appearance: null }) // played alone first
+  await localApi('world/leave')
+  const j = await localApi('world/join', { code: w.code })
+  expect(j.world!.code).toBe(w.code)
+  expect(j.world!.myRole).toBeNull() // picks again; gf is taken, so the hub offers bf
+  await expect(localApi('world/leave')).resolves.toBeTruthy() // no role yet: may still leave
 })
