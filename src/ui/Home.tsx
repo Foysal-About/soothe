@@ -15,33 +15,39 @@ interface Props {
   onPanel: (p: Panel) => void
 }
 
-const NAME: Record<Role, string> = { bf: 'Him', gf: 'Her' }
+// typed digits stay as typed; a pasted message ("…join with code 042") gives its last 3-digit group
+const pickCode = (v: string) => { const d = v.replace(/\D/g, ''); return d.length <= 3 ? d : (v.match(/\d{3}(?=\D*$)/)?.[0] ?? d.slice(0, 3)) }
 const GUEST: ['momo' | CharId, string][] = [['momo', 'Momo'], ...CHARACTERS.map((c): [CharId, string] => [c.id, c.name])]
+// a signed-in player is Him or Her (the extra characters are solo-only), or walks as Momo outside the room
+const SIGNED_IN: ['momo' | Role, string][] = [['momo', 'Momo'], ['bf', 'Him'], ['gf', 'Her']]
 
 /** The hub after sign-in: pick a character once, optionally join a partner, then Play. */
 export function Home({ me, onMe, ready, error, onPlay, onAccount, onPanel }: Props) {
   const w = me?.world ?? null
   const partner = w?.members.find((m) => m.userId !== me!.user.id) ?? null
-  const [role, setRole] = useState<Role>(w?.myRole ?? (partner?.role === 'bf' ? 'gf' : 'bf'))
+  const [role, setRole] = useState<Role | 'momo'>(w?.myRole ?? (partner?.role === 'bf' ? 'gf' : 'bf'))
   const [code, setCode] = useState(''); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false); const [copied, setCopied] = useState(false)
-  const picked = w?.myRole ?? null
+  const couple = /^(prom|joy)(@|$)/i.test(me?.user.name ?? '') // their character is fixed by the server
   const [gc, setGc] = useState<'momo' | CharId>('momo')
 
   // notice the partner joining or taking a role while this screen is open
   useEffect(() => { if (!me) return; const id = setInterval(() => api('me').then(onMe).catch(() => {}), 3000); return () => clearInterval(id) }, [me?.user.id, onMe]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (!picked && partner?.role === role) setRole(role === 'bf' ? 'gf' : 'bf') }, [picked, partner?.role, role])
+  // the partner took my character (or holds it in the room I just joined): move to the free one
+  useEffect(() => { if (partner?.role && partner.role === role) setRole(role === 'bf' ? 'gf' : 'bf') }, [partner?.role, role])
 
   const run = async (fn: () => Promise<Me | void>) => { setErr(''); setBusy(true); try { await fn() } catch (x) { setErr((x as Error).message) } finally { setBusy(false) } }
   const play = () => run(async () => {
     if (!me) return onPlay(null, gc)
+    if (role === 'momo') return onPlay(null, 'momo') // Momo walks alone, outside the room
     let m = me
     if (!m.world) m = await api('world/create', {})
-    if (!m.world!.myRole) m = await api('world/role', { role, appearance: defaultLook(role) })
+    if (m.world!.myRole !== role) m = await api('world/role', { role, appearance: defaultLook(role) })
     onMe(m); onPlay(m)
   })
   const join = () => run(async () => {
+    if (code === w?.code) throw new Error("That's your own room code. Send it to your partner instead.")
     if (w && !partner) await api('world/leave', {}) // alone in my own world: swap it for theirs
-    onMe(await api('world/join', { code }))
+    onMe(await api('world/join', { code }).catch(async (x) => { if (w && !partner) onMe(await api('world/create', {})); throw x })) // a wrong code leaves you with a fresh room, not none
     setCode('')
   })
   const copy = () => { if (w) navigator.clipboard?.writeText(w.code).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1800) }).catch(() => {}) }
@@ -53,15 +59,16 @@ export function Home({ me, onMe, ready, error, onPlay, onAccount, onPanel }: Pro
         <Card>
           {me ? <>
             <div>
-              <span className="mb-1.5 block text-sm font-semibold text-moss/80">{picked ? 'You play as' : 'Choose your character'}</span>
-              <div className="grid grid-cols-2 gap-2">
-                {(['bf', 'gf'] as Role[]).map((r) => {
+              <span className="mb-1.5 block text-sm font-semibold text-moss/80">Choose your character</span>
+              <div className="grid grid-cols-3 gap-2">
+                {SIGNED_IN.map(([r, n]) => {
                   const taken = partner?.role === r
-                  return <button key={r} aria-pressed={(picked ?? role) === r} disabled={busy || !!picked || taken} onClick={() => setRole(r)} className="chip !min-h-14 !text-base disabled:cursor-default [&:disabled:not([aria-pressed=true])]:opacity-40">
-                    {NAME[r]}{taken ? ' · taken' : ''}
+                  return <button key={r} aria-pressed={role === r} disabled={busy || taken || (couple && r !== w?.myRole)} onClick={() => setRole(r)} className="chip !min-h-14 !text-base disabled:cursor-default [&:disabled:not([aria-pressed=true])]:opacity-40">
+                    {n}{taken ? ' · taken' : ''}
                   </button>
                 })}
               </div>
+              {role === 'momo' && <p className="mt-1.5 text-center text-xs text-moss/60">Momo walks alone. Choose Him or Her to play together.</p>}
             </div>
             {partner
               ? <p className="rounded-2xl bg-[#eef5e4] px-4 py-2.5 text-center text-sm font-semibold text-moss">Playing with {partner.display}</p>
@@ -74,8 +81,9 @@ export function Home({ me, onMe, ready, error, onPlay, onAccount, onPanel }: Pro
                   </span>
                 </div> : <button className="chip w-full" disabled={busy} onClick={() => run(async () => onMe(await api('world/create', {})))}>Create a room</button>}
                 <form onSubmit={(e) => { e.preventDefault(); join() }} className="flex gap-2">
-                  <input aria-label="Room code" className={`${field} !py-2 text-center font-bold uppercase tracking-[.12em]`} value={code} onChange={(e) => setCode(e.target.value)} placeholder="Room code" autoCapitalize="characters" autoComplete="off" />
-                  <button className="chip shrink-0" disabled={busy || code.trim().length < 4}>Join room</button>
+                  <input aria-label="Room code" className={`${field} !py-2 text-center font-bold uppercase tracking-[.12em]`} value={code} onChange={(e) => setCode(pickCode(e.target.value))} placeholder="3-digit code" inputMode="numeric" autoComplete="off" />
+                  {navigator.clipboard?.readText && <button type="button" className="chip shrink-0 !px-3" disabled={busy} onClick={() => navigator.clipboard.readText().then((t) => setCode(pickCode(t))).catch(() => setErr('Paste was blocked. Long-press the box and choose Paste.'))}>Paste</button>}
+                  <button className="chip shrink-0" disabled={busy || code.length !== 3}>Join room</button>
                 </form>
               </div>}
           </> : <div>

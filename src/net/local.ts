@@ -87,12 +87,15 @@ export async function localApi(path: string, b: Record<string, unknown> = {}): P
     case 'me': break
     case 'world/create': {
       if (isCouple(me().id) || mine()) throw new Error('You already have a world.')
-      let code = ''; do { code = 'SOOTHE-' + Math.random().toString(36).slice(2, 6).toUpperCase() } while (d.worlds[code])
+      if (Object.keys(d.worlds).length >= 1000) throw new Error('Could not make a code. Please try again.')
+      let code = ''; do { code = String(Math.floor(Math.random() * 1000)).padStart(3, '0') } while (d.worlds[code]) // three digits, easy to say
       d.worlds[code] = { id: uid(), code, members: [{ userId: me().id, role: null, appearance: null }] }; break
     }
     case 'world/join': {
-      const w = d.worlds[String(b.code ?? '').trim().toUpperCase()]
+      const c = String(b.code ?? '').replace(/\s+/g, '').toUpperCase()
+      const w = d.worlds[c]
       if (isCouple(me().id)) throw new Error('You already have a world.')
+      if (w && w === mine()) throw new Error("That's your own room code. Send it to your partner instead.")
       if (!w || w.code === COUPLE_CODE) throw new Error('No world with that code in this browser. Offline mode keeps worlds per browser, so both players must use tabs of the same browser.')
       if (mine()) throw new Error('You already have a world.')
       if (w.members.length >= 2) throw new Error('That world is full.')
@@ -104,7 +107,9 @@ export async function localApi(path: string, b: Record<string, unknown> = {}): P
       const m = w.members.find((x) => x.userId === me().id)!; m.role = b.role as Role; m.appearance = b.appearance as Look; break
     }
     case 'world/appearance': { const m = mine()?.members.find((x) => x.userId === me().id); if (m) m.appearance = b.appearance as Look; break }
-    case 'world/leave': { if (isCouple(me().id)) throw new Error('Prom and Joy always share one world.'); const w = mine(); if (w) { w.members = w.members.filter((m) => m.userId !== me().id); if (!w.members.length) delete d.worlds[w.code] } break }
+    case 'world/leave': { if (isCouple(me().id)) throw new Error('Prom and Joy always share one world.'); const w = mine(); if (w) {
+      if (w.members.length > 1 && w.members.find((m) => m.userId === me().id)?.role) throw new Error('You can only leave before choosing a role.')
+      w.members = w.members.filter((m) => m.userId !== me().id); if (!w.members.length) delete d.worlds[w.code] } break }
     default: throw new Error('Unknown request')
   }
   save(d)
