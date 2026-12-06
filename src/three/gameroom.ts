@@ -105,7 +105,7 @@ function drawDrive(x: CanvasRenderingContext2D, W: number, H: number, t: number)
   // HUD
   x.shadowColor = 'rgba(0,0,0,.8)'; x.shadowBlur = 4; x.textAlign = 'right'; x.fillStyle = '#7fd36a'; x.font = '700 24px "Gabarito", Arial Black, sans-serif'; x.fillText('$ 1,250,000', W - 20, 34)
   x.fillStyle = '#ffd24a'; x.font = '20px Arial'; x.fillText('★ ★ ★ ☆ ☆', W - 20, 58)
-  x.textAlign = 'left'; x.fillStyle = '#fff'; x.font = '600 12px Arial'; x.fillText('GTA V · Los Santos Rock Radio', 18, 22); x.fillStyle = 'rgba(255,255,255,.7)'; x.fillText('Now playing: Midnight Drive', 18, 38)
+  x.textAlign = 'left'; x.fillStyle = '#fff'; x.font = '600 12px Arial'; x.fillText('GTA VI · Vice City Radio', 18, 22); x.fillStyle = 'rgba(255,255,255,.7)'; x.fillText('Now playing: Neon Coast', 18, 38)
   x.textAlign = 'center'; x.fillStyle = '#fff'; x.font = '600 14px Arial'; x.fillText('Follow the red line to the garage', cx, H - 16)
   x.textAlign = 'right'; x.font = '700 22px Arial'; x.fillText(`${118 + Math.round(Math.sin(t * 0.8) * 14)}`, W - 56, H - 38); x.font = '11px Arial'; x.fillText('KM/H', W - 18, H - 38)
   x.shadowBlur = 0
@@ -113,6 +113,22 @@ function drawDrive(x: CanvasRenderingContext2D, W: number, H: number, t: number)
   x.strokeStyle = '#d8c46a'; x.lineWidth = 3; x.beginPath(); x.moveTo(mx - 40, my + 26); x.lineTo(mx - 6, my + 4); x.lineTo(mx + 8, my - 44); x.stroke(); x.strokeStyle = '#8fa2b3'; x.lineWidth = 2; x.beginPath(); x.moveTo(mx - 44, my - 10); x.lineTo(mx + 44, my + 14); x.stroke()
   x.fillStyle = '#ff4466'; x.beginPath(); x.arc(mx + 8 + Math.sin(t) * 4, my - 22, 3, 0, 7); x.fill(); x.fillStyle = '#fff'; x.beginPath(); x.moveTo(mx, my - 9); x.lineTo(mx + 6, my + 7); x.lineTo(mx - 6, my + 7); x.fill(); x.restore()
   x.fillStyle = '#3a9a4a'; x.fillRect(mx - 44, my + 52, 80, 5); x.fillStyle = '#3f6fd0'; x.fillRect(mx - 44, my + 60, 56, 4)
+}
+
+/** draws the monitor at its logical 640x274 size onto the real canvas; every few seconds the game's title card fades in */
+function frameAt(x: CanvasRenderingContext2D, W: number, H: number, t: number) { x.save(); x.scale(W / 640, H / 274); drawDrive(x, 640, 274, t); title(x, 640, 274, t); x.restore() }
+
+/** the GTA VI title card: hot pink and orange sunset, a big gradient VI, fades in for 5 s out of every 22 */
+function title(x: CanvasRenderingContext2D, W: number, H: number, t: number) {
+  const p = (t % 22) / 22, k = Math.max(0, Math.min(1, Math.min((0.25 - p) * 8, p * 8 + 0.0, 1))) * (p < 0.25 ? 1 : 0); if (k <= 0.01) return
+  x.save(); x.globalAlpha = k
+  let g = x.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#2b0f5e'); g.addColorStop(0.5, '#ff4f9a'); g.addColorStop(1, '#ffb347'); x.fillStyle = g; x.fillRect(0, 0, W, H)
+  x.fillStyle = '#ffd7a0'; x.beginPath(); x.arc(W / 2, H * 0.78, 70, Math.PI, 0); x.fill(); x.fillStyle = '#3a1050'; x.fillRect(0, H * 0.78, W, H)
+  x.fillStyle = '#1b0830'; for (const px of [70, 150, W - 150, W - 70]) { x.fillRect(px - 2, H * 0.4, 4, H * 0.4); for (let f = 0; f < 6; f++) { const a = f * 1.05 - 0.4; x.beginPath(); x.ellipse(px + Math.cos(a) * 26, H * 0.4 + Math.sin(a) * 9, 28, 5, a, 0, 7); x.fill() } }
+  x.textAlign = 'center'; x.fillStyle = '#fff'; x.font = '700 22px Arial'; x.fillText('GRAND THEFT AUTO', W / 2, H * 0.3)
+  g = x.createLinearGradient(W / 2 - 60, H * 0.35, W / 2 + 60, H * 0.7); g.addColorStop(0, '#ffdd55'); g.addColorStop(0.5, '#ff5fa8'); g.addColorStop(1, '#a85cff'); x.fillStyle = g; x.font = '900 120px "Gabarito", Arial Black, sans-serif'; x.fillText('VI', W / 2, H * 0.65)
+  x.fillStyle = 'rgba(255,255,255,.85)'; x.font = '600 13px Arial'; x.fillText('V I C E   C I T Y   ·   L E O N I D A', W / 2, H * 0.9)
+  x.restore()
 }
 
 /** poster art: a synthwave sun over a grid, or a skyline */
@@ -141,14 +157,14 @@ export function buildGameRoom(c: GameRoomCtx) {
   const rug2 = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 3.2).rotateX(-Math.PI / 2), lam({ color: '#cdbfe6' })); rug2.receiveShadow = true; put(rug2, -1.0, 0.03, -3.5)
 
   // desk against the east wall, a desk mat, keyboard, mouse, headset, speakers, controllers, a small plant
-  add(0.8, 0.05, 2.1, 2.3, 0.74, -7.5, '#2a2430'); add(0.78, 0.015, 2.08, 2.3, 0.77, -7.5, '#35303f')
-  for (const z of [-6.5, -8.5]) { add(0.05, 0.72, 0.7, 2.62, 0.37, z, '#17171d'); add(0.72, 0.04, 0.05, 2.3, 0.04, z, '#17171d') }
-  add(0.38, 0.006, 1.0, 1.95, 0.782, -7.5, '#15141b')
+  add(0.8, 0.05, 4.2, 2.3, 0.74, -7.5, '#2a2430'); add(0.78, 0.015, 4.18, 2.3, 0.77, -7.5, '#35303f')
+  for (const z of [-5.7, -9.3]) { add(0.05, 0.72, 0.7, 2.62, 0.37, z, '#17171d'); add(0.72, 0.04, 0.05, 2.3, 0.04, z, '#17171d') }
+  add(0.4, 0.006, 1.6, 1.95, 0.782, -7.5, '#15141b')
   add(0.14, 0.022, 0.44, 1.9, 0.795, -7.55, '#1a1a22'); add(0.045, 0.026, 0.065, 1.9, 0.8, -7.0, '#1a1a22')
-  for (const z of [-6.62, -8.38]) { add(0.12, 0.2, 0.1, 2.4, 0.88, z, '#1b1b24'); add(0.09, 0.09, 0.012, 2.34, 0.88, z, '#2a2a36') }
+  for (const z of [-5.55, -9.45]) { add(0.14, 0.26, 0.12, 2.4, 0.9, z, '#1b1b24'); add(0.1, 0.1, 0.012, 2.33, 0.9, z, '#2a2a36') }
   add(0.12, 0.012, 0.12, 2.0, 0.79, -8.7, '#17171d'); add(0.02, 0.2, 0.02, 2.0, 0.88, -8.7, '#17171d'); add(0.14, 0.05, 0.1, 2.0, 0.99, -8.7, '#17171d') // headset stand
   // PS5, standing beside the monitor: a black core between two white shells, with a blue edge glow
-  add(0.26, 0.39, 0.045, 2.35, 0.97, -8.45, '#f4f6fa'); add(0.26, 0.39, 0.045, 2.35, 0.97, -8.3, '#f4f6fa'); add(0.25, 0.37, 0.055, 2.35, 0.97, -8.375, '#101018'); add(0.09, 0.11, 0.15, 2.35, 0.77, -8.375, '#e9edf3')
+  add(0.26, 0.39, 0.045, 2.35, 0.97, -9.4, '#f4f6fa'); add(0.26, 0.39, 0.045, 2.35, 0.97, -9.25, '#f4f6fa'); add(0.25, 0.37, 0.055, 2.35, 0.97, -9.325, '#101018'); add(0.09, 0.11, 0.15, 2.35, 0.77, -9.325, '#e9edf3')
   // controllers: a white shell, black grips and light bar
   for (const [x, z, r] of [[1.84, -6.7, 0.5], [1.95, -6.45, -0.3]] as const) { P.push([box(0.15, 0.035, 0.1).rotateY(r).translate(x, 0.8, z), '#f4f6fa']); P.push([box(0.03, 0.036, 0.04).rotateY(r).translate(x, 0.8, z), '#15151d']); P.push([box(0.035, 0.04, 0.07).rotateY(r).translate(x + Math.cos(r) * 0.075, 0.797, z - Math.sin(r) * 0.075), '#1b1b24']); P.push([box(0.035, 0.04, 0.07).rotateY(r).translate(x - Math.cos(r) * 0.075, 0.797, z + Math.sin(r) * 0.075), '#1b1b24']) }
   // wall panelling behind the bed, shelving on the back wall, a wardrobe by the door
@@ -166,33 +182,33 @@ export function buildGameRoom(c: GameRoomCtx) {
   plant(2.3, -10.7, 1.9); plant(-2.4, -10.7, 1.5); plant(1.3, -0.5, 1.2); plant(2.5, -0.6, 1.0); plant(2.3, -5.4, 0.5)
   const body = solid(P); R.add(body)
   // curved ultra-wide monitor: screen (canvas), dark bezel, neck, base, LG label
-  const SW = 640, SH = 274, scr = tex(SW, SH, (x) => drawDrive(x, SW, SH, 0)); scr.wrapS = THREE.RepeatWrapping; scr.repeat.x = -1; scr.offset.x = 1
-  const MR = 1.5, mw = 0.84, mh = 0.36, th = mw / MR
-  const mon = new THREE.Group(); put(mon, 2.38, 1.13, -7.5)
+  const SW = 960, SH = 411, scr = tex(SW, SH, (x) => frameAt(x, SW, SH, 0)); scr.wrapS = THREE.RepeatWrapping; scr.repeat.x = -1; scr.offset.x = 1
+  const MR = 4, mw = 3.36, mh = 1.44, th = mw / MR, MY = 1.72
+  const mon = new THREE.Group(); put(mon, 2.5, MY, -7.5)
   const screen = new THREE.Mesh(new THREE.CylinderGeometry(MR, MR, mh, 28, 1, true, Math.PI / 2 - th / 2, th), new THREE.MeshBasicMaterial({ map: scr, side: THREE.BackSide, toneMapped: false })); screen.position.x = -MR; mon.add(screen)
-  const bezel = new THREE.Mesh(new THREE.CylinderGeometry(MR + 0.012, MR + 0.012, mh + 0.075, 28, 1, true, Math.PI / 2 - th / 2 - 0.02, th + 0.04), lam({ color: '#0e0e14', side: THREE.DoubleSide })); bezel.position.set(-MR, -0.02, 0); mon.add(bezel)
-  const neck = solid([[box(0.06, 0.32, 0.05, 0.1, -0.33, 0), '#1b1b24'], [box(0.3, 0.014, 0.1, 0.0, -0.49, 0), '#1b1b24'], [box(0.14, 0.012, 0.38, 0.06, -0.495, 0).rotateY(0), '#1b1b24']]); mon.add(neck)
-  const lg = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.03), new THREE.MeshBasicMaterial({ map: tex(256, 40, (x) => { x.fillStyle = '#0e0e14'; x.fillRect(0, 0, 256, 40); x.fillStyle = '#c9ccd4'; x.font = '700 24px Arial'; x.textBaseline = 'middle'; x.fillText('LG', 14, 22); x.fillStyle = '#9aa0ac'; x.font = '600 18px Arial'; x.fillText('UltraGear', 52, 22); x.fillStyle = '#ff3d6b'; x.fillRect(206, 17, 8, 8) }) })); lg.rotation.y = -Math.PI / 2; lg.position.set(-0.004, -mh / 2 - 0.028, 0); mon.add(lg)
-  const ps = new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.03), new THREE.MeshBasicMaterial({ map: tex(128, 40, (x) => { x.fillStyle = '#101018'; x.fillRect(0, 0, 128, 40); x.fillStyle = '#e9edf3'; x.font = '700 28px Arial'; x.textBaseline = 'middle'; x.fillText('PS5', 12, 22) }) })); ps.rotation.y = -Math.PI / 2; put(ps, 2.2, 1.12, -8.375)
-  const psGlow = strip(0.004, 0.36, 0.004, 2.22, 0.97, -8.4); psGlow.material = new THREE.MeshBasicMaterial({ color: '#4fa3ff' }); R.add(psGlow)
+  const bezel = new THREE.Mesh(new THREE.CylinderGeometry(MR + 0.012, MR + 0.012, mh + 0.02, 28, 1, true, Math.PI / 2 - th / 2 - 0.004, th + 0.008), lam({ color: '#0e0e14', side: THREE.DoubleSide })); bezel.position.set(-MR, 0, 0); mon.add(bezel)
+  const neck = solid([[box(0.1, MY - mh / 2 - 0.77, 0.08, 0.08, -(mh / 2 + (MY - mh / 2 - 0.77) / 2), 0), '#1b1b24'], [box(0.4, 0.014, 0.8, 0.0, -(MY - 0.775), 0), '#1b1b24']]); mon.add(neck)
+  const lg = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.078), new THREE.MeshBasicMaterial({ map: tex(256, 40, (x) => { x.fillStyle = '#0e0e14'; x.fillRect(0, 0, 256, 40); x.fillStyle = '#c9ccd4'; x.font = '700 24px Arial'; x.textBaseline = 'middle'; x.fillText('LG', 14, 22); x.fillStyle = '#9aa0ac'; x.font = '600 18px Arial'; x.fillText('UltraGear', 52, 22); x.fillStyle = '#ff3d6b'; x.fillRect(206, 17, 8, 8) }) })); lg.rotation.y = -Math.PI / 2; lg.position.set(0.002, -mh / 2 + 0.05, 0.0); lg.scale.setScalar(0.5); mon.add(lg)
+  const ps = new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.03), new THREE.MeshBasicMaterial({ map: tex(128, 40, (x) => { x.fillStyle = '#101018'; x.fillRect(0, 0, 128, 40); x.fillStyle = '#e9edf3'; x.font = '700 28px Arial'; x.textBaseline = 'middle'; x.fillText('PS5', 12, 22) }) })); ps.rotation.y = -Math.PI / 2; put(ps, 2.2, 1.12, -9.325)
+  const psGlow = strip(0.004, 0.36, 0.004, 2.22, 0.97, -9.35); psGlow.material = new THREE.MeshBasicMaterial({ color: '#4fa3ff' }); R.add(psGlow)
   // LED strips: desk edge, under shelves, along the ceiling line, skirting behind the bed
-  R.add(strip(0.03, 0.025, 2.1, 1.9, 0.72, -7.5)); R.add(strip(0.03, 0.025, 2.1, 2.67, 0.72, -7.5))
+  R.add(strip(0.03, 0.025, 4.2, 1.9, 0.72, -7.5)); R.add(strip(0.03, 0.025, 4.2, 2.67, 0.72, -7.5))
   for (const [w, y] of [[2.0, 1.48], [1.6, 1.98], [1.2, 2.48]] as const) R.add(strip(w, 0.025, 0.03, -1.6 - (2.0 - w) * 0.5 + (2.0 - w) * 0.5, y, -11.0))
   const top = 4.55; for (const [w, d, x, z] of [[5.3, 0.04, 0, -0.1], [5.3, 0.04, 0, -11.3], [0.04, 11.2, -2.68, -5.7], [0.04, 11.2, 2.68, -5.7]] as const) R.add(strip(w, 0.04, d, x, top, z))
   R.add(strip(0.04, 0.05, 2.9, -2.66, 0.1, -3.5)); R.add(strip(0.04, 1.3, 0.04, -2.64, 1.3, -1.3)); R.add(strip(0.04, 1.3, 0.04, -2.64, 1.3, -5.7))
   // framed posters, a neon sign
-  for (const [k, x, y, z, ry, w, h] of [[0, 0.95, 2.2, -11.2, 0, 0.7, 0.93], [2, 1.8, 2.2, -11.2, 0, 0.7, 0.93], [0, 2.69, 2.25, -5.6, -Math.PI / 2, 0.7, 0.93], [1, 2.69, 2.25, -9.4, -Math.PI / 2, 0.7, 0.93]] as const) {
+  for (const [k, x, y, z, ry, w, h] of [[0, 0.95, 2.2, -11.2, 0, 0.7, 0.93], [2, 1.8, 2.2, -11.2, 0, 0.7, 0.93], [0, 2.69, 2.25, -4.6, -Math.PI / 2, 0.7, 0.93], [1, 2.69, 2.25, -10.4, -Math.PI / 2, 0.7, 0.93]] as const) {
     const f = new THREE.Mesh(box(w + 0.06, h + 0.06, 0.03), lam({ color: '#17171d' })); const p = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: poster(k) })); p.position.z = 0.017; f.add(p); put(f, x, y, z, ry)
   }
   const neon = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.47), new THREE.MeshBasicMaterial({ map: neonTex('good vibes', '#ff6fd0'), transparent: true, depthWrite: false })); put(neon, -2.66, 2.6, -3.5, Math.PI / 2)
-  const neon2 = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 0.4), new THREE.MeshBasicMaterial({ map: neonTex('GAME ON', '#59c8ff'), transparent: true, depthWrite: false })); put(neon2, 2.69, 2.9, -7.5, -Math.PI / 2)
+  const neon2 = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 0.4), new THREE.MeshBasicMaterial({ map: neonTex('GAME ON', '#59c8ff'), transparent: true, depthWrite: false })); put(neon2, 2.69, 3.3, -7.5, -Math.PI / 2)
   // soft coloured glows (additive sprites) and one cycling light
   const glowT = tex(64, 64, (x) => { const g = x.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(0, 0, 64, 64) })
   const glows: THREE.Sprite[] = []; const glow = (x: number, y: number, z: number, s: number, h: number) => { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowT, color: new THREE.Color().setHSL(h, 0.9, 0.55), transparent: true, opacity: 0.4, depthWrite: false, blending: THREE.AdditiveBlending })); sp.scale.setScalar(s); put(sp, x, y, z); glows.push(sp) }
   glow(-2.3, 1.2, -3.5, 3.2, 0.78); glow(2.0, 1.2, -7.5, 2.8, 0.58); glow(-1.2, 1.9, -10.8, 2.4, 0.9); glow(0, 3.9, -6, 4.2, 0.74)
   const light = new THREE.PointLight('#a066ff', 0, 9, 1.5); put(light, 0.2, 3.2, -6.5)
   // ride-side colliders: the desk, the plants, the nightstands, the wardrobe, the beanbag
-  for (let z = -6.5; z >= -8.6; z -= 0.5) col(2.3, z, 0.45)
+  for (let z = -5.4; z >= -9.6; z -= 0.5) col(2.3, z, 0.45)
   col(0.4, -9.9, 0.55); col(-1.9, -0.4, 0.5); col(-1.4, -0.4, 0.4); col(-2.4, -0.4, 0.4); col(2.3, -10.7, 0.4); col(-2.4, -10.7, 0.35)
   for (let x = -2.5; x <= -0.4; x += 0.6) col(x, -11.1, 0.25)
 
@@ -206,7 +222,7 @@ export function buildGameRoom(c: GameRoomCtx) {
         light.color.setHSL(0.74 + 0.15 * Math.sin(t * 0.45), 0.85, 0.6)
       }
       light.intensity = inRoom ? 2.2 : 0
-      if (inRoom && t - last > 0.066) { last = t; const x = (scr.image as HTMLCanvasElement).getContext('2d')!; drawDrive(x, SW, SH, Date.now() / 1000); scr.needsUpdate = true }
+      if (inRoom && t - last > 0.066) { last = t; const x = (scr.image as HTMLCanvasElement).getContext('2d')!; frameAt(x, SW, SH, Date.now() / 1000); scr.needsUpdate = true }
     },
   }
 }
