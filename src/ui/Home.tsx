@@ -14,6 +14,8 @@ interface Props {
   onPanel: (p: Panel) => void
 }
 
+// typed digits stay as typed; a pasted message ("…join with code 042") gives its last 3-digit group
+const pickCode = (v: string) => { const d = v.replace(/\D/g, ''); return d.length <= 3 ? d : (v.match(/\d{3}(?=\D*$)/)?.[0] ?? d.slice(0, 3)) }
 const GUEST: ['momo' | Role, string][] = [['momo', 'Momo'], ['bf', 'Him'], ['gf', 'Her']]
 
 /** The hub after sign-in: pick a character once, optionally join a partner, then Play. */
@@ -75,7 +77,8 @@ export function Home({ me, onMe, ready, error, onPlay, onAccount, onPanel }: Pro
                   </span>
                 </div> : <button className="chip w-full" disabled={busy} onClick={() => run(async () => onMe(await api('world/create', {})))}>Create a room</button>}
                 <form onSubmit={(e) => { e.preventDefault(); join() }} className="flex gap-2">
-                  <input aria-label="Room code" className={`${field} !py-2 text-center font-bold uppercase tracking-[.12em]`} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 3))} placeholder="3-digit code" inputMode="numeric" maxLength={3} autoComplete="off" />
+                  <input aria-label="Room code" className={`${field} !py-2 text-center font-bold uppercase tracking-[.12em]`} value={code} onChange={(e) => setCode(pickCode(e.target.value))} placeholder="3-digit code" inputMode="numeric" autoComplete="off" />
+                  {navigator.clipboard?.readText && <button type="button" className="chip shrink-0 !px-3" disabled={busy} onClick={() => navigator.clipboard.readText().then((t) => setCode(pickCode(t))).catch(() => setErr('Paste was blocked. Long-press the box and choose Paste.'))}>Paste</button>}
                   <button className="chip shrink-0" disabled={busy || code.length !== 3}>Join room</button>
                 </form>
               </div>}
