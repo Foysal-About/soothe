@@ -19,7 +19,7 @@ test('walking moves at the walk speed, camera-relative, and stays on the ground'
   run(c, 3, { x: 0, y: 1, run: false }, 0) // camera yaw 0 looks along +z
   expect(c.pos.z).toBeGreaterThan(2)
   expect(Math.abs(c.pos.x)).toBeLessThan(0.3)
-  expect(c.speed).toBeGreaterThan(1); expect(c.speed).toBeLessThan(1.3)
+  expect(c.speed).toBeGreaterThan(2); expect(c.speed).toBeLessThan(2.3)
   expect(Math.abs(c.pos.y - height(c.pos.x, c.pos.z))).toBeLessThan(0.05)
 })
 

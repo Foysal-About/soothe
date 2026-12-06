@@ -2,6 +2,7 @@ import { inKeepClear, inKeepClearAll, noGrass } from './landmarks'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { fbm, mix, rng, smoothstep } from './noise'
+import { SUN_DIR } from './sky'
 import { HILLS, CORE, WORLD, anyPathDist, deckAt, fieldK, forestK, height, pathDist, roadDist, slope, waterDepth, waterLevel, LAKES } from './terrain'
 import { POND, FIELDS, ROADS } from './terrain'
 
@@ -306,10 +307,10 @@ export function buildVegetation(q: Quality): Vegetation {
   const gm = new THREE.ShaderMaterial({
     side: THREE.DoubleSide, fog: true,
     uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, windU, {
-      uB1: { value: col('#3a7d36') }, uB2: { value: col('#4a9640') }, uT1: { value: col('#9bd651') }, uT2: { value: col('#cfe86a') }, uTint: { value: new THREE.Vector3(1.04, 1.0, 0.9) },
+      uB1: { value: col('#3a7d36') }, uB2: { value: col('#4a9640') }, uT1: { value: col('#9bd651') }, uT2: { value: col('#cfe86a') }, uTint: { value: new THREE.Vector3(1.04, 1.0, 0.9) }, uSun: { value: SUN_DIR },
     }]),
     vertexShader: /* glsl */ `
-      uniform float uTime, uWind, uFar; uniform vec3 uPlayer, uCam, uB1, uB2, uT1, uT2, uPicnic;
+      uniform float uTime, uWind, uFar; uniform vec3 uPlayer, uCam, uB1, uB2, uT1, uT2, uPicnic, uSun;
       attribute vec3 aPos; attribute vec4 aRand;
       varying vec3 vColor;
       #include <fog_pars_vertex>
@@ -319,14 +320,16 @@ export function buildVegetation(q: Quality): Vegetation {
         float fade = 1.0 - smoothstep(uFar * 0.72, uFar, dist);
         vec3 p = position;
         float t = p.y;
-        p.x *= w * (1.0 + (1.0 - fade) * 2.0); p.y *= h * fade;
+        p.x *= w * 1.6 * (1.0 + (1.0 - fade) * 2.0); p.y *= h * fade;
         float c = cos(aRand.x), s = sin(aRand.x);
         p.xz = vec2(c * p.x, s * p.x);
+        vec2 face = vec2(-s, c); float curl = (aRand.w - 0.5) * 2.0;
+        p.xz += face * t * t * 0.2 * h * curl; // blades arc over in all directions, not straight spikes
         vec2 wp = aPos.xz;
         float region = 0.75 + 0.45 * sin(wp.x * 0.021 + 1.3) * sin(wp.y * 0.017 + 0.4);
         float gust = 0.5 + 0.5 * sin(uTime * 0.4 + wp.x * 0.03 + wp.y * 0.02);
         float sway = sin(uTime * 1.7 * region + wp.x * 0.45 + wp.y * 0.3 + aRand.w * 6.283) * 0.5 + sin(uTime * 3.1 + wp.x * 1.3 + aRand.x * 3.0) * 0.12;
-        float amt = (0.07 + uWind * 0.2 * gust) * t * t * h;
+        float amt = (0.09 + uWind * 0.28 * gust) * t * t * h;
         p.x += sway * amt; p.z += sway * amt * 0.45;
         vec2 d = wp - uPlayer.xz; float dl = length(d);
         float push = 1.0 - smoothstep(0.0, 1.4, dl);
@@ -336,7 +339,10 @@ export function buildVegetation(q: Quality): Vegetation {
         p.y *= 1.0 - lay * 0.95;
         vec3 world = vec3(wp.x, aPos.y, wp.y) + p;
         vec3 base = mix(uB1, uB2, aRand.w), tip = mix(uT1, uT2, fract(aRand.w * 7.3));
-        vColor = mix(base, tip, t * t * 0.9 + 0.1 * t) * (0.7 + 0.3 * t);
+        vec3 sd = normalize(uSun);
+        float lit = 0.72 + 0.28 * abs(dot(vec3(face.x, 0.0, face.y), sd)) + 0.12 * (sd.y - 0.4);
+        float back = pow(max(dot(normalize(world - uCam), sd), 0.0), 3.0) * t * t; // sun shining through the blade tips
+        vColor = mix(base, tip, t * t * 0.9 + 0.1 * t) * (0.62 + 0.38 * t) * lit + tip * back * 0.55;
         vec4 mvPosition = viewMatrix * vec4(world, 1.0);
         gl_Position = projectionMatrix * mvPosition;
         #include <fog_vertex>

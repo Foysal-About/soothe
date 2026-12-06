@@ -19,8 +19,11 @@ export class LoopNet implements NetLike {
   private bc = new BroadcastChannel('soothe-loop')
   private seen = 0; private known = false; private timer = 0; private shown: Presence = 'offline'
   private me: Member; private code: string
-  constructor(me: Member, code: string) {
-    this.me = me; this.code = code
+  private persist?: (s: NetState) => void; private latest: NetState | null = null; private saveTimer = 0
+  /** persist: saves my latest state every 3 s and when the page hides, so the next sign-in starts where I left off */
+  constructor(me: Member, code: string, persist?: (s: NetState) => void) {
+    this.me = me; this.code = code; this.persist = persist
+    if (persist) { this.saveTimer = window.setInterval(this.flush, 3000); document.addEventListener('visibilitychange', this.flush) }
     this.bc.onmessage = (e) => this.recv(e.data as Wire)
     setTimeout(() => {
       this.status = 'online'; this.onStatus?.('online')
@@ -33,7 +36,8 @@ export class LoopNet implements NetLike {
     }, 1000)
     addEventListener('pagehide', this.bye)
   }
-  private bye = () => this.post({ k: 'bye' })
+  private bye = () => { this.flush(); this.post({ k: 'bye' }) }
+  private flush = () => { if (this.latest) { this.persist?.(this.latest); this.latest = null } }
   private post(w: Omit<Wire, 'from'>) { this.bc.postMessage({ from: this.me.userId, ...w }) }
   private setPresence(p: Presence) { if (p !== this.shown) { this.shown = p; this.onMsg?.({ t: 'presence', status: p, state: null }) } }
   private recv(w: Wire) {
@@ -49,9 +53,9 @@ export class LoopNet implements NetLike {
     else if (w.k === 'e') { const e = cleanEvent(w); if (e) this.onMsg?.(e) }
   }
   send(m: { t: string; s?: NetState; n?: string; d?: unknown }) {
-    if (m.t === 's') this.post({ k: 's', s: m.s }); else if (m.t === 'e') this.post({ k: 'e', n: m.n, d: m.d })
+    if (m.t === 's') { this.post({ k: 's', s: m.s }); if (m.s) this.latest = m.s } else if (m.t === 'e') this.post({ k: 'e', n: m.n, d: m.d })
   }
-  close() { this.bye(); clearInterval(this.timer); removeEventListener('pagehide', this.bye); this.bc.close() }
+  close() { this.bye(); clearInterval(this.timer); if (this.persist) { clearInterval(this.saveTimer); document.removeEventListener('visibilitychange', this.flush) } removeEventListener('pagehide', this.bye); this.bc.close() }
 }
 
 /** DEV ONLY: a pretend signed-in couple so the game can start with `?dev=bf` or `?dev=gf` */
