@@ -244,6 +244,13 @@ export function addWalk(pts: P2[]) { WALKS.push(spline(pts, 8)) }
 // the footbridge path: from the end of the west path, across the river, to the riverside meadow beyond
 addWalk([[-58, -26], [-54, -50], [-44, -68], [-33, -78], [-30.4, -81.4]])
 addWalk([[-37.6, -116.6], [-34, -126], [-26, -138], [-14, -148]])
+/** Emerald Hollow: a jungle valley east of the meadow, with a still pool crossed by a rope-and-plank footbridge and a dirt trail through the trees */
+export const HOLLOW = { x: 190, z: 10, r: 62 }
+export const POOL = { x: 205, z: 32 }
+LAKES.push({ x: POOL.x, z: POOL.z, r: 11, ph: 1.3, level: hBase(POOL.x, POOL.z) - 0.6, name: 'Hollow Pool' })
+addBridge(POOL.x, POOL.z, Math.PI / 2, 34, 2.4, 'foot', 1.2)
+addWalk([[128, 4], [140, -2], [152, -8], [164, -4], [172, 6], [178, 20], [184, 30], [188, 32], [205, 32], [222, 32], [230, 26], [236, 14], [236, 0], [230, -12], [224, -22], [218, -28]])
+export const HOLLOW_TRAIL = WALKS[WALKS.length - 1]
 const cellGrid = (polys: P2[][], reach: number, cell: number) => {
   const g = new Map<number, [number, number][]>()
   polys.forEach((pl, pi) => { for (let i = 0; i < pl.length - 1; i++) {
@@ -307,7 +314,7 @@ export function buildTerrain(seg: number) {
   for (let i = 0; i < pos.count; i++) pos.setXYZ(i, gridX(pos.getX(i)), 0, gridX(pos.getZ(i)))
   const col = new Float32Array(pos.count * 3)
   const grassA = C('#5fae48'), grassB = C('#9bd05a'), grassD = C('#357a3d'), sand = C('#d9c796'), rock = C('#8e9a7e'), peak = C('#c9ccd8'), path = C('#cdb88a'), mud = C('#7a6a4a'), wood = C('#2e6b3a'), bloom = C('#8fcf62')
-  const tmp = new THREE.Color()
+  const tmp = new THREE.Color(), jungle = C('#1f5a30'), dirt = C('#9c5b3b')
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), z = pos.getZ(i), y = landHeight(x, z)
     pos.setY(i, y)
@@ -321,6 +328,8 @@ export function buildTerrain(seg: number) {
     if (wd > -1e5) { tmp.lerp(sand, 0.85 * (1 - smoothstep(wd + 0.04, wd + 0.3, y))); if (y < wd) tmp.lerp(mud, 0.8) }
     const pd = Math.min(pathDist(x, z), walkDist(x, z))
     tmp.lerp(path, (1 - smoothstep(0.9, 2.1, pd)) * 0.9)
+    const hk = 1 - smoothstep(HOLLOW.r * 0.5, HOLLOW.r * 1.05, Math.hypot(x - HOLLOW.x, z - HOLLOW.z))
+    if (hk > 0) { tmp.lerp(jungle, hk * 0.62); tmp.lerp(dirt, (1 - smoothstep(0.8, 2.3, pd)) * Math.min(1, hk * 3)) } // deep jungle floor, a red-brown trail
     const mt = smoothstep(30, 62, y) + smoothstep(0.7, 1.3, sl)
     tmp.lerp(rock, Math.min(0.85, mt * 0.7)).lerp(peak, smoothstep(70, 110, y))
     col[i * 3] = tmp.r; col[i * 3 + 1] = tmp.g; col[i * 3 + 2] = tmp.b

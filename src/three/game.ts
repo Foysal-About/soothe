@@ -1,5 +1,8 @@
 import * as THREE from 'three'
 import { Avatar } from './avatar'
+import { makeRig } from './skinned'
+import { charCard, makeCharacter, type CharId } from '../character/proc/registry'
+import { defaultLook } from '../character/rig'
 import { hipPivot, type Rig } from '../character/rig'
 import type { Multiplayer } from './multiplayer'
 import { Controller, type Events } from './controller'
@@ -29,6 +32,7 @@ import { Ambient } from './ambient'
 import { getSettings, onSettings } from '../settings'
 import { Atmosphere } from './atmosphere'
 import { Picnic } from './picnic'
+import { Hollow, HOLLOW_GATE } from './hollow'
 
 const FOG = 0.0034
 /** metres from x,z to the nearest open water (pond or river), roughly; far away reads as 40 */
@@ -55,6 +59,7 @@ export class Game {
   private camBoost = 0; private lastLook = 0; private fovX = 0; private baseFov = 58
   readonly flock = new Flock()
   readonly picnic = new Picnic()
+  hollow!: Hollow
   paapie!: Paapie
   readonly ball = new Ball()
   private nightK = 0; private throwing = false
@@ -144,7 +149,8 @@ export class Game {
     this.atmo = new Atmosphere({ scene: this.scene, sun: this.sun, hemi: this.hemi, sky: this.sky, water: this.water, grass: this.veg.grassTint, fogBase: FOG, mood: (n) => { this.ambient.setMood(n); this.picnic.setNight(n); this.cottage?.setNight(n); this.nightK = n } }, mobile)
     this.atmo.snap(getSettings().sky, getSettings().rain)
     // the camera stays out of the leaves, the trunks and the swing's tree (all fixed, so gathered once)
-    this.cam = new OrbitCamera(this.camera, { canopies: [...this.veg.canopies, ...this.swing.canopySpheres()], trunks: [...this.veg.solids, this.swing.solid] })
+    this.hollow = new Hollow(q); this.scene.add(this.hollow.group)
+    this.cam = new OrbitCamera(this.camera, { canopies: [...this.veg.canopies, ...this.swing.canopySpheres()], trunks: [...this.veg.solids, ...this.hollow.solids, this.swing.solid] })
 
     this.ctl.yaw = this.ctl.faceYaw = 2.1
     const garden = buildGarden(q); this.scene.add(garden.group, ...this.benches.map((b) => b.group))
@@ -158,8 +164,8 @@ export class Game {
     }
      this.veg.flowerSpots.push(...this.cottage.spots)
     const tulips = buildTulipPatches(q, this.veg.solids); this.scene.add(tulips.group); this.veg.flowerSpots.push(...tulips.spots) // and the wild tulips
-    this.ctl.solids = [...this.veg.solids, this.swing.solid, ...garden.solids, ...this.benches.flatMap((b) => b.solids), ...this.cottage.solids]; this.paapie.solids = this.ctl.solids; this.paapie.onHeart = (p) => this.ambient.spawnHeart(p); this.ctl.swing = this.swing; this.ctl.boat = this.boat; this.ctl.car = this.car; this.car.solids = this.ctl.solids; this.parkCar(); this.ctl.bigTrees = this.veg.bigTrees
-    this.ctl.ev = { ...ev, splash: (x, z) => { this.water.ripple(x, z, 1.8); setTimeout(() => this.water.ripple(x, z, 1.2), 160) }, ripple: (x, z, s) => { this.water.ripple(x, z, s); ev.ripple?.(x, z, s) }, heart: (p) => { this.spawnHeart(p); ev.heart?.(p) } }
+    this.ctl.solids = [...this.veg.solids, ...this.hollow.solids, this.swing.solid, ...garden.solids, ...this.benches.flatMap((b) => b.solids), ...this.cottage.solids]; this.paapie.solids = this.ctl.solids; this.paapie.onHeart = (p) => this.ambient.spawnHeart(p); this.ctl.swing = this.swing; this.ctl.boat = this.boat; this.ctl.car = this.car; this.car.solids = this.ctl.solids; this.parkCar(); this.ctl.bigTrees = this.veg.bigTrees
+    this.ctl.ev = { ...ev, step: (side, power, wet) => sound.step(wet ? 'water' : 'grass', side, power, 0), splash: (x, z) => { this.water.ripple(x, z, 1.8); setTimeout(() => this.water.ripple(x, z, 1.2), 160) }, ripple: (x, z, s) => { this.water.ripple(x, z, s); ev.ripple?.(x, z, s) }, heart: (p) => { this.spawnHeart(p); ev.heart?.(p) } }
 
     this.boat.onWake = (x, z, s) => this.water.ripple(x, z, s)
     this.flock.onBaa = (x, z) => { // heard from the camera: quieter far away, panned left or right
@@ -199,9 +205,9 @@ export class Game {
 
   /** back to the home screen without reloading: drop the partner connection, return to Momo, stop the keys */
   reset() {
-    this.mp?.dispose(); this.mp = null; this.picnic.clear(); this.adventure = new Adventure(this); this.ctl.held = null
+    this.mp?.dispose(); this.mp = null; this.picnic.clear(); this.hollow.reset(); this.adventure = new Adventure(this); this.ctl.held = null
     this.ball.hide(); this.aim.on = false; this.throwing = false; this.aimRing.visible = this.aimDots.visible = false; this.paapie.setAuthority(true)
-    this.setRig(new Avatar()); this.teleport(0, 0, 2.1); this.car.v = 0; this.carOwner = 'none'; this.parkCar(); sound.engine(0, 0, 0, 0)
+    this.charId = null; this.setRig(new Avatar()); this.teleport(0, 0, 2.1); this.car.v = 0; this.carOwner = 'none'; this.parkCar(); sound.engine(0, 0, 0, 0)
     this.ctl.quiet = false; this.mySlot = 0
     this.input.hold(true)
     if (document.pointerLockElement) document.exitPointerLock()
@@ -226,6 +232,10 @@ export class Game {
     this.scene.remove(this.avatar.root); this.avatar.dispose?.()
     this.avatar = rig; this.scene.add(rig.root); this.ctl.legLen = rig.legLen
   }
+  /** which body the player has on (sent to the partner); Momo counts as null */
+  charId: CharId | null = null
+  /** put on a character: position, camera, seat and progress are untouched, only the body is swapped */
+  equip(id: CharId) { this.charId = id; this.setRig(makeCharacter(id, defaultLook(charCard(id).role), makeRig)) }
   /** place the player instantly (used to restore the saved position) */
   /** wings on or off (the F key and the wing button) */
   toggleFlight() {
@@ -238,6 +248,8 @@ export class Game {
     import('./ridgeScene').then((m) => { if (!this.disposed) { const sc = m.buildRidgeScene(this); this.scene.add(sc.group); this.adventure.scene = sc } }).catch((e) => { this.ridgeLoading = false; console.warn('mountain failed to load', e) })
   }
   /** to base camp, from the Mountain chip */
+  /** to the jungle trailhead, from the Emerald Hollow chip */
+  toHollow() { this.teleport(HOLLOW_GATE.x, HOLLOW_GATE.z, HOLLOW_GATE.yaw) }
   toMountain() { const c = Adventure.camp; this.teleport(c.x, c.z, c.yaw); this.loadRidge() }
   /** Space on foot: a jump (in flight Space climbs, in the car it is the handbrake) */
   jump() { if (this.input.active && !this.ctl.flying && !this.ctl.seat) { if (this.ctl.jump()) this.mp?.sendNow() } }
@@ -284,6 +296,15 @@ export class Game {
   fireNear() { const c = cottageWorld(-1.2, -0.95); return this.cottage.inside && Math.hypot(this.ctl.pos.x - c.x, this.ctl.pos.z - c.z) < 2.6 && !this.ctl.seat && this.ctl.posture === 'stand' }
   /** sit on the rug, each of you on your own side, looking at the fire */
   fireSit() { const c = cottageWorld(-1.2 + (this.mySlot ? 0.45 : -0.45), -1.0); this.ctl.sitAt(c.x, c.z, COTTAGE.yaw - Math.PI); this.mp?.sendNow() }
+  private napping = false; private napped = false
+  /** lie down beside Paapie (it curls up and sleeps) and look up at the sky; walking away ends it */
+  sleepWithPup() {
+    const p = this.paapie, h = p.heading, rx = Math.cos(h), rz = -Math.sin(h)
+    const side = Math.sign((this.ctl.pos.x - p.pos.x) * rx + (this.ctl.pos.z - p.pos.z) * rz) || 1
+    this.napping = true; this.napped = false
+    p.snooze(); this.mp?.emit('snooze')
+    this.ctl.napAt(p.pos.x + rx * side * 0.7, p.pos.z + rz * side * 0.7, h)
+  }
   /** pet Paapie: crouch beside it, then it wiggles with joy (the brain's screen runs it; your partner's sees it too) */
   petPup() { const p = this.paapie; this.ctl.petAt(p.pos.x, p.pos.z, () => { p.pet(); this.spawnHeart(p.headPos()); this.mp?.emit('pet') }) }
   /** the whistle: a finger to the lips, the sound, and Paapie hears it (this screen or the other, whichever runs it) */
@@ -462,6 +483,12 @@ export class Game {
       this.fovX += (fovT - this.fovX) * (1 - Math.exp(-dt * 3))
       if (Math.abs(this.camera.fov - (this.baseFov + this.fovX)) > 0.02) { this.camera.fov = this.baseFov + this.fovX; this.camera.updateProjectionMatrix() }
     }
+    if (this.napping) {
+      if (this.ctl.posture === 'lie' && !this.napped) { this.napped = true; windU.uPicnic.value.set((this.ctl.pos.x + this.paapie.pos.x) / 2, (this.ctl.pos.z + this.paapie.pos.z) / 2, 1) } // grass lies flat around you both
+      else if (this.ctl.posture !== 'lie' && this.napped) { this.napping = false; if (!this.picnic.group.visible) windU.uPicnic.value.z = 0 }
+    }
+    this.cam.sky += ((this.napping && this.napped ? 1 : 0) - this.cam.sky) * (1 - Math.exp(-dt * 1.6))
+    this.avatar.root.visible = this.cam.sky < 0.7 // seen from inside your own head: hide the body
     this.cam.update(dt, this.ctl.pos, this.ctl.posture, this.avatar.height, this.ctl.flyW)
 
     // sun + shadows follow the player
@@ -471,6 +498,8 @@ export class Game {
     this.adventure.scene?.update(dt, t, this.adventure)
     this.veg.update(this.ctl.pos, this.camera.position)
     this.water.update(t)
+    this.hollow.update(dt, t, this.ctl.pos, this.mp?.remote && this.mp.remote.status === 'online' ? this.mp.remote.pos : null, this.mySlot, (s) => this.mp?.onNote?.(s), (p) => this.ambient.spawnHeart(p))
+    this.atmo.setShade(this.hollow.k)
     this.atmo.update(dt, this.camera.position)
     if ((this.coupleT -= dt) <= 0) { // a quiet heart now and then while you share the blanket
       this.coupleT = 9; const r = this.mp?.remote, k = this.picnic

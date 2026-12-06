@@ -31,7 +31,7 @@ export const Err = ({ e }: { e: string }) => (e ? <p role="alert" className="rou
 /** the green title-screen backdrop shared by the login and home screens */
 export const SCRIM = 'bg-[radial-gradient(ellipse_at_50%_20%,rgba(182,224,138,.35),transparent_60%),linear-gradient(to_bottom,rgba(47,90,58,.55),rgba(24,52,34,.88))] backdrop-blur-[6px]'
 
-export type Panel = 'settings' | 'about'
+export type Panel = 'settings' | 'about' | 'characters'
 /** Shared title-screen layout: logo and card stack on a phone held upright, sit side by side when there is little height. */
 export function Screen({ tag, onPanel, children }: { tag?: string; onPanel: (p: Panel) => void; children: ReactNode }) {
   return (
@@ -42,6 +42,7 @@ export function Screen({ tag, onPanel, children }: { tag?: string; onPanel: (p: 
           <div className="grid gap-3">
             {children}
             <div className="mt-2 grid grid-cols-2 gap-2">
+              <button className="chip !min-h-10 !text-sm" onClick={() => onPanel('characters')}>Characters</button>
               <button className="chip !min-h-10 !text-sm" onClick={() => onPanel('settings')}>Settings</button>
               <button className="chip !min-h-10 !text-sm" onClick={() => onPanel('about')}>About &amp; credits</button>
             </div>

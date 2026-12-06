@@ -6,18 +6,28 @@ const DEG = 180 / Math.PI
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v))
 const sstep = (e0: number, e1: number, x: number) => { const t = clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t) }
 
+/**
+ * `run` is the pace: 0 an easy walk, 0.5 a brisk, energetic walk (a foot is always on the ground), 1 a run (a short moment
+ * in the air between steps). Everything below blends between the three, so a change of pace never switches style abruptly.
+ */
+export const pace = (run: number) => { const r = clamp(run, 0, 1); return { fast: clamp(r * 2, 0, 1), run: clamp(r * 2 - 1, 0, 1) } }
+
 /** Stride (metres the stance foot travels) and cycle rate for a ground speed and leg length (world metres). */
-export function gait(speed: number, legLen: number, run = 0) {
-  const duty = 0.62 - 0.12 * run // fraction of the cycle a foot is planted
-  const stride = Math.max(1e-3, legLen * (0.5 + 0.1 * speed) * sstep(0, 0.9, speed))
-  return { duty, stride, rate: (2 * Math.PI * duty * speed) / stride }
+export function gait(speed: number, legLen: number, runIn = 0) {
+  const { fast, run } = pace(runIn)
+  const duty = 0.62 - 0.08 * fast - 0.16 * run // fraction of the cycle a foot is planted: below 0.5 both feet leave the ground
+  const stride = Math.max(1e-3, legLen * (0.66 + 0.14 * Math.min(speed, 2.6)) * (1 - 0.1 * run) * sstep(0, 0.9, speed))
+  return { duty, stride, rate: Math.min(2 * Math.PI * 2.1, (2 * Math.PI * duty * speed) / stride) } // capped: at a crawl the stride shrinks faster than the speed, which spun the legs when starting or stopping
 }
 
 export interface Leg { hip: number; knee: number; footPitch: number; z: number; y: number }
 
 /** where one foot is, relative to the hip, in the body's forward/up axes (u = this foot's cycle position 0..1) */
 function track(u: number, duty: number, stride: number, lift: number) {
-  if (u < duty) return { z: stride / 2 - stride * (u / duty), y: 0, swing: -1, v: u / duty } // planted, sliding back under the body
+  if (u < duty) { // planted, sliding back under the body; the heel lifts a little at toe-off and drops in at the strike (it lengthens the leg, so the pelvis dips less)
+    const v = u / duty
+    return { z: stride / 2 - stride * v, y: 0.035 * (sstep(0.74, 1, v) + 0.5 * (1 - sstep(0, 0.16, v))), swing: -1, v }
+  }
   const v = (u - duty) / (1 - duty)                                                          // swinging forward
   const e = 1 - (1 - v) * (1 - v) * (1 - v)                                                  // fast start, soft landing
   return { z: -stride / 2 + stride * e, y: lift * Math.pow(Math.sin(Math.PI * Math.min(1, v * 1.05)), 0.8), swing: v, v }
@@ -32,36 +42,46 @@ export function solveLeg(L1: number, L2: number, dz: number, dy: number) {
   return { hip: -(alpha + beta) * DEG, knee: knee * DEG, reach }
 }
 
-export interface GaitOut { legs: [Leg, Leg]; arm: [number, number]; elbow: [number, number]; sway: number; twist: number; stride: number }
+/** `air`: how high the lowest foot is off the ground (metres, 0 except in the short flight of a run); a rig adds it to the pelvis height so the body really leaves the ground */
+export interface GaitOut { legs: [Leg, Leg]; arm: [number, number]; elbow: [number, number]; sway: number; twist: number; stride: number; air: number }
 
 /**
  * phase: radians, one full cycle = 2π. L1/L2 in rig-local metres, stride in rig-local metres.
  * ground: ground height under each foot relative to the root (terrain-aware feet).
  */
-export function solveGait(phase: number, L1: number, L2: number, stride: number, duty: number, run: number, ground: [number, number]): GaitOut {
-  const lift = 0.13 * (L1 + L2) * (1 + 0.5 * run)
-  const h0 = Math.sqrt(Math.max(1e-4, (L1 + L2) ** 2 - (stride / 2) ** 2)) * 0.985
-  const out: Leg[] = []
-  const zs: number[] = []
+export function solveGait(phase: number, L1: number, L2: number, stride: number, duty: number, runIn: number, ground: [number, number]): GaitOut {
+  const { fast, run } = pace(runIn), leg = L1 + L2
+  const lift = 0.1 * leg * (1 + 0.35 * fast + 0.7 * run)        // how high the swinging foot clears the ground
+  const reachMax = 0.985 * leg + 0.035
   const u0 = (((phase / (2 * Math.PI)) % 1) + 1) % 1
+  const tr = [0, 1].map((i) => track((u0 + i * 0.5) % 1, duty, stride, lift))
+  // pelvis height: where it would like to be (a slightly soft knee; springy and a little lower when running), but never so high
+  // that a foot on the ground can not reach it. In a walk the second part is what makes the pelvis dip as each foot lands.
+  const walkTop = 0.955 * leg - 0.012 * fast * (1 - run)
+  const runWant = 0.93 * leg - 0.045 * Math.cos(4 * Math.PI * (u0 - duty / 2))
+  let hip = walkTop + (runWant - walkTop) * run
+  const gnd = [clamp(ground[0], -0.4, 0.4), clamp(ground[1], -0.4, 0.4)]
+  const cap = (i: number) => gnd[i] + tr[i].y + Math.sqrt(Math.max(1e-4, reachMax * reachMax - tr[i].z * tr[i].z))
+  const c0 = cap(0), c1 = cap(1), k = 0.025                      // soft minimum of the two caps, so the dip has no kink
+  const sm = (a: number, b: number) => { const h = clamp(0.5 + 0.5 * (b - a) / k, 0, 1); return b + (a - b) * h - k * h * (1 - h) }
+  hip = sm(hip, sm(c0, c1)) // soft minimum of the wish and both feet's reach
+  const out: Leg[] = [], zs: number[] = []
   for (let i = 0; i < 2; i++) {
-    const u = (u0 + i * 0.5) % 1
-    const t = track(u, duty, stride, lift)
-    const gy = clamp(ground[i], -0.4, 0.4)
-    const hipH = h0 + 0.018 * Math.cos(4 * Math.PI * (u0 - duty / 2)) * (1 - run * 0.3) // pelvis rises over the planted leg
-    const s = solveLeg(L1, L2, t.z, -(hipH - t.y - gy))
+    const t = tr[i]
+    const s = solveLeg(L1, L2, t.z, -(hip - t.y - gnd[i]))
     // heel strike, flat, then toe-off; toe lifts before landing
     const toe = t.swing < 0 ? (t.v < 0.1 ? -10 * (1 - t.v / 0.1) : t.v > 0.72 ? 24 * sstep(0.72, 1, t.v) : 0) : (t.v > 0.7 ? -16 * sstep(0.7, 1, t.v) : 0)
     out.push({ hip: s.hip, knee: s.knee, footPitch: -(s.hip + s.knee) + toe, z: t.z, y: t.y })
     zs.push(t.z)
   }
-  const half = Math.max(1e-3, stride / 2), A = 26 * (1 + 0.55 * run)
-  // arms swing against the opposite leg; the elbow folds more when the arm is forward
+  const half = Math.max(1e-3, stride / 2), A = 20 + 12 * fast + 16 * run
+  // arms swing against the opposite leg, loose at a walk, driving at a run; the elbow folds more as the pace rises and as the arm comes forward
   const arm: [number, number] = [-(zs[1] / half) * A, -(zs[0] / half) * A]
-  const elbow: [number, number] = [-(12 + 16 * Math.max(0, -arm[0] / A) + 22 * run), -(12 + 16 * Math.max(0, -arm[1] / A) + 22 * run)]
+  const bend = 12 + 20 * fast + 52 * run
+  const elbow: [number, number] = [-(bend + 14 * Math.max(0, -arm[0] / A) * (1 + run)), -(bend + 14 * Math.max(0, -arm[1] / A) * (1 + run))]
   return {
-    legs: [out[0], out[1]], arm, elbow, stride,
-    sway: Math.sin(2 * Math.PI * u0 * 1) * 0.5, // lateral weight shift, -1..1 (scaled by the rig)
-    twist: (zs[0] - zs[1]) / (2 * half),         // pelvis turns with the leading leg, -1..1
+    legs: [out[0], out[1]], arm, elbow, stride, air: Math.min(tr[0].y, tr[1].y),
+    sway: Math.sin(2 * Math.PI * u0 * 1) * (0.5 - 0.15 * run), // lateral weight shift, -1..1 (scaled by the rig)
+    twist: (zs[0] - zs[1]) / (2 * half),                       // pelvis turns with the leading leg, -1..1
   }
 }

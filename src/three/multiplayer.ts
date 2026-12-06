@@ -5,6 +5,7 @@ import type { NetLike } from '../net/loopback'
 import type { Game } from './game'
 import { defaultLook, hipPivot, type AvatarFrame, type Rig } from '../character/rig'
 import { makeRig } from './skinned'
+import { defaultChar, makeCharacter, type CharId } from '../character/proc/registry'
 import { gait } from '../character/gait'
 import { height as groundY, waterDepth } from './terrain'
 import { SUN_YAW } from './sky'
@@ -54,10 +55,13 @@ export class RemotePlayer {
   get carSeat() { return this.tgt.ct > 0 && this.status === 'online' ? this.tgt.ct : 0 }
   /** sitting on something with no state of its own (a bench): the sent position already is the seat */
   get perched() { return this.tgt.po === 'perch' && !this.tgt.sg && !this.tgt.bt && !this.tgt.ct && this.status === 'online' }
+  private prevYaw = 0; private turnLean = 0; private speedLean = 0
   private tilt = 0; private flyW = 0; private tmpV = new THREE.Vector3()
   private game: Game
+  /** the body they chose (from their messages); null until they say, then their role's own */
+  private cid: CharId | null = null
   constructor(game: Game, member: Member) {
-    this.game = game; this.member = member; this.status = member.status
+    this.game = game; this.member = member; this.status = member.status; this.cid = member.state?.cid ?? null
     this.build()
     if (member.state) this.snap(member.state)
     this.applyStatus()
@@ -67,7 +71,7 @@ export class RemotePlayer {
     const m = this.member
     this.rig?.dispose?.(); if (this.rig) this.game.scene.remove(this.rig.root)
     const role = m.role ?? 'gf'
-    this.rig = makeRig(role, m.appearance ?? defaultLook(role))
+    this.rig = makeCharacter(this.cid ?? defaultChar(role), m.appearance ?? defaultLook(role), makeRig)
     this.game.scene.add(this.rig.root)
     this.rig.root.visible = !!m.state || this.buf.length > 0 // a rebuilt rig stays shown once we have heard from them
   }
@@ -103,6 +107,8 @@ export class RemotePlayer {
       this.game.car.receive({ x: s.cx, z: s.cz, yaw: s.cw ?? 0, v: s.cv ?? 0, steer: s.cs ?? 0, brake: s.cb ?? 0 })
       if (this.game.carOwner !== 'me' || s.ct === 1) this.game.carOwner = 'remote'
     }
+    if (s.cid && s.cid !== (this.cid ?? defaultChar(this.member.role ?? 'gf'))) { this.cid = s.cid; this.build(); this.applyStatus() } // they changed character: swap the body, keep everything else
+    if (s.jc) this.game.hollow.merge(s.jc)
     this.adv = { am: s.am ?? 0, aq: s.aq ?? 0, hh: s.hh ?? 0, ac: s.ac ?? 0, rd: s.rd ?? 0 }
     this.member.state = s
   }
@@ -165,7 +171,15 @@ export class RemotePlayer {
     this.walkW += ((moving ? 1 : 0) - this.walkW) * (1 - Math.exp(-dt * (moving ? 7 : 9)))
     if (this.walkW < 0.003) this.walkW = 0
     const run = this.tgt.run
-    if (this.walkW > 0) this.phase += gait(Math.min(sp, 6), this.rig.legLen, this.walkW * run).rate * dt
+    if (this.walkW > 0) {
+      const p0 = this.phase
+      this.phase += gait(Math.min(sp, 6), this.rig.legLen, this.walkW * run).rate * dt
+      const a = Math.floor(p0 / Math.PI), b = Math.floor(this.phase / Math.PI)
+      if (a !== b && this.walkW > 0.4 && this.status === 'online') { const d = Math.hypot(this.pos.x - this.game.ctl.pos.x, this.pos.z - this.game.ctl.pos.z); sound.step(depth > 0.04 ? 'water' : 'grass', Math.abs(b) & 1, run, d) }
+    }
+    const yawRate = angDiff(this.prevYaw, this.yaw) / Math.max(dt, 1e-4); this.prevYaw = this.yaw
+    this.turnLean += (THREE.MathUtils.clamp(-yawRate * 0.02, -0.12, 0.12) * Math.min(1, sp) - this.turnLean) * (1 - Math.exp(-dt * 8))
+    this.speedLean += (Math.min(1, sp / 4) * 0.8 - this.speedLean) * (1 - Math.exp(-dt * 6))
 
     // --- pose: posture + emote layer, spring-smoothed exactly like the local character
     this.emoteT += dt
@@ -184,7 +198,7 @@ export class RemotePlayer {
     const fr: AvatarFrame = {
       p: this.pose, walkW: this.walkW, phase: this.phase, run: this.walkW * run, speed: flying ? 0 : this.gs, swim: this.swimW, swimCycle: this.swimCycle, swimSpeed: this.swimSpeed, t: this.t, blink: this.blink.value,
       idleBreath: Math.sin(this.t * (this.breath > 0 ? 0.6 : 1.7)) * 0.5 + 0.5,
-      lookYaw: 0, lookPitch: 0, turnLean: 0, speedLean: Math.min(1, sp / 4), fly: this.flyW, grips: inCar && this.carSeat === 1 ? car.grips : inBoat && (!myBench || this.tgt.bt - 1 < myBench.slot) ? boat.grips : null,
+      lookYaw: 0, lookPitch: 0, turnLean: this.turnLean, speedLean: this.speedLean, fly: this.flyW, grips: inCar && this.carSeat === 1 ? car.grips : inBoat && (!myBench || this.tgt.bt - 1 < myBench.slot) ? boat.grips : null,
       dt, post, rev: this.rev, emote: this.tgt.em && this.emoteT < this.tgt.ed ? { n: this.tgt.em, t: this.emoteT, d: this.tgt.ed } : null,
     }
     this.game.adventure?.remoteFrame(this, fr)
@@ -257,6 +271,7 @@ export class Multiplayer {
     }
     else if (n === 'boost' || n === 'rope' || n === 'photo') this.game.adventure?.onEvent(n, d)
     else if (n === 'horn') { const far = Math.hypot(this.game.camera.position.x - r.pos.x, this.game.camera.position.z - r.pos.z); sound.horn(Math.max(0.15, 1 - far / 90)) }
+    else if (n === 'snooze') this.game.paapie.snooze()
     else if (n === 'pet') { this.game.paapie.pet(2.6); this.game.spawnHeart(this.game.paapie.headPos()) }
     else if (n === 'whistle') { // they whistled: we hear it, and Paapie (if this screen runs it) answers them
       const far = Math.hypot(this.game.ctl.pos.x - r.pos.x, this.game.ctl.pos.z - r.pos.z)
@@ -283,7 +298,7 @@ export class Multiplayer {
     const key = `${sg}|${bt}|${ct}|${this.game.adventure?.mode ?? 0}|${this.game.adventure?.hh ? 1 : 0}|${this.game.adventure?.ac ?? 0}|${c.flying ? 1 : 0}|${c.posture}|${c.emote?.n ?? ''}|${c.emoteSeq}|${c.breathing ? 1 : 0}`
     if (this.sendAcc >= 1 / 15 || key !== this.lastKey) { // 15 Hz, plus instantly on any posture/emote change
       this.sendAcc = 0; this.lastKey = key
-      this.net.send({ t: 's', s: { x: c.pos.x, y: c.pos.y, z: c.pos.z, yaw: c.yaw, sp: c.speed, run: c.run, po: c.posture, em: c.emote?.n ?? null, ed: c.emote?.d ?? 0, ei: c.emoteSeq, br: c.breathing ? 1 : 0, sg, sa: sg ? c.swing!.angle : 0, sv: sg ? c.swing!.vel : 0, bt, bp: b.p, bv: b.v, bd: b.dir, bl: b.lat, fl: c.flying ? 1 : 0, ...this.carFields(ct, car), ...this.game.adventure?.payload(), ...this.game.paapie.payload(performance.now() / 1000) } })
+      this.net.send({ t: 's', s: { x: c.pos.x, y: c.pos.y, z: c.pos.z, yaw: c.yaw, sp: c.speed, run: c.run, po: c.posture, em: c.emote?.n ?? null, ed: c.emote?.d ?? 0, ei: c.emoteSeq, br: c.breathing ? 1 : 0, sg, sa: sg ? c.swing!.angle : 0, sv: sg ? c.swing!.vel : 0, bt, bp: b.p, bv: b.v, bd: b.dir, bl: b.lat, fl: c.flying ? 1 : 0, ...(this.game.charId ? { cid: this.game.charId } : {}), ...this.carFields(ct, car), ...(this.game.hollow.mask ? { jc: this.game.hollow.mask } : {}), ...this.game.adventure?.payload(), ...this.game.paapie.payload(performance.now() / 1000) } })
     }
   }
 
@@ -298,6 +313,7 @@ export class Multiplayer {
   /* ---- couple actions ---- */
   private partnerPos() { const r = this.remote; return r ? r.pos : null }
   wave() { this.game.ctl.wave(); this.emit('wave') }
+  dance() { this.game.ctl.dance() }
   heart() { this.game.ctl.sendHeart() }
   hug() {
     const p = this.partnerPos(); if (!p) return
