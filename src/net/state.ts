@@ -11,7 +11,9 @@ export interface NetState { x: number; y: number; z: number; yaw: number; sp: nu
   /** the boat's sideways offset from the middle of the river (A/D steering) */
   bl?: number
   /** the car: which seat I am in (0 none, 1 driver, 2 passenger), and, only from whoever runs the car, where it is (x, z, heading, speed, steering, brake) */
-  ct?: number; cx?: number; cz?: number; cw?: number; cv?: number; cs?: number; cb?: number }
+  ct?: number; cx?: number; cz?: number; cw?: number; cv?: number; cs?: number; cb?: number
+  /** Heart Peak: the couple's climb progress (bit mask) and which climb it is (a new climb has a higher number) */
+  kb?: number; ke?: number }
 export interface Member { userId: string; display: string; role: Role | null; appearance: Look | null; status: Presence; state: NetState | null }
 export interface Me { user: { id: string; name: string; display: string }; world: { id: string; code: string; members: Member[]; myRole: Role | null } | null }
 
@@ -42,6 +44,7 @@ export function cleanState(s: unknown): NetState | null {
     bt: o.bt === 1 || o.bt === 2 ? o.bt : 0, bp: num(o.bp, 0, 500) ?? 0, bv: num(o.bv, -3, 3) ?? 0, bd: o.bd === -1 ? -1 : 1,
     pt: o.pt === 1 ? 1 : 0, px: num(o.px, -400, 400) ?? 0, pz: num(o.pz, -400, 400) ?? 0, py: num(o.py, -10, 10) ?? 0, pa: Math.floor(num(o.pa, 0, 31) ?? 0), pf: o.pf ? 1 : 0, fl: o.fl ? 1 : 0, bl: num(o.bl, -6, 6) ?? 0,
     ct: o.ct === 1 || o.ct === 2 ? o.ct : 0,
+    ...(typeof o.kb === 'number' ? { kb: Math.floor(num(o.kb, 0, 4095) ?? 0), ke: Math.floor(num(o.ke, 0, 1e6) ?? 0) } : {}),
     ...(typeof o.cx === 'number' && typeof o.cz === 'number' ? { cx: num(o.cx, -460, 460) ?? 0, cz: num(o.cz, -460, 460) ?? 0, cw: num(o.cw, -1e4, 1e4) ?? 0, cv: num(o.cv, -40, 40) ?? 0, cs: num(o.cs, -1, 1) ?? 0, cb: o.cb ? 1 : 0 } : {}),
   }
 }

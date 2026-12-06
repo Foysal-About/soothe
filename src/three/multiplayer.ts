@@ -210,6 +210,7 @@ export class Multiplayer {
   onMsg(m: ServerMsg) {
     switch (m.t) {
       case 'welcome': // (re)connected: resync everything about the partner
+        if (m.partner?.state) this.game.climb.merge(m.partner.state)
         if (m.partner) { if (this.remote) { this.remote.setMember(m.partner); if (m.partner.state) this.remote.push(m.partner.state) } else this.remote = new RemotePlayer(this.game, m.partner); this.remote.setStatus(m.partner.status) }
         this.onPartner?.(this.remote?.member ?? null, this.status)
         this.lastKey = ''; break
@@ -222,7 +223,7 @@ export class Multiplayer {
         if (m.status === 'online') this.onNote?.(`${this.name} is here`)
         break
       case 'partner': if (this.remote) this.remote.setMember(m.partner); else this.remote = new RemotePlayer(this.game, m.partner); this.onPartner?.(m.partner, this.status); break
-      case 's': this.remote?.push(m.s); if (m.s.pt) this.game.paapie.receive(m.s, performance.now() / 1000); break
+      case 's': this.remote?.push(m.s); this.game.climb.merge(m.s); if (m.s.pt) this.game.paapie.receive(m.s, performance.now() / 1000); break
       case 'e': this.onEvent(m.n, m.d); break
     }
   }
@@ -275,7 +276,7 @@ export class Multiplayer {
     const key = `${sg}|${bt}|${ct}|${c.flying ? 1 : 0}|${c.posture}|${c.emote?.n ?? ''}|${c.emoteSeq}|${c.breathing ? 1 : 0}`
     if (this.sendAcc >= 1 / 15 || key !== this.lastKey) { // 15 Hz, plus instantly on any posture/emote change
       this.sendAcc = 0; this.lastKey = key
-      this.net.send({ t: 's', s: { x: c.pos.x, y: c.pos.y, z: c.pos.z, yaw: c.yaw, sp: c.speed, run: c.run, po: c.posture, em: c.emote?.n ?? null, ed: c.emote?.d ?? 0, ei: c.emoteSeq, br: c.breathing ? 1 : 0, sg, sa: sg ? c.swing!.angle : 0, sv: sg ? c.swing!.vel : 0, bt, bp: b.p, bv: b.v, bd: b.dir, bl: b.lat, fl: c.flying ? 1 : 0, ...this.carFields(ct, car), ...this.game.paapie.payload(performance.now() / 1000) } })
+      this.net.send({ t: 's', s: { x: c.pos.x, y: c.pos.y, z: c.pos.z, yaw: c.yaw, sp: c.speed, run: c.run, po: c.posture, em: c.emote?.n ?? null, ed: c.emote?.d ?? 0, ei: c.emoteSeq, br: c.breathing ? 1 : 0, sg, sa: sg ? c.swing!.angle : 0, sv: sg ? c.swing!.vel : 0, bt, bp: b.p, bv: b.v, bd: b.dir, bl: b.lat, fl: c.flying ? 1 : 0, ...this.carFields(ct, car), ...this.game.paapie.payload(performance.now() / 1000), ...this.game.climb.payload() } })
     }
   }
 

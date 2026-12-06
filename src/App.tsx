@@ -17,6 +17,8 @@ import { LoopNet, devMe } from './net/loopback'
 import { localSaveState } from './net/local'
 import { sound } from './audio/sound'
 import { Minimap } from './ui/Minimap'
+import { nearPeak } from './three/terrain'
+import { climbTasks } from './three/climb'
 import { RotateCard, goLandscape, useAutoFullscreen } from './ui/Landscape'
 
 type Act = [icon: string, label: string, fn: () => void, keepOpen?: boolean]
@@ -46,6 +48,7 @@ export default function App() {
   const [solo, setSolo] = useState(() => { try { return sessionStorage.getItem('soothe-guest') === '1' } catch { return false } }) // a guest who leaves lands back on home, not the login
   const [link, setLink] = useState<Presence>('connecting')
   const [partner, setPartner] = useState<{ name: string; status: Presence } | null>(null)
+  const partnerName = useRef('your person'); partnerName.current = partner?.name ?? 'your person'
   const [together, setTogether] = useState(false)
   const [coupled, setCoupled] = useState(false)
   const [sw, setSw] = useState({ near: false, on: false, pal: false }) // contextual swing menu
@@ -53,6 +56,8 @@ export default function App() {
   const [cr, setCr] = useState({ near: false, on: false, drv: false, pal: false, kmh: 0, lights: false }) // contextual car menu
   const [bn, setBn] = useState({ i: -1, on: false, pal: false }) // contextual bench menu
   const [flying, setFlying] = useState(false)
+  const [cl, setCl] = useState({ near: false, kb: 0, ke: 0, chip: '' }) // Heart Peak: the journal and its contextual chip
+  const [journal, setJournal] = useState(true)
   const [pup, setPup] = useState({ near: false, fire: false, busy: false, follow: false, hold: false }) // Paapie and the hearth
   const [panel, setPanel] = useState<Panel | 'pause' | 'leave' | null>(null)
   useAutoFullscreen(started)
@@ -74,6 +79,8 @@ export default function App() {
       const ci = g.benchNear(), c = { i: ci, on: g.ctl.onBench, pal: ci >= 0 && g.partnerOnBench(ci) }
       setBn((o) => (o.i === c.i && o.on === c.on && o.pal === c.pal ? o : c))
       setFlying(g.ctl.flying && g.ctl.flyPhase !== 'landing')
+      const p = g.ctl.pos, q = { near: nearPeak(p.x, p.z, 30), kb: g.climb.kb, ke: g.climb.ke, chip: g.climb.offer(partnerName.current)?.label ?? '' }
+      setCl((o) => (o.near === q.near && o.kb === q.kb && o.ke === q.ke && o.chip === q.chip ? o : q))
       const u = { near: g.pupNear(), fire: g.fireNear(), busy: g.paapie.fetching, follow: g.paapie.following, hold: g.holdingBall }
       setPup((o) => (o.near === u.near && o.fire === u.fire && o.busy === u.busy && o.follow === u.follow && o.hold === u.hold ? o : u))
     }, 250)
@@ -114,6 +121,7 @@ export default function App() {
     g.mySlot = w.myRole === 'gf' ? 1 : 0
     g.setRig(makeRig(w.myRole!, mine.appearance ?? defaultLook(w.myRole!)))
     const s = mine.state
+    g.climb.load(s, other?.state)
     if (s) g.teleport(s.x, s.z, s.yaw, s.po === 'perch' ? 'stand' : s.po); else g.teleport(0, 0, 2.1)
     const loop = dev || dummy, net = loop ? new LoopNet(mine, w.code, dev ? undefined : (st) => localSaveState(me.user.id, st)) : new Net(me), mp = new Multiplayer(g, net, dev ? null : other)
     mp.onNote = say
@@ -205,6 +213,7 @@ export default function App() {
         <button className="chip" onClick={act(() => game.current?.ctl.pond())}>Sit by the pond</button>
         <button className="chip" onClick={act(() => game.current?.ctl.treeRest())}>Rest under a tree</button>
         <button className="chip" onClick={act(() => game.current?.ctl.hilltop())}>Climb a hill</button>
+        <button className="chip" onClick={act(() => game.current?.goPeak())}>Heart Peak</button>
         <button className="chip" aria-pressed={breathing} onClick={act(() => (mp() ? mp()!.breathe() : game.current?.ctl.breathe()))}>{breathing ? 'Stop breathing' : 'Breathe together'}</button>
         <button className="chip" onClick={act(() => game.current?.boatBoard())}>Row on the river</button>
         {coupled && <button className="chip" aria-pressed={together} aria-expanded={together} onClick={() => setTogether(!together)}>Together</button>}
@@ -264,6 +273,30 @@ export default function App() {
             {bn.pal && <span className="rounded-full bg-cream/90 px-3 py-1 text-xs font-semibold text-moss">Sitting together</span>}
           </> : <button className="chip" onClick={act(() => game.current?.benchSit(bn.i))}>{bn.pal ? `Sit with ${sit}` : 'Sit on the bench'}</button>}
         </div>
+      )}
+
+      {ui && !sw.near && !sw.on && !bt.near && !bt.on && !cr.near && !cr.on && bn.i < 0 && cl.chip && (
+        <div className="absolute left-1/2 top-[24%] flex -translate-x-1/2 flex-col items-center gap-2" role="group" aria-label="Heart Peak">
+          <button className="chip" onClick={act(() => game.current?.climb.offer(partnerName.current)?.go())}>{cl.chip}</button>
+        </div>
+      )}
+
+      {ui && cl.near && (
+        <section aria-label="Heart Peak journal" className={`absolute left-5 z-10 w-[min(17rem,calc(100vw-2.5rem))] rounded-[22px] bg-cream/92 p-3 text-moss shadow-[0_10px_28px_-12px_rgba(47,74,54,.55)] sm:left-8 ${coupled ? 'top-[6.6rem] sm:top-[7.6rem]' : 'top-14 sm:top-[4.2rem]'}`}>
+          <button className="flex w-full items-center justify-between gap-2 text-left" aria-expanded={journal} onClick={() => setJournal(!journal)}>
+            <span className="font-serif text-base italic">Heart Peak</span>
+            <span className="text-xs font-semibold text-moss/60">{climbTasks(cl.kb).filter((t) => t.done).length} of 6 {journal ? '▴' : '▾'}</span>
+          </button>
+          {journal && <>
+            <ul className="mt-2 grid gap-1 text-[13px] leading-snug">
+              {climbTasks(cl.kb).map((t) => <li key={t.label} className={`flex gap-2 ${t.done ? 'text-moss/55 line-through decoration-moss/30' : ''}`}><span aria-hidden className="w-4 shrink-0 text-center">{t.done ? '✓' : '○'}</span><span>{t.label}</span></li>)}
+            </ul>
+            {(cl.kb >> 11 & 1) === 1 && <>
+              <p className="mt-2 text-xs text-moss/70">You reached the top together{cl.ke ? ` · climb ${cl.ke + 1}` : ''}.</p>
+              <button className="chip mt-2 w-full !min-h-9 !text-sm" onClick={act(() => game.current?.climb.restart())}>Begin a new climb</button>
+            </>}
+          </>}
+        </section>
       )}
 
       {ui && started && (

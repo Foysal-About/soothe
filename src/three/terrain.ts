@@ -146,11 +146,65 @@ const PAD = { x: 0, z: 0, y: 0, r: 0, blend: 0 }
 export function setPad(x: number, z: number, y: number, r: number, blend: number) { PAD.x = x; PAD.z = z; PAD.y = y; PAD.r = r; PAD.blend = blend }
 /** the ground itself, without any bridge deck over it (what the terrain mesh is built from) */
 export function landHeight(x: number, z: number) {
-  const h = rawHeight(x, z)
+  let h = rawHeight(x, z)
+  const px = x - PEAK.x, pz = z - PEAK.z
+  if (px * px + pz * pz < PEAK.out * PEAK.out) { const d = Math.hypot(px, pz); h = mix(peakBase(), h, smoothstep(PEAK.rim, PEAK.out, d)) + peakRise(px, pz) }
   if (!PAD.r) return h
   const d = Math.hypot(x - PAD.x, z - PAD.z); if (d >= PAD.r + PAD.blend) return h
   return d <= PAD.r ? PAD.y : mix(PAD.y, h, smoothstep(PAD.r, PAD.r + PAD.blend, d))
 }
+
+/* ---------------- Heart Peak: the climbing mountain ----------------
+ * A steep butte with one ledge trail spiralling up it (counter-clockwise seen from above, x = cos, z = sin).
+ * The trail is the only way up: the cliffs between its turns are far too steep to walk (see canStand).
+ * s runs 0 (trailhead, at the foot) to 1 (the summit). Everything here is analytic, like the rest of the land. */
+const PEAK_R = 34, PEAK_TOP = 9, PEAK_TURNS = 2.5
+export const PEAK = {
+  x: -236, z: -34, R: PEAK_R, top: PEAK_TOP, turns: PEAK_TURNS, H: 36, W: 1.8,
+  a0: Math.atan2(30, 60), // the trailhead faces the road
+  dr: (PEAK_R - PEAK_TOP) / PEAK_TURNS, // metres between one turn of the trail and the next
+  rim: PEAK_R + (PEAK_R - PEAK_TOP) / PEAK_TURNS, out: PEAK_R + (PEAK_R - PEAK_TOP) / PEAK_TURNS + 9,
+}
+let PB = NaN
+/** the level ground the mountain stands on: the land's average round its foot */
+function peakBase() {
+  if (PB === PB) return PB
+  let t = 0; for (let i = 0; i < 24; i++) { const a = i / 24 * Math.PI * 2; t += rawHeight(PEAK.x + Math.cos(a) * PEAK.out, PEAK.z + Math.sin(a) * PEAK.out) }
+  return (PB = t / 24)
+}
+const TAU = Math.PI * 2
+/** turn fraction of a direction from the peak's centre, 0 at the trailhead's direction */
+const peakPhi = (px: number, pz: number) => { const f = ((Math.atan2(pz, px) - PEAK.a0) / TAU) % 1; return f < 0 ? f + 1 : f }
+const ledgeY = (s: number) => PEAK.H * Math.min(1, Math.max(0, s))
+/** height of the mountain above its base at an offset from its centre */
+function peakRise(px: number, pz: number) {
+  const P = PEAK, d = Math.hypot(px, pz), D = P.R - P.top
+  if (d > P.rim) return 0
+  const phi = peakPhi(px, pz)
+  // turn k of the trail passes this direction at s = (phi + k) / turns, at radius R - D s. kc: the (fractional) turn at this radius
+  const kc = (P.R - d) / D * P.turns - phi, k0 = Math.floor(kc), g = (kc - k0) * P.dr
+  const yo = ledgeY((phi + k0) / P.turns), yi = ledgeY((phi + k0 + 1) / P.turns)
+  if (g <= P.W) return yo
+  if (P.dr - g <= P.W) return yi
+  const u = (g - P.W) / (P.dr - 2 * P.W), w = u * u * u * (u * (u * 6 - 15) + 10) // smootherstep: a cliff, steepest in the middle
+  const rough = Math.sin(u * Math.PI) * (yi - yo) * 0.05 * (Math.sin(phi * 97 + d * 0.9) + Math.sin(phi * 41 - d * 1.7))
+  return yo + (yi - yo) * w + rough
+}
+/** a point on the trail: s 0..1 from foot to summit, lat metres off its middle line (positive = outward, toward the drop) */
+export function trailPoint(s: number, lat = 0) {
+  const P = PEAK, D = P.R - P.top, a = P.a0 + s * P.turns * TAU, r = P.R - D * s + lat
+  const x = P.x + Math.cos(a) * r, z = P.z + Math.sin(a) * r
+  const tx = -D * Math.cos(a) - r * Math.sin(a) * P.turns * TAU, tz = -D * Math.sin(a) + r * Math.cos(a) * P.turns * TAU
+  return { x, z, y: height(x, z), yaw: Math.atan2(tx, tz) } // yaw: facing up the trail
+}
+/** the nearest bit of trail to x,z: s along it and lat across it (as in trailPoint); null away from the mountain */
+export function trailAt(x: number, z: number) {
+  const P = PEAK, px = x - P.x, pz = z - P.z, d = Math.hypot(px, pz)
+  if (d > P.rim) return null
+  const phi = peakPhi(px, pz), kc = (P.R - d) / (P.R - P.top) * P.turns - phi, k = Math.round(kc)
+  return { s: (phi + k) / P.turns, lat: (k - kc) * P.dr }
+}
+export const nearPeak = (x: number, z: number, pad = 0) => (x - PEAK.x) ** 2 + (z - PEAK.z) ** 2 < (PEAK.out + pad) ** 2
 /** where you can stand: the ground, or a bridge deck over it */
 export function height(x: number, z: number) {
   const h = landHeight(x, z)
@@ -237,6 +291,8 @@ export function addWalk(pts: P2[]) { WALKS.push(spline(pts, 8)) }
 // the footbridge path: from the end of the west path, across the river, to the riverside meadow beyond
 addWalk([[-58, -26], [-54, -50], [-44, -68], [-33, -78], [-30.4, -81.4]])
 addWalk([[-37.6, -116.6], [-34, -126], [-26, -138], [-14, -148]])
+// to the foot of Heart Peak, from the road's nearest bend
+addWalk([[-176, -4], [-192, -10], [PEAK.x + Math.cos(PEAK.a0) * (PEAK.R + 3), PEAK.z + Math.sin(PEAK.a0) * (PEAK.R + 3)]])
 const cellGrid = (polys: P2[][], reach: number, cell: number) => {
   const g = new Map<number, [number, number][]>()
   polys.forEach((pl, pi) => { for (let i = 0; i < pl.length - 1; i++) {
@@ -303,7 +359,7 @@ export function buildTerrain(seg: number) {
   const tmp = new THREE.Color()
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), z = pos.getZ(i), y = landHeight(x, z)
-    pos.setY(i, y)
+    pos.setY(i, nearPeak(x, z, -3) ? peakBase() - 3 : y) // Heart Peak draws its own, finer mesh; this coarse one hides below it
     const sl = slope(x, z)
     const n = fbm(x * 0.02 + 40, z * 0.02 + 40, 3), n2 = fbm(x * 0.15, z * 0.15, 2)
     tmp.copy(grassA).lerp(grassB, smoothstep(0.35, 0.7, n)).lerp(grassD, smoothstep(0.55, 0.85, n2) * 0.35)

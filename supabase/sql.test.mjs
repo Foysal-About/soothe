@@ -69,7 +69,7 @@ test('browser can not touch tables directly', async () => {
 
 test('state is clamped, persisted, and visible to the partner only', async () => {
   await rpc(A, 'save_state', { x: 12.5, y: 0.2, z: -30, yaw: 1.2, po: 'sit' })
-  assert.deepEqual((await rpc(B, 'my_world')).members.find((m) => m.role === 'bf').last_state, { x: 12.5, y: 0.2, z: -30, yaw: 1.2, po: 'sit' })
+  assert.deepEqual((await rpc(B, 'my_world')).members.find((m) => m.role === 'bf').last_state, { x: 12.5, y: 0.2, z: -30, yaw: 1.2, po: 'sit', kb: 0, ke: 0 })
   await rpc(A, 'save_state', { x: 99999, y: 0, z: 0, yaw: 0, po: 'fly' })
   const s = (await rpc(A, 'my_world')).members.find((m) => m.role === 'bf').last_state
   assert.equal(s.x, 400); assert.equal(s.po, 'stand')
@@ -116,7 +116,9 @@ test('prom and joy always share one world, and can not leave it', async () => {
   await bad(rpc(P, 'leave_world'), /always share/)
   await bad(rpc(J, 'join_world', code), /already part/)
   await rpc(P, 'set_role', 'bf', look('bf'))
-  await rpc(P, 'save_state', { x: 5, y: 1, z: 6, yaw: 0, po: 'stand' })
-  const again = await rpc(P, 'my_world')
-  assert.equal(again.my_role, 'bf', 'role kept'); assert.equal(again.members.find((m) => m.role === 'bf').last_state.x, 5, 'position kept')
+  await rpc(P, 'save_state', { x: 5, y: 1, z: 6, yaw: 0, po: 'stand', kb: 37, ke: 2 })
+  const again = await rpc(P, 'my_world'), st = again.members.find((m) => m.role === 'bf').last_state
+  assert.equal(again.my_role, 'bf', 'role kept'); assert.equal(st.x, 5, 'position kept'); assert.equal(st.kb, 37, 'climb kept'); assert.equal(st.ke, 2)
+  await rpc(P, 'save_state', { x: 5, y: 1, z: 6, yaw: 0, po: 'stand', kb: '1; drop', ke: -3 })
+  assert.deepEqual([(await rpc(P, 'my_world')).members.find((m) => m.role === 'bf').last_state.kb, (await rpc(P, 'my_world')).members.find((m) => m.role === 'bf').last_state.ke], [0, 0], 'junk progress dropped')
 })
