@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { Ride } from './boat'
 import { bedMesh, porchBenchMesh, sofaMesh } from './cottage'
+import { gamingChairsMesh, kingBedMesh } from './gameroom'
 import { G, GARDEN, gardenKind, gardenLocal, gardenWorld, inHeart, inKeepClear, type BenchSpot } from './landmarks'
 import { rng } from './noise'
 import { PATHS, WORLD, height, pathDist, slope, waterLevel } from './terrain'
@@ -59,12 +60,12 @@ export class Bench implements Ride {
   constructor(spot: BenchSpot, hello: string) {
     this.spot = spot; this.hello = hello
     this.yaw = spot.yaw
-    this.group = spot.kind === 'porch' ? porchBenchMesh() : spot.kind === 'sofa' ? sofaMesh() : spot.kind === 'bed' ? bedMesh() : benchMeshes()
+    this.group = spot.kind === 'porch' ? porchBenchMesh() : spot.kind === 'sofa' ? sofaMesh() : spot.kind === 'bed' ? bedMesh() : spot.kind === 'kbed' ? kingBedMesh() : spot.kind === 'chair' ? gamingChairsMesh() : benchMeshes()
     const c = Math.cos(spot.yaw), s = Math.sin(spot.yaw), w = (lx: number, lz: number) => ({ x: spot.x + lx * c + lz * s, z: spot.z - lx * s + lz * c })
     // sit on the lower corner, so neither end floats on a gentle slope (the iron feet reach a little into the ground)
     let y = 1e9; for (const [lx, lz] of [[-HALF, 0.25], [HALF, 0.25], [-HALF, -0.3], [HALF, -0.3]]) { const p = w(lx, lz); y = Math.min(y, height(p.x, p.z)) }
     this.group.position.set(spot.x, y, spot.z); this.group.rotation.y = spot.yaw; this.group.updateMatrixWorld(true)
-    this.solids = [-0.55, 0.55].map((lx) => ({ ...w(lx, -0.12), r: 0.36 }))
+    this.solids = spot.kind === 'kbed' ? [] : [-0.55, 0.55].map((lx) => ({ ...w(lx, -0.12), r: 0.36 }))
   }
   rootPos(slot: number, hipDrop: number, out: THREE.Vector3) { return this.group.localToWorld(out.set(SEAT_X[slot], SEAT_TOP + 0.085 - hipDrop, 0.04)) }
   standPoint(slot: number, out: THREE.Vector3) { this.group.localToWorld(out.set(SEAT_X[slot], 0, 0.85)); out.y = height(out.x, out.z); return out }

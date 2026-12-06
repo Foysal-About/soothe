@@ -55,7 +55,7 @@ export default function App() {
   const [sw, setSw] = useState({ near: false, on: false, pal: false }) // contextual swing menu
   const [bt, setBt] = useState({ near: false, on: false, pal: false, rowing: false }) // contextual boat menu
   const [cr, setCr] = useState({ near: false, on: false, drv: false, pal: false, kmh: 0, lights: false }) // contextual car menu
-  const [bn, setBn] = useState({ i: -1, on: false, pal: false }) // contextual bench menu
+  const [bn, setBn] = useState({ i: -1, on: false, pal: false, bed: false }) // contextual bench menu
   const [flying, setFlying] = useState(false)
   const [pup, setPup] = useState({ near: false, fire: false, busy: false, follow: false, hold: false, house: false }) // Paapie and the hearth
   const [panel, setPanel] = useState<Panel | 'pause' | 'leave' | null>(null)
@@ -80,8 +80,8 @@ export default function App() {
       setCr((o) => (o.near === k.near && o.on === k.on && o.drv === k.drv && o.pal === k.pal && o.kmh === k.kmh && o.lights === k.lights ? o : k))
       { const v = g.adventure.view(), j = JSON.stringify(v); setAdv((o) => (o && JSON.stringify(o) === j ? o : v.inRegion ? v : null)) }
       { const v = g.hollow.view(g.ctl.pos, g.mp?.remote ? g.mp.name : null), j = JSON.stringify(v); setHol((o) => (o && JSON.stringify(o) === j ? o : v.inRegion ? v : null)) }
-      const ci = g.benchNear(), c = { i: ci, on: g.ctl.onBench, pal: ci >= 0 && g.partnerOnBench(ci) }
-      setBn((o) => (o.i === c.i && o.on === c.on && o.pal === c.pal ? o : c))
+      const ci = g.benchNear(), c = { i: ci, on: g.ctl.onBench, pal: ci >= 0 && g.partnerOnBench(ci), bed: ci >= 0 && g.benches[ci].spot.kind === 'kbed' }
+      setBn((o) => (o.i === c.i && o.on === c.on && o.pal === c.pal && o.bed === c.bed ? o : c))
       setFlying(g.ctl.flying && g.ctl.flyPhase !== 'landing')
       const u = { near: g.pupNear(), fire: g.fireNear(), busy: g.paapie.fetching, follow: g.paapie.following, hold: g.holdingBall, house: g.houseNear() }
       setPup((o) => (o.near === u.near && o.fire === u.fire && o.busy === u.busy && o.follow === u.follow && o.hold === u.hold && o.house === u.house ? o : u))
@@ -302,7 +302,10 @@ export default function App() {
           {bn.on ? <>
             <button className="chip" onClick={() => game.current?.ctl.leaveSeat()}>Stand up</button>
             {bn.pal && <span className="rounded-full bg-cream/90 px-3 py-1 text-xs font-semibold text-moss">Sitting together</span>}
-          </> : <button className="chip" onClick={act(() => game.current?.benchSit(bn.i))}>{bn.pal ? `Sit with ${sit}` : 'Sit on the bench'}</button>}
+          </> : <>
+            <button className="chip" onClick={act(() => game.current?.benchSit(bn.i))}>{bn.pal ? `Sit with ${sit}` : 'Sit on the bench'}</button>
+            {bn.bed && <button className="chip" onClick={act(() => game.current?.lieOnBed(bn.i))}>Lie down</button>}
+          </>}
         </div>
       )}
 

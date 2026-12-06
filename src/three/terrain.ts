@@ -156,10 +156,19 @@ export function landHeight(x: number, z: number) {
   const d = Math.hypot(x - PAD.x, z - PAD.z); if (d >= PAD.r + PAD.blend) return h
   return d <= PAD.r ? PAD.y : mix(PAD.y, h, smoothstep(PAD.r, PAD.r + PAD.blend, d))
 }
+/** a raised rectangle you can walk onto (the king bed): top at y, sloping down over `m` metres around it. f along yaw, r across. */
+const RAISED = { on: false, x: 0, z: 0, s: 0, c: 1, hl: 0, hw: 0, y: 0, m: 1 }
+export function setRaised(x: number, z: number, yaw: number, hl: number, hw: number, y: number, m: number) { Object.assign(RAISED, { on: true, x, z, s: Math.sin(yaw), c: Math.cos(yaw), hl, hw, y, m }) }
+function raisedAt(x: number, z: number, base: number) {
+  const dx = x - RAISED.x, dz = z - RAISED.z; if (dx * dx + dz * dz > 25) return -Infinity
+  const f = dx * RAISED.s + dz * RAISED.c, r = dx * RAISED.c - dz * RAISED.s
+  const d = Math.hypot(Math.max(Math.abs(r) - RAISED.hw, 0), Math.max(Math.abs(f) - RAISED.hl, 0)); if (d >= RAISED.m) return -Infinity
+  return base + (RAISED.y - base) * (1 - d / RAISED.m)
+}
 /** where you can stand: the ground, or a bridge deck over it */
 export function height(x: number, z: number) {
   const h = landHeight(x, z), d = ridgeDeck(x, z)
-  return Math.max(h, deckAt(x, z), d ? d.y : -Infinity)
+  return Math.max(h, deckAt(x, z), d ? d.y : -Infinity, RAISED.on ? raisedAt(x, z, h) : -Infinity)
 }
 function rawHeight(x: number, z: number) {
   const h = hNoStream(x, z), r = riverAt(x, z)
