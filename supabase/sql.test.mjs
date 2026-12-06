@@ -16,7 +16,7 @@ await db.exec(`
   grant usage on schema public, auth, realtime to anon, authenticated;
   alter table realtime.messages enable row level security; grant select, insert on realtime.messages to authenticated;
 `)
-await db.exec(fs.readFileSync(new URL('./migrations/0001_soothe.sql', import.meta.url), 'utf8'))
+for (const f of fs.readdirSync(new URL('./migrations/', import.meta.url)).sort()) await db.exec(fs.readFileSync(new URL(`./migrations/${f}`, import.meta.url), 'utf8'))
 
 const user = async (email, display) => (await db.query(`insert into auth.users (email, raw_user_meta_data) values ($1, $2) returning id`, [email, { display }])).rows[0].id
 // call a function as a signed-in user, the way PostgREST does (role + jwt sub)
@@ -35,10 +35,10 @@ test('profiles, worlds, two-member limit, roles', async () => {
   await bad(as(null, 'select public.my_world()'), /sign in/)
 
   const w = await rpc(A, 'create_world'); code = w.code
-  assert.match(code, /^SOOTHE-[A-HJKMNP-Z2-9]{6}$/)
+  assert.match(code, /^[0-9]{3}$/)
   await bad(rpc(A, 'create_world'), /already part/)
-  assert.match((await rpc(B, 'join_world', 'SOOTHE-ZZZZZZ')).error, /couldn't open/)
-  assert.equal((await rpc(B, 'join_world', code.toLowerCase())).members.length, 2, 'lowercase code works')
+  assert.match((await rpc(B, 'join_world', 'ZZZ')).error, /couldn't open/)
+  assert.equal((await rpc(B, 'join_world', ` ${code} `)).members.length, 2, 'spaces are ignored')
   assert.match((await rpc(C, 'join_world', code)).error, /couldn't open/) // third person: same answer as unknown code
 
   assert.equal((await rpc(A, 'set_role', 'bf', look('bf'))).my_role, 'bf')
@@ -47,13 +47,14 @@ test('profiles, worlds, two-member limit, roles', async () => {
   await bad(rpc(B, 'set_role', 'gf', { ...look('gf'), skin: 'red' }), /not available/)
   const w2 = await rpc(B, 'set_role', 'gf', look('gf'))
   assert.equal(w2.members.find((m) => m.role === 'bf').display, 'Alex')
-  await bad(rpc(B, 'set_role', 'gf', look('gf')), /already chosen/)
+  assert.equal((await rpc(B, 'set_role', 'gf', look('gf'))).my_role, 'gf') // picking again is fine
+  await bad(rpc(A, 'set_role', 'gf', look('gf')), /already taken/)     // switching onto the partner's role is not
 })
 
 test('rate limit on joining', async () => {
   const D = await user('dan@x.io', 'Dan')
-  for (let i = 0; i < 6; i++) assert.match((await rpc(D, 'join_world', 'SOOTHE-AAAAAA')).error, /couldn't open/)
-  assert.match((await rpc(D, 'join_world', 'SOOTHE-AAAAAA')).error, /Too many/)
+  for (let i = 0; i < 6; i++) assert.match((await rpc(D, 'join_world', 'AAA')).error, /couldn't open/)
+  assert.match((await rpc(D, 'join_world', 'AAA')).error, /Too many/)
 })
 
 test('browser can not touch tables directly', async () => {
@@ -92,11 +93,12 @@ test('realtime policy: only your own world topic', async () => {
   assert.equal(await read(A, `world:${crypto.randomUUID()}`), 0, 'other topic denied')
 })
 
-test('leave before choosing a role, and codes are unique', async () => {
+test('leaving, and code format', async () => {
   const E = await user('fay@x.io', 'Fay'), w = await rpc(E, 'create_world')
   assert.equal(await rpc(E, 'leave_world'), null)
   assert.equal((await db.query('select count(*)::int n from public.worlds where code = $1', [w.code])).rows[0].n, 0, 'empty world removed')
-  await bad(rpc(A, 'leave_world'), /only leave before/)
-  const codes = new Set(); for (let i = 0; i < 200; i++) codes.add((await db.query('select public.new_world_code() c')).rows[0].c)
-  assert.equal(codes.size, 200)
+  await bad(rpc(A, 'leave_world'), /only leave before/) // has a role and a partner
+  const F = await user('gus@x.io', 'Gus'); await rpc(F, 'create_world'); await rpc(F, 'set_role', 'bf', look('bf'))
+  assert.equal(await rpc(F, 'leave_world'), null, 'alone with a role: may leave to join someone else')
+  for (let i = 0; i < 200; i++) assert.match((await db.query('select public.new_world_code() c')).rows[0].c, /^[0-9]{3}$/)
 })
