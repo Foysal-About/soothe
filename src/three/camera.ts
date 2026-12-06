@@ -43,7 +43,7 @@ export function boomReach(o: THREE.Vector3, u: THREE.Vector3, d: number, col: Ca
  * Positive pitch puts the camera above the pivot. The boom shortens fast against obstacles and lets out slowly.
  */
 export class OrbitCamera {
-  yaw = 2.1; pitch = 0.3; dist = 5.4
+  yaw = 2.1; pitch = 0.22; dist = 4.2
   camYaw = 2.1; camPitch = 0.3
   /** 0..1: riding in a vehicle (the boom lets out, the shoulder offset closes, the pivot keeps up) */
   boost = 0
@@ -55,7 +55,7 @@ export class OrbitCamera {
   constructor(camera: THREE.PerspectiveCamera, col: CamColliders) { this.camera = camera; this.col = col }
 
   rotate(dx: number, dy: number) { const k = getSettings().look; this.yaw -= dx * 0.0042 * k; this.pitch = THREE.MathUtils.clamp(this.pitch + dy * 0.0036 * k, -0.15, 1.1) }
-  zoom(dy: number) { this.dist = THREE.MathUtils.clamp(this.dist + dy * 0.004, 3.2, 9) }
+  zoom(dy: number) { this.dist = THREE.MathUtils.clamp(this.dist + dy * 0.004, 2.6, 8) }
   /** jump straight to looking along yaw from behind (x, y, z) */
   snap(x: number, y: number, z: number, yaw: number) { this.yaw = this.camYaw = yaw; this.pivot.set(x, y + 1, z) }
 
@@ -70,7 +70,7 @@ export class OrbitCamera {
     this.target.set(pos.x, pos.y + (posture === 'lie' ? 0.5 : 1.05) * cs + 0.55 * this.boost, pos.z)
     this.pivot.lerp(this.target, 1 - Math.exp(-dt * (9 - 4.5 * fly + 16 * this.boost))) // in flight the camera trails a little, which reads as speed
     const cy = Math.cos(this.camPitch), right = this.right.set(-Math.cos(this.camYaw), 0, Math.sin(this.camYaw))
-    const d = this.dist * (posture === 'lie' ? 0.8 : 1) * (cs > 1 ? 1.25 : 1) * (1 + 0.3 * fly) * (1 + 0.75 * this.boost)
+    const d = this.dist * (posture === 'lie' ? 0.8 : 1) * (cs > 1 ? 1.1 : 1) * (1 + 0.3 * fly) * (1 + 0.75 * this.boost)
     const o = this.o.copy(this.pivot).addScaledVector(right, -0.45 * cs * (1 - this.boost))
     const u = this.u.set(-Math.sin(this.camYaw) * cy, Math.sin(this.camPitch), -Math.cos(this.camYaw) * cy) // from the pivot back toward the camera
     const want = Math.max(1.0, Math.min(d, boomReach(o, u, d, this.col) - 0.3))
