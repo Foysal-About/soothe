@@ -5,8 +5,7 @@ import type { Multiplayer } from './multiplayer'
 import { Controller, type Events } from './controller'
 import { POSTURES } from '../character/pose'
 import { HORIZON, SUN_DIR, ZENITH, buildSky } from './sky'
-import { LAKES, PEAK, POND, ROADS, RIVER_W, WORLD, buildTerrain, height, nearPeak, riverAt, trailPoint, waterDepth, waterLevel } from './terrain'
-import { Climb } from './climb'
+import { LAKES, POND, ROADS, RIVER_W, WORLD, buildTerrain, height, riverAt, waterDepth, waterLevel } from './terrain'
 import { buildVegetation, windU, type Quality, type Solid } from './vegetation'
 import { buildWater } from './water'
 import { Swing } from './swing'
@@ -15,7 +14,9 @@ import { Car, carEnvironment } from './car'
 import { buildWorldProps } from './world'
 import { Flock } from './sheep'
 import { Bench, buildGarden, buildTulipPatches } from './garden'
-import { BENCHES, CAR_SPOT, COTTAGE, SUMMIT_BENCH, cottageWorld, inCottage } from './landmarks'
+import { BENCHES, CAR_SPOT, COTTAGE, cottageWorld, inCottage } from './landmarks'
+import { Adventure } from './adventure'
+import { inRidge, ridgeWaterDist } from './ridge'
 import { Cottage } from './cottage'
 import { Paapie } from './paapie'
 import { Ball } from './ball'
@@ -31,7 +32,7 @@ import { Picnic } from './picnic'
 
 const FOG = 0.0034
 /** metres from x,z to the nearest open water (pond or river), roughly; far away reads as 40 */
-const waterDist = (x: number, z: number) => { const r = riverAt(x, z); let d = Math.min(r ? Math.max(0, r.d - RIVER_W) : 40, Math.max(0, Math.hypot(x - POND.x, z - POND.z) - POND.r)); for (const L of LAKES) d = Math.min(d, Math.max(0, Math.hypot(x - L.x, z - L.z) - L.r * 1.2)); return d }
+const waterDist = (x: number, z: number) => { if (inRidge(x, z)) return ridgeWaterDist(x, z); const r = riverAt(x, z); let d = Math.min(r ? Math.max(0, r.d - RIVER_W) : 40, Math.max(0, Math.hypot(x - POND.x, z - POND.z) - POND.r)); for (const L of LAKES) d = Math.min(d, Math.max(0, Math.hypot(x - L.x, z - L.z) - L.r * 1.2)); return d }
 const angDiff = (a: number, b: number) => Math.atan2(Math.sin(b - a), Math.cos(b - a))
 
 /** The world and its main loop: renderer, scene, lights, the player, the rides, and the per-frame update order. */
@@ -40,8 +41,12 @@ export class Game {
   readonly scene = new THREE.Scene()
   readonly camera = new THREE.PerspectiveCamera(58, 1, 0.1, 1800)
   readonly ctl = new Controller()
-  private avatar: Rig = new Avatar()
+  avatar: Rig = new Avatar()
   mp: Multiplayer | null = null
+  /** the mountain expedition (Lumen Ridge): gameplay lives here, the meshes load on first approach */
+  adventure: Adventure = new Adventure(this)
+  onAdventure?: () => void
+  private ridgeLoading = false
   readonly swing = new Swing()
   readonly boat = new Boat()
   readonly car = new Car()
@@ -51,7 +56,6 @@ export class Game {
   readonly flock = new Flock()
   readonly picnic = new Picnic()
   paapie!: Paapie
-  climb!: Climb
   readonly ball = new Ball()
   private nightK = 0; private throwing = false
   private aim = { on: false, x: 0, y: 0 }
@@ -62,7 +66,7 @@ export class Game {
   private atmo!: Atmosphere
   private rainT = 0; private coupleT = 6
   /** one line each, said as you sit down: the three garden alcoves, the pond, the river, the hilltop */
-  readonly benches = BENCHES.map((b, i) => new Bench(b, b === SUMMIT_BENCH ? 'The top of Heart Peak. You climbed all this way together.' : [
+  readonly benches = BENCHES.map((b, i) => new Bench(b, [
     'The roses are out. Stay as long as you like.', 'A quiet corner, all in bloom.', 'Breathe in. Everything here is flowering.',
     'Watch the water for a while.', 'Let the river do the moving.', 'The whole meadow, all at once. Take your time.',
     'The porch light is on. Stay a while.', 'Warm, and the fire is right there.', 'Soft blankets, and nowhere to be.',
@@ -70,7 +74,7 @@ export class Game {
   readonly input: Input
   readonly cam: OrbitCamera
   private soundT = 0
-  private terrainGeo: THREE.BufferGeometry
+  terrainGeo!: THREE.BufferGeometry
   private mapImg: HTMLCanvasElement | null = null
   /** the painted world for the minimap, made on first use */
   get mapImage() { return (this.mapImg ??= bakeMap(this.terrainGeo, this.veg.solids, this.lowQuality ? 512 : 768)) }
@@ -145,7 +149,6 @@ export class Game {
     this.ctl.yaw = this.ctl.faceYaw = 2.1
     const garden = buildGarden(q); this.scene.add(garden.group, ...this.benches.map((b) => b.group))
     this.veg.flowerSpots.push(...garden.spots) // the butterflies find the garden
-    this.climb = new Climb(mobile); this.scene.add(this.climb.group)
     this.paapie = new Paapie(mobile ? 3 : 5); this.cottage = new Cottage(q); this.scene.add(this.cottage.group, this.paapie.group, this.ball.mesh)
     { // the landing marker shown while aiming a throw: a ring where it will land and a dotted arc to it
       this.aimRing = new THREE.Mesh(new THREE.RingGeometry(0.26, 0.34, 28).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#fff4d6', transparent: true, opacity: 0.85, depthWrite: false }))
@@ -155,17 +158,17 @@ export class Game {
     }
      this.veg.flowerSpots.push(...this.cottage.spots)
     const tulips = buildTulipPatches(q, this.veg.solids); this.scene.add(tulips.group); this.veg.flowerSpots.push(...tulips.spots) // and the wild tulips
-    this.ctl.solids = [...this.veg.solids, this.swing.solid, ...garden.solids, ...this.benches.flatMap((b) => b.solids), ...this.cottage.solids, ...this.climb.solids]; this.paapie.solids = this.ctl.solids; this.paapie.onHeart = (p) => this.ambient.spawnHeart(p); this.ctl.swing = this.swing; this.ctl.boat = this.boat; this.ctl.car = this.car; this.car.solids = this.ctl.solids; this.parkCar(); this.ctl.bigTrees = this.veg.bigTrees
+    this.ctl.solids = [...this.veg.solids, this.swing.solid, ...garden.solids, ...this.benches.flatMap((b) => b.solids), ...this.cottage.solids]; this.paapie.solids = this.ctl.solids; this.paapie.onHeart = (p) => this.ambient.spawnHeart(p); this.ctl.swing = this.swing; this.ctl.boat = this.boat; this.ctl.car = this.car; this.car.solids = this.ctl.solids; this.parkCar(); this.ctl.bigTrees = this.veg.bigTrees
     this.ctl.ev = { ...ev, splash: (x, z) => { this.water.ripple(x, z, 1.8); setTimeout(() => this.water.ripple(x, z, 1.2), 160) }, ripple: (x, z, s) => { this.water.ripple(x, z, s); ev.ripple?.(x, z, s) }, heart: (p) => { this.spawnHeart(p); ev.heart?.(p) } }
 
-    this.climb.hooks = { say: (t) => this.ctl.ev.message?.(t), heart: (p) => this.spawnHeart(p), teleport: (x, z, yaw) => { this.teleport(x, z, yaw); this.mp?.sendNow() }, chime: (k) => sound.chime(k) }
     this.boat.onWake = (x, z, s) => this.water.ripple(x, z, s)
     this.flock.onBaa = (x, z) => { // heard from the camera: quieter far away, panned left or right
       const c = this.camera.position, dx = x - c.x, dz = z - c.z, d = Math.hypot(dx, dz) || 1, yaw = this.cam.camYaw
       sound.baa(Math.hypot(x - this.ctl.pos.x, z - this.ctl.pos.z), (dx * -Math.cos(yaw) + dz * Math.sin(yaw)) / d)
     }
 
-    this.input = new Input(canvas, { rotate: (dx, dy) => { this.lastLook = performance.now(); this.cam.rotate(dx, dy) }, horn: () => this.horn(), zoom: (dy) => this.cam.zoom(dy), click: (e) => this.click(e), wave: () => this.ctl.wave(), fly: () => this.toggleFlight() })
+    this.ctl.inCorridor = inRidge; this.ctl.noFly = (x, z) => inRidge(x, z)
+    this.input = new Input(canvas, { rotate: (dx, dy) => { this.lastLook = performance.now(); this.cam.rotate(dx, dy) }, horn: () => this.horn(), zoom: (dy) => this.cam.zoom(dy), click: (e) => this.click(e), wave: () => this.interact(), fly: () => this.toggleFlight(), jump: () => this.jump(), hand: () => this.hand() })
     this.unsub = onSettings(() => { const s = getSettings(); if (s.quality !== this.qual) this.applyQuality(); this.atmo.set(s.sky, s.rain) })
     this.ro.observe(canvas)
     this.applyQuality()
@@ -196,10 +199,10 @@ export class Game {
 
   /** back to the home screen without reloading: drop the partner connection, return to Momo, stop the keys */
   reset() {
-    this.mp?.dispose(); this.mp = null; this.picnic.clear()
+    this.mp?.dispose(); this.mp = null; this.picnic.clear(); this.adventure = new Adventure(this); this.ctl.held = null
     this.ball.hide(); this.aim.on = false; this.throwing = false; this.aimRing.visible = this.aimDots.visible = false; this.paapie.setAuthority(true)
     this.setRig(new Avatar()); this.teleport(0, 0, 2.1); this.car.v = 0; this.carOwner = 'none'; this.parkCar(); sound.engine(0, 0, 0, 0)
-    this.ctl.quiet = false; this.mySlot = 0; this.climb.load()
+    this.ctl.quiet = false; this.mySlot = 0
     this.input.hold(true)
     if (document.pointerLockElement) document.exitPointerLock()
   }
@@ -227,14 +230,22 @@ export class Game {
   /** wings on or off (the F key and the wing button) */
   toggleFlight() {
     if (!this.input.active || this.rowing || this.ctl.inCar) return
-    if (!this.ctl.flying && nearPeak(this.ctl.pos.x, this.ctl.pos.z, 12)) return this.ctl.ev.message?.('Heart Peak is for climbing, together. Your wings can rest here.')
     this.ctl.toggleFlight()
   }
-  /** walk up to the foot of Heart Peak (the nav chip) */
-  goPeak() {
-    const p = trailPoint(-0.03, 0.8); this.teleport(p.x, p.z, p.yaw); this.mp?.sendNow()
-    this.ctl.ev.message?.(this.climb.done ? 'Heart Peak. You have been to the top. Climb it again whenever you like.' : 'Heart Peak. The trail spirals all the way to the top. Climb it together.')
+  /** the mountain's meshes, fetched the first time anyone gets near (the analytic land is already in the main bundle) */
+  loadRidge() {
+    if (this.ridgeLoading) return; this.ridgeLoading = true
+    import('./ridgeScene').then((m) => { if (!this.disposed) { const sc = m.buildRidgeScene(this); this.scene.add(sc.group); this.adventure.scene = sc } }).catch((e) => { this.ridgeLoading = false; console.warn('mountain failed to load', e) })
   }
+  /** to base camp, from the Mountain chip */
+  toMountain() { const c = Adventure.camp; this.teleport(c.x, c.z, c.yaw); this.loadRidge() }
+  /** Space on foot: a jump (in flight Space climbs, in the car it is the handbrake) */
+  jump() { if (this.input.active && !this.ctl.flying && !this.ctl.seat) { if (this.ctl.jump()) this.mp?.sendNow() } }
+  /** E: the mountain's current interaction if there is one, else a wave */
+  interact() { if (!this.adventure?.interact()) this.ctl.wave() }
+  /** Q: offer your hand, take theirs, or let go */
+  hand() { this.adventure?.hand() }
+
   teleport(x: number, z: number, yaw: number, posture: 'stand' | 'crouch' | 'sit' | 'lie' = 'stand') {
     const c = this.ctl; c.endFlight(); c.cancel()
     c.pos.set(x, height(x, z), z); c.yaw = c.faceYaw = yaw; c.posture = posture; Object.assign(c.pose, POSTURES[posture])
@@ -250,6 +261,7 @@ export class Game {
       cp.set(mx - Math.sin(this.cam.camYaw) * cy * d, my + Math.sin(this.cam.camPitch) * d, mz - Math.cos(this.cam.camYaw) * cy * d)
       cp.y = Math.max(cp.y, Math.max(height(cp.x, cp.z), waterLevel(cp.x, cp.z)) + 0.5); this.camera.lookAt(mx, my, mz) // the next frame puts the normal camera back
     }
+    this.adventure.onPhoto()
     this.renderer.render(this.scene, this.camera)
     return new Promise((done) => this.canvas.toBlob(done, 'image/png'))
   }
@@ -399,12 +411,9 @@ export class Game {
     this.boat.rowSlot = rower
     this.boat.riders = (this.ctl.inBoat ? 1 : 0) + (this.mp?.remoteInBoat ? 1 : 0)
     this.boat.update(dt, t)
-    const frame = this.ctl.update(dt, inBoat || this.ctl.inCar ? { x: 0, y: 0, run: false } : inp, this.cam.camYaw)
-    if (this.ctl.flying && nearPeak(this.ctl.pos.x, this.ctl.pos.z, 8)) { // flying can't skip the climb: a soft wall round the mountain
-      const p = this.ctl.pos, dx = p.x - PEAK.x, dz = p.z - PEAK.z, d = Math.hypot(dx, dz) || 1, r = PEAK.out + 8
-      p.x = PEAK.x + dx / d * r; p.z = PEAK.z + dz / d * r
-    }
-    { const r = this.mp?.remote; this.climb.update(dt, t, this.ctl.pos, r && r.status === 'online' ? r.pos : null) }
+    const walk = inBoat || this.ctl.inCar ? { x: 0, y: 0, run: false, lift: 0 } : this.adventure.pre(dt, inp, this.cam.camYaw)
+    const frame = this.ctl.update(dt, walk as typeof inp, this.cam.camYaw)
+    this.adventure.post(dt, frame)
     if (this.driving && this.ctl.posture === 'perch') frame.grips = this.car.grips // both hands on the wheel
     if (inBoat && this.rowing && this.ctl.posture === 'perch') frame.grips = this.boat.grips // the rower's hands are on the oars
     this.avatar.root.rotation.order = 'YXZ'
@@ -459,6 +468,7 @@ export class Game {
     this.sun.target.position.copy(this.ctl.pos); this.sun.position.copy(this.ctl.pos).addScaledVector(SUN_DIR, 70)
     this.sun.target.updateMatrixWorld()
 
+    this.adventure.scene?.update(dt, t, this.adventure)
     this.veg.update(this.ctl.pos, this.camera.position)
     this.water.update(t)
     this.atmo.update(dt, this.camera.position)

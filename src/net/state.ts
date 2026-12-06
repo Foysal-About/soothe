@@ -12,8 +12,11 @@ export interface NetState { x: number; y: number; z: number; yaw: number; sp: nu
   bl?: number
   /** the car: which seat I am in (0 none, 1 driver, 2 passenger), and, only from whoever runs the car, where it is (x, z, heading, speed, steering, brake) */
   ct?: number; cx?: number; cz?: number; cw?: number; cv?: number; cs?: number; cb?: number
-  /** Heart Peak: the couple's climb progress (bit mask) and which climb it is (a new climb has a higher number) */
-  kb?: number; ke?: number }
+  /** Heart Peak (retired, ignored): kept so older saved states still pass */
+  kb?: number; ke?: number
+  /** Lumen Ridge: what I am doing on the mountain (0 none, 1 climb, 2 rope, 3 holding the rope, 4 giving a boost, 5 pull-up), how far along the wall or rope, offering a hand,
+   *  chapters finished (0..6) and whether the wall's rope is down */
+  am?: number; aq?: number; hh?: number; ac?: number; rd?: number }
 export interface Member { userId: string; display: string; role: Role | null; appearance: Look | null; status: Presence; state: NetState | null }
 export interface Me { user: { id: string; name: string; display: string }; world: { id: string; code: string; members: Member[]; myRole: Role | null } | null }
 
@@ -29,7 +32,7 @@ export type ServerMsg =
 const num = (v: unknown, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : null)
 const POST = ['stand', 'crouch', 'sit', 'lie', 'perch']
 const EMOTES = ['wave', 'giggle', 'gaze', 'look', 'reach', 'doze', 'hug', 'kiss', 'offer', 'whistle', 'throw']
-export const EVENTS = ['wave', 'heart', 'hug', 'breathe', 'sunset', 'push', 'kiss', 'flower', 'picnic', 'stars', 'fetch', 'pet', 'whistle', 'throw', 'ball', 'horn']
+export const EVENTS = ['wave', 'heart', 'hug', 'breathe', 'sunset', 'push', 'kiss', 'flower', 'picnic', 'stars', 'fetch', 'pet', 'whistle', 'throw', 'ball', 'horn', 'boost', 'rope', 'photo']
 
 /** Anything arriving from the other browser is clamped and whitelisted before it touches the scene. */
 export function cleanState(s: unknown): NetState | null {
@@ -44,6 +47,7 @@ export function cleanState(s: unknown): NetState | null {
     bt: o.bt === 1 || o.bt === 2 ? o.bt : 0, bp: num(o.bp, 0, 500) ?? 0, bv: num(o.bv, -3, 3) ?? 0, bd: o.bd === -1 ? -1 : 1,
     pt: o.pt === 1 ? 1 : 0, px: num(o.px, -400, 400) ?? 0, pz: num(o.pz, -400, 400) ?? 0, py: num(o.py, -10, 10) ?? 0, pa: Math.floor(num(o.pa, 0, 31) ?? 0), pf: o.pf ? 1 : 0, fl: o.fl ? 1 : 0, bl: num(o.bl, -6, 6) ?? 0,
     ct: o.ct === 1 || o.ct === 2 ? o.ct : 0,
+    ...(typeof o.ac === 'number' ? { am: Math.floor(num(o.am, 0, 5) ?? 0), aq: num(o.aq, 0, 8) ?? 0, hh: o.hh ? 1 : 0, ac: Math.floor(num(o.ac, 0, 6) ?? 0), ...(o.rd ? { rd: 1 } : {}) } : {}),
     ...(typeof o.kb === 'number' ? { kb: Math.floor(num(o.kb, 0, 4095) ?? 0), ke: Math.floor(num(o.ke, 0, 1e6) ?? 0) } : {}),
     ...(typeof o.cx === 'number' && typeof o.cz === 'number' ? { cx: num(o.cx, -460, 460) ?? 0, cz: num(o.cz, -460, 460) ?? 0, cw: num(o.cw, -1e4, 1e4) ?? 0, cv: num(o.cv, -40, 40) ?? 0, cs: num(o.cs, -1, 1) ?? 0, cb: o.cb ? 1 : 0 } : {}),
   }

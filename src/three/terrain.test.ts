@@ -32,30 +32,3 @@ describe('terrain is the single source of truth for land and water', () => {
   })
 })
 
-describe('Heart Peak', async () => {
-  const { PEAK, slope, trailPoint, trailAt, WALKS } = await import('./terrain')
-  test('the trail can be walked from the foot to the summit (canStand: rise/dist <= 0.9, slope <= 1.1)', () => {
-    let prev = trailPoint(0)
-    for (let s = 0.002; s <= 1; s += 0.002) for (const lat of [-0.9, 0, 0.9]) {
-      const p = trailPoint(s, lat)
-      expect(slope(p.x, p.z), `s ${s.toFixed(3)} lat ${lat}`).toBeLessThan(1.1)
-      if (lat === 0) { expect((p.y - prev.y) / Math.hypot(p.x - prev.x, p.z - prev.z)).toBeLessThan(0.9); prev = p }
-    }
-    expect(trailPoint(1).y - trailPoint(0).y).toBeGreaterThan(PEAK.H - 1)
-    expect(trailPoint(1).y).toBeLessThan(180) // NetState and save_state clamp y at 200
-  })
-  test('the cliffs between turns are walls from s 0.15 up, so the gates can not be walked round', () => {
-    for (let s = 0.15; s < 1 - 1 / PEAK.turns; s += 0.01) {
-      const mid = trailPoint(s, -PEAK.dr / 2) // halfway to the next turn up
-      expect(slope(mid.x, mid.z), `s ${s.toFixed(2)}`).toBeGreaterThan(1.1)
-    }
-  })
-  test('trailAt finds the way back to s and lat', () => {
-    for (const s of [0.05, 0.3, 0.62, 0.9]) { const p = trailPoint(s, 0.7), t = trailAt(p.x, p.z)!; expect(t.s).toBeCloseTo(s, 4); expect(t.lat).toBeCloseTo(0.7, 3) }
-  })
-  test('stays inside the walkable world and a footpath reaches the trailhead', () => {
-    expect(Math.hypot(PEAK.x, PEAK.z) + PEAK.rim).toBeLessThan(WORLD.walk - 4)
-    const t = trailPoint(0, 3)
-    expect(Math.min(...WALKS.flat().map(([x, z]) => Math.hypot(x - t.x, z - t.z)))).toBeLessThan(2)
-  })
-})
