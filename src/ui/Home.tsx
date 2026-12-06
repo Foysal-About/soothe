@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../net/client'
 import type { Me } from '../net/state'
 import { defaultLook, type Role } from '../character/rig'
+import { CHARACTERS, type CharId } from '../character/proc/registry'
 import { Card, Err, Screen, field, type Panel } from './Onboarding'
 
 interface Props {
@@ -9,14 +10,14 @@ interface Props {
   onMe: (m: Me) => void
   ready: boolean
   error: string
-  onPlay: (m: Me | null, guest?: Role | 'momo') => void
+  onPlay: (m: Me | null, guest?: CharId | 'momo') => void
   onAccount: () => void // sign out, or go to sign in for a guest
   onPanel: (p: Panel) => void
 }
 
 // typed digits stay as typed; a pasted message ("…join with code 042") gives its last 3-digit group
 const pickCode = (v: string) => { const d = v.replace(/\D/g, ''); return d.length <= 3 ? d : (v.match(/\d{3}(?=\D*$)/)?.[0] ?? d.slice(0, 3)) }
-const GUEST: ['momo' | Role, string][] = [['momo', 'Momo'], ['bf', 'Him'], ['gf', 'Her']]
+const GUEST: ['momo' | CharId, string][] = [['momo', 'Momo'], ...CHARACTERS.map((c): [CharId, string] => [c.id, c.name])]
 
 /** The hub after sign-in: pick a character once, optionally join a partner, then Play. */
 export function Home({ me, onMe, ready, error, onPlay, onAccount, onPanel }: Props) {
@@ -24,7 +25,7 @@ export function Home({ me, onMe, ready, error, onPlay, onAccount, onPanel }: Pro
   const partner = w?.members.find((m) => m.userId !== me!.user.id) ?? null
   const [role, setRole] = useState<Role | 'momo'>(w?.myRole ?? (partner?.role === 'bf' ? 'gf' : 'bf'))
   const [code, setCode] = useState(''); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false); const [copied, setCopied] = useState(false)
-  const [gc, setGc] = useState<'momo' | Role>('momo')
+  const [gc, setGc] = useState<'momo' | CharId>('momo')
 
   // notice the partner joining or taking a role while this screen is open
   useEffect(() => { if (!me) return; const id = setInterval(() => api('me').then(onMe).catch(() => {}), 3000); return () => clearInterval(id) }, [me?.user.id, onMe]) // eslint-disable-line react-hooks/exhaustive-deps

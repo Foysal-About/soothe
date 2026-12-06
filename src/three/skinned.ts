@@ -16,7 +16,7 @@ const damp = (a: number, b: number, k: number, dt: number) => a + (b - a) * (1 -
 // metres travelled per clip cycle (measured from the root-motion version of each clip)
 const STRIDE = { walk: 1.3, jog: 5.0, sprint: 5.5, swim: 2.9, crouch: 1.5 }
 // the clips apply() blends; anims.glb keeps the rest of the library for later use
-const USED_CLIPS = new Set(['Idle_Loop', 'Walk_Loop', 'Walk_Feminine', 'Jog_Fwd_Loop', 'Jog_Feminine', 'Sprint_Loop', 'Sitting_Idle_Loop', 'Crouch_Idle_Loop', 'Crouch_Fwd_Loop', 'Swim_Idle_Loop', 'Swim_Fwd_Loop'])
+const USED_CLIPS = new Set(['Idle_Loop', 'Walk_Loop', 'Walk_Feminine', 'Jog_Fwd_Loop', 'Jog_Feminine', 'Sprint_Loop', 'Sitting_Idle_Loop', 'Crouch_Idle_Loop', 'Crouch_Fwd_Loop', 'Swim_Idle_Loop', 'Swim_Fwd_Loop', 'Jump_Start', 'Jump_Loop', 'Jump_Land'])
 const HAIR: Record<string, string> = {
   short: 'Hair_Buzzed', quiff: 'Hair_SimpleParted', curly: 'Hair_SimpleParted', messy: 'Hair_Buzzed',
   long: 'Hair_Long', ponytail: 'Hair_Long', bob: 'Hair_BuzzedFemale', bun: 'Hair_Buns',
@@ -55,7 +55,7 @@ export class SkinnedHuman implements Rig {
   private pelAvg = -1
   private styled = false                      // gf.glb: finished outfit, hair and skirt/hair spring bones (no procedural clothes)
   private walkName = 'Walk_Loop'; private walkStride = STRIDE.walk
-  private jogName = 'Jog_Fwd_Loop'; private jogStride = STRIDE.jog; private blendLo = 1.9; private blendHi = 3.0
+  private jogName = 'Jog_Fwd_Loop'; private jogStride = STRIDE.jog; private blendLo = 2.6; private blendHi = 3.6
   private second: Secondary | null = null
   private eyes: THREE.Bone[] = []; private eyeSac = [0, 0]; private eyeNext = 1
   private owned: THREE.BufferGeometry[] = []  // geometry made for this body (clothes, rebound hair); the rest is shared with the cached model
@@ -118,13 +118,13 @@ export class SkinnedHuman implements Rig {
   private setupStyled(A: NonNullable<typeof assets>) {
     const src = A.clips.Walk_Formal_Loop
     const fem = this.role === 'gf'                     // the feminine walk and jog restyles are for her; he keeps the stock clips
-    if (!fem) { this.blendLo = 1.5; this.blendHi = 2.1 }
+    if (!fem) { this.blendLo = 2.6; this.blendHi = 3.6 }
     if (fem && src) {
       try { const f = makeFeminineWalk(cloneSkinned(this.model), src); this.femClip = f.clip; this.walkName = 'Walk_Feminine'; this.walkStride = f.stride } catch (e) { console.warn('feminine walk failed', e) }
     }
     const jog = A.clips.Jog_Fwd_Loop
     if (fem && jog) {
-      try { const j = makeFeminineJog(cloneSkinned(this.model), jog); this.femJog = j.clip; this.jogName = 'Jog_Feminine'; this.jogStride = j.stride; this.blendLo = 1.5; this.blendHi = 2.1 } catch (e) { console.warn('feminine jog failed', e) }
+      try { const j = makeFeminineJog(cloneSkinned(this.model), jog); this.femJog = j.clip; this.jogName = 'Jog_Feminine'; this.jogStride = j.stride; this.blendLo = 2.6; this.blendHi = 3.6 } catch (e) { console.warn('feminine jog failed', e) }
     }
     this.eyes = ['eye_l', 'eye_r'].map((n) => this.bones.get(n)).filter(Boolean) as THREE.Bone[]
     this.second = new Secondary(this.model, this.root)
@@ -238,7 +238,8 @@ export class SkinnedHuman implements Rig {
     const a = this.acts.get(name); if (!a) return
     a.setEffectiveWeight(weight); if (weight > 0.001) a.time = ((time % a.getClip().duration) + a.getClip().duration) % a.getClip().duration
   }
-  private gripW = 0; private ikS = new THREE.Vector3(); private ikT = new THREE.Vector3(); private ikP = new THREE.Vector3(); private ikE = new THREE.Vector3(); private ikD = new THREE.Vector3()
+  private lastHand = new THREE.Vector3(); private lastSide: 'l' | 'r' = 'r'
+  private gripW = 0; private tJump = 0; private handW = 0; private ikS = new THREE.Vector3(); private ikT = new THREE.Vector3(); private ikP = new THREE.Vector3(); private ikE = new THREE.Vector3(); private ikD = new THREE.Vector3()
   private target(name: string, t: number, dt: number, k = 9) { this.w.set(name, damp(this.w.get(name) ?? 0, t, k, dt)); return this.w.get(name)! }
 
   apply(f: AvatarFrame) {
@@ -251,13 +252,16 @@ export class SkinnedHuman implements Rig {
     this.tCrouch = damp(this.tCrouch, post === 'crouch' ? 1 : 0, 7, dt)
     const perch = post === 'perch' ? 1 : 0
     const seated = clamp(this.tSit + perch, 0, 1) // chair-sit pose is the base of both
-    const land = (1 - swim) * (1 - seated) * (1 - this.tLie) * (1 - this.tCrouch)
+    // a jump takes over the legs: take-off, the loop while in the air, then the landing
+    const j = f.jump, hang = clamp(f.hang ?? 0, 0, 1)
+    this.tJump = damp(this.tJump, j ? 1 : 0, j ? 18 : 10, dt)
+    const land = (1 - swim) * (1 - seated) * (1 - this.tLie) * (1 - this.tCrouch) * (1 - this.tJump) * (1 - hang)
 
     // --- locomotion: stride-matched cycle shared by walk / jog / sprint so blends stay foot-to-foot
     const bLo = this.blendLo, bHi = this.blendHi, wWalk = sstep(0.06, 0.5, s) * (1 - sstep(bLo, bHi, s)), stW = this.walkStride
     const wJog = sstep(bLo, bHi, s) * (1 - sstep(5.2, 6.6, s))
     const wSpr = sstep(5.2, 6.6, s)
-    const rate = (wWalk * clamp(s / stW, 0.3, 1.55) + wJog * clamp(s / this.jogStride, 0.55, 1.2) + wSpr * (s / STRIDE.sprint)) / Math.max(1e-3, wWalk + wJog + wSpr)
+    const rate = (wWalk * clamp(s / stW, 0.3, 1.9) + wJog * clamp(s / this.jogStride, 0.55, 1.2) + wSpr * (s / STRIDE.sprint)) / Math.max(1e-3, wWalk + wJog + wSpr)
     if (moving) this.cycle = (this.cycle + rev * rate * dt + 1) % 1
     const idleT = this.clock
     const cl = (n: string) => this.acts.get(n)!.getClip().duration
@@ -275,6 +279,11 @@ export class SkinnedHuman implements Rig {
     // lying reuses the idle pose, rotated onto the ground below
     if (this.tLie > 0.01) this.setClip('Idle_Loop', Math.max(wI, this.tLie), idleT)
     const swI = this.target('Swim_Idle_Loop', swim * (1 - sstep(0.1, 0.6, s)), dt, 8), swF = this.target('Swim_Fwd_Loop', swim * sstep(0.1, 0.6, s), dt, 8)
+    if (this.tJump > 0.01) {
+      const jw = this.tJump * (1 - swim), st = j?.air && j.t < 0.22 ? 1 : 0, ld = j && !j.air ? 1 : 0
+      this.setClip('Jump_Start', jw * st, 0.12 + (j?.t ?? 0)); this.setClip('Jump_Loop', jw * (1 - st) * (1 - ld), this.clock); this.setClip('Jump_Land', jw * ld, 0.32 - (j?.land ?? 0))
+    }
+    if (hang > 0.01) this.setClip('Idle_Loop', Math.max(wI, hang), idleT) // hanging: the idle body, arms and legs posed below
     this.setClip('Swim_Idle_Loop', swI, this.clock); this.setClip('Swim_Fwd_Loop', swF, this.clock * clamp(s / STRIDE.swim, 0.5, 1.4) / cl('Swim_Fwd_Loop') * cl('Swim_Fwd_Loop'))
 
     this.mixer.update(0)
@@ -358,26 +367,38 @@ export class SkinnedHuman implements Rig {
         aim('upperarm_r', 'lowerarm_r', toWorld(0.3, -0.6, 0.75), k); aim('lowerarm_r', 'hand_r', toWorld(0.2, -0.7, 0.7), k)
         break
     }
-    // --- rowing: both hands hold the oar handles (two-bone arm IK to the grips, elbows down and out)
-    this.gripW = damp(this.gripW, f.grips && seated > 0.5 ? 1 : 0, 8, dt)
+    // two-bone arm IK to a world point, elbows down and out (rowing, the wheel, holds on a wall, a rope, a partner's hand)
+    const ik = (up: string, lo: string, hd: string, T: THREE.Vector3, side: number, w: number, poleUp = false) => {
+      const S = this.ikS.copy(B(up).getWorldPosition(this.tmpV)), E0 = B(lo).getWorldPosition(this.tmpV2), H0 = B(hd).getWorldPosition(this.tmpV3)
+      const l1 = S.distanceTo(E0), l2 = E0.distanceTo(H0), to = this.ikT.copy(T).sub(S)
+      let d = to.length(); if (d < 1e-3) return
+      to.multiplyScalar(1 / d); d = Math.min(d, (l1 + l2) * 0.995)
+      const a = (l1 * l1 - l2 * l2 + d * d) / (2 * d), h = Math.sqrt(Math.max(0, l1 * l1 - a * a))
+      const pole = toWorld(side * 0.55, poleUp ? 0.2 : -1, -0.25), pv = this.ikP.copy(pole).addScaledVector(to, -pole.dot(to)).normalize()
+      const el = this.ikE.copy(S).addScaledVector(to, a).addScaledVector(pv, h)
+      aim(up, lo, this.ikD.copy(el).sub(S), w)
+      const E1 = B(lo).getWorldPosition(this.tmpV2)
+      aim(lo, hd, this.ikD.copy(T).sub(E1), w)
+    }
+    // hanging on rock or a rope: knees bent toward the wall, one leg stepping up with the climb
+    const hang = clamp(f.hang ?? 0, 0, 1)
+    if (hang > 0.01) for (const [side, sx] of [['l', -1], ['r', 1]] as const) {
+      const step = 0.5 + 0.5 * Math.sin(f.phase * Math.PI * 2 + (sx > 0 ? Math.PI : 0))
+      aim(`thigh_${side}`, `calf_${side}`, toWorld(sx * 0.12, -0.75 + 0.45 * step, 0.45 + 0.25 * step), hang)
+      aim(`calf_${side}`, `foot_${side}`, toWorld(sx * 0.06, -1, 0.05 - 0.2 * step), hang)
+    }
+    // both hands on two grips: oars, the wheel, holds, a rope
+    this.gripW = damp(this.gripW, f.grips ? 1 : 0, f.hang ? 14 : 8, dt)
     if (this.gripW > 0.01 && f.grips) {
       const hl = B('hand_l').getWorldPosition(this.tmpV), dA = hl.distanceToSquared(f.grips[0]) + B('hand_r').getWorldPosition(this.tmpV2).distanceToSquared(f.grips[1])
       const dB = hl.distanceToSquared(f.grips[1]) + this.tmpV2.distanceToSquared(f.grips[0])
-      const gl = dA <= dB ? f.grips[0] : f.grips[1], gr = dA <= dB ? f.grips[1] : f.grips[0]
-      const ik = (up: string, lo: string, hd: string, T: THREE.Vector3, side: number) => {
-        const S = this.ikS.copy(B(up).getWorldPosition(this.tmpV)), E0 = B(lo).getWorldPosition(this.tmpV2), H0 = B(hd).getWorldPosition(this.tmpV3)
-        const l1 = S.distanceTo(E0), l2 = E0.distanceTo(H0), to = this.ikT.copy(T).sub(S)
-        let d = to.length(); if (d < 1e-3) return
-        to.multiplyScalar(1 / d); d = Math.min(d, (l1 + l2) * 0.995)
-        const a = (l1 * l1 - l2 * l2 + d * d) / (2 * d), h = Math.sqrt(Math.max(0, l1 * l1 - a * a))
-        const pole = toWorld(side * 0.55, -1, -0.25), pv = this.ikP.copy(pole).addScaledVector(to, -pole.dot(to)).normalize()
-        const el = this.ikE.copy(S).addScaledVector(to, a).addScaledVector(pv, h)
-        aim(up, lo, this.ikD.copy(el).sub(S), this.gripW)
-        const E1 = B(lo).getWorldPosition(this.tmpV2)
-        aim(lo, hd, this.ikD.copy(T).sub(E1), this.gripW)
-      }
-      ik('upperarm_l', 'lowerarm_l', 'hand_l', gl, -1); ik('upperarm_r', 'lowerarm_r', 'hand_r', gr, 1)
+      const gl = (f.hang ? true : dA <= dB) ? f.grips[0] : f.grips[1], gr = (f.hang ? true : dA <= dB) ? f.grips[1] : f.grips[0]
+      ik('upperarm_l', 'lowerarm_l', 'hand_l', gl, -1, this.gripW, !!f.hang); ik('upperarm_r', 'lowerarm_r', 'hand_r', gr, 1, this.gripW, !!f.hang)
     }
+    // one hand holding the partner's (or reaching down to pull them up)
+    this.handW = damp(this.handW, f.hand ? 1 : 0, 9, dt)
+    if (this.handW > 0.01 && f.hand) { this.lastHand.copy(f.hand.at); this.lastSide = f.hand.side }
+    if (this.handW > 0.01) { const sd = this.lastSide; ik(`upperarm_${sd}`, `lowerarm_${sd}`, `hand_${sd}`, this.lastHand, sd === 'l' ? -1 : 1, this.handW) }
     // --- flight: hovering, arms loose and low, elbows soft, one knee drawn up (arms held level read as a T-pose);
     // at speed the body lies flat, arms stretched ahead, legs trailing behind
     const fk = clamp(f.fly ?? 0, 0, 1), lean = clamp(this.root.rotation.x, 0, 1.5)

@@ -28,6 +28,12 @@ export interface AvatarFrame {
   fly?: number
   /** world positions of the two oar handles while this person is rowing (hands hold them) */
   grips?: [THREE.Vector3, THREE.Vector3] | null
+  /** a jump in progress: in the air (vertical speed, time since take-off), or the last moments of the landing (seconds left) */
+  jump?: { air: boolean; vy: number; t: number; land: number } | null
+  /** 0..1: hanging on a wall or a rope (the legs reach for the rock, the arms for grips) */
+  hang?: number
+  /** one hand reaching to a world point: holding the partner's hand, or reaching down to help them up */
+  hand?: { side: 'l' | 'r'; at: THREE.Vector3 } | null
   /** used by skinned rigs: frame time, posture, walking backwards, current emote */
   dt?: number; post?: Posture; rev?: boolean; emote?: { n: string; t: number; d: number } | null
 }
