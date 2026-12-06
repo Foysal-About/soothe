@@ -75,7 +75,7 @@ export class OrbitCamera {
     this.target.set(pos.x, pos.y + (posture === 'lie' ? 0.5 : 1.05) * cs + 0.55 * this.boost, pos.z)
     this.pivot.lerp(this.target, 1 - Math.exp(-dt * (9 - 4.5 * fly + 16 * this.boost))) // in flight the camera trails a little, which reads as speed
     const pp = Math.max(this.camPitch, -0.05), cy = Math.cos(pp), right = this.right.set(-Math.cos(this.camYaw), 0, Math.sin(this.camYaw))
-    const d = this.dist * (posture === 'lie' ? 0.8 : 1) * (cs > 1 ? 1.1 : 1) * (1 + 0.3 * fly) * (1 + 0.75 * this.boost) * (1 - 0.4 * this.ik)
+    const d = this.dist * (posture === 'lie' ? 0.8 : 1) * (cs > 1 ? 1.1 : 1) * (1 + 0.3 * fly) * (1 + 0.75 * this.boost) * (1 - 0.45 * this.ik)
     const o = this.o.copy(this.pivot).addScaledVector(right, -0.45 * cs * (1 - this.boost))
     const u = this.u.set(-Math.sin(this.camYaw) * cy, Math.sin(pp), -Math.cos(this.camYaw) * cy) // from the pivot back toward the camera
     const want = Math.max(1.0, Math.min(d, boomReach(o, u, d, this.col) - 0.3))
