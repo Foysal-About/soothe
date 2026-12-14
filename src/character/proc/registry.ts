@@ -14,7 +14,7 @@ export const CHARACTERS: CharCard[] = [
   { id: 'bf', name: 'Him', blurb: 'The original: a long brown coat and an easy stride.', role: 'bf', kind: 'glb', swatch: ['#7a4a2c', '#c9a56b'] },
   { id: 'gf', name: 'Her', blurb: 'The original: a monogram dress and long waves.', role: 'gf', kind: 'glb', swatch: ['#4a2c1b', '#b88b4a'] },
   { id: 'cb', name: 'Pip', blurb: 'Fluffy hair, an oat hoodie and big kind eyes.', role: 'bf', kind: 'proc', swatch: ['#e8dac3', '#506a8c'] },
-  { id: 'cg', name: 'Fern', blurb: 'Long hair, a rose knit and a hair clip.', role: 'gf', kind: 'proc', swatch: ['#d9a5a0', '#f1e6d6'] },
+  { id: 'cg', name: 'Prom', blurb: 'Long hair, a rose knit and a hair clip.', role: 'gf', kind: 'proc', swatch: ['#d9a5a0', '#f1e6d6'] },
 ]
 export const CHAR_IDS = IDS
 export const defaultChar = (role: Role): CharId => role

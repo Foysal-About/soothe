@@ -3,7 +3,7 @@ import { blushTex, irisTex } from './materials'
 import { ellipsoid, limb, merge, place, rng, tintGeo } from './shapes'
 
 /**
- * The puppy companion, built the same way as Pip and Fern: soft rounded shapes merged per material, colours painted on the
+ * The puppy companion, built the same way as Pip and Prom: soft rounded shapes merged per material, colours painted on the
  * vertices root-to-tip (like their hair), eyes with the same iris texture and lids, blush quads, per-rig materials (the
  * partner's ghost fade edits them) and no files. It knows nothing about the brain: `apply(PuppyFrame)` poses it from a few
  * weights (sit, lie, sleep ...) plus speed and distance walked. Legs are two-bone IK on stride-matched foot placement.

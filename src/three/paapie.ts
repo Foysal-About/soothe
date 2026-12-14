@@ -26,7 +26,7 @@ export interface Ctx {
 /**
  * Paapie. One screen (the authority: the first partner, or you when alone) runs the brain and tells the other the few
  * things it needs (position, heading, what it is doing, whether it is following). The other screen animates the same dog.
- * The body is a `Puppy` (src/character/proc/Puppy.ts), built like Pip and Fern; this class only decides what it is doing
+ * The body is a `Puppy` (src/character/proc/Puppy.ts), built like Pip and Prom; this class only decides what it is doing
  * and hands the animation a few weights each frame.
  */
 export class Paapie {
