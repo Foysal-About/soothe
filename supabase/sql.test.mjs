@@ -105,22 +105,16 @@ test('leaving, and code format', async () => {
   for (let i = 0; i < 200; i++) assert.match((await db.query('select public.new_world_code() c')).rows[0].c, /^[0-9]{3}$/)
 })
 
-test('prom and joy always share one world, and can not leave it', async () => {
-  const couple = (email, pw) => db.query(`insert into auth.users (email, encrypted_password, raw_user_meta_data) values ($1, extensions.crypt($2, extensions.gen_salt('bf')), '{}') returning id`, [email, pw])
-  await bad(user('prom@players.soothe.app', 'Prom'), /reserved/)             // no password at all
-  await bad(couple('prom@players.soothe.app', 'soothe-couple:99'), /reserved/) // someone else trying to claim the ID
-  const P = (await couple('prom@players.soothe.app', 'soothe-couple:14')).rows[0].id, J = (await couple('joy@players.soothe.app', 'soothe-couple:25')).rows[0].id, X = await user('xan@x.io', 'Xan')
-  const wp = await rpc(P, 'my_world')
-  assert.equal(wp.code, 'SOOTHE-PRMJOY')
-  assert.match((await rpc(X, 'join_world', 'SOOTHE-PRMJOY')).error, /couldn't open/, 'nobody else can join it')
-  const wj = await rpc(J, 'my_world')
-  assert.equal(wj.id, wp.id); assert.equal(wj.members.length, 2)
-  await bad(rpc(P, 'leave_world'), /always share/)
-  await bad(rpc(J, 'join_world', code), /already part/)
-  await bad(rpc(P, 'set_role', 'bf', look('bf')), /already chosen/) // roles are fixed: prom is gf, joy is bf
+test('prom and joy are ordinary players; saved progress is clamped', async () => {
+  const P = await user('prom@players.soothe.app', 'Prom'), J = await user('joy@players.soothe.app', 'Joy')
+  const w = await rpc(P, 'create_world'); assert.match(w.code, /^[0-9]{3}$/)
+  assert.equal((await rpc(J, 'join_world', w.code)).members.length, 2)
+  await rpc(P, 'set_role', 'gf', look('gf'))
   await rpc(P, 'save_state', { x: 5, y: 1, z: 6, yaw: 0, po: 'stand', kb: 37, ke: 2 })
-  const again = await rpc(P, 'my_world'), st = again.members.find((m) => m.role === 'gf').last_state
-  assert.equal(again.my_role, 'gf', 'role kept'); assert.equal(st.x, 5, 'position kept'); assert.equal(st.kb, 37, 'climb kept'); assert.equal(st.ke, 2)
+  const st = (await rpc(P, 'my_world')).members.find((m) => m.role === 'gf').last_state
+  assert.equal(st.x, 5, 'position kept'); assert.equal(st.kb, 37, 'climb kept'); assert.equal(st.ke, 2)
   await rpc(P, 'save_state', { x: 5, y: 1, z: 6, yaw: 0, po: 'stand', kb: '1; drop', ke: -3 })
-  assert.deepEqual([(await rpc(P, 'my_world')).members.find((m) => m.role === 'gf').last_state.kb, (await rpc(P, 'my_world')).members.find((m) => m.role === 'gf').last_state.ke], [0, 0], 'junk progress dropped')
+  const s2 = (await rpc(P, 'my_world')).members.find((m) => m.role === 'gf').last_state
+  assert.deepEqual([s2.kb, s2.ke], [0, 0], 'junk progress dropped')
+  assert.equal(await rpc(J, 'leave_world'), null, 'no role yet: may leave')
 })

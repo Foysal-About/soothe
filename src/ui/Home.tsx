@@ -27,7 +27,6 @@ export function Home({ me, onMe, ready, error, onPlay, onAccount, onPanel }: Pro
   const [pick, setPick] = useState<'momo' | CharId>(() => { const r = w?.myRole ?? (partner?.role === 'bf' ? 'gf' : 'bf'), s = savedChar(); return s && charCard(s).role === r ? s : r })
   const role: Role | 'momo' = pick === 'momo' ? 'momo' : charCard(pick).role
   const [code, setCode] = useState(''); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false); const [copied, setCopied] = useState(false)
-  const couple = /^(prom|joy)(@|$)/i.test(me?.user.name ?? '') // their character is fixed by the server
   const [gc, setGc] = useState<'momo' | CharId>('momo')
 
   // notice the partner joining or taking a role while this screen is open
@@ -63,7 +62,7 @@ export function Home({ me, onMe, ready, error, onPlay, onAccount, onPanel }: Pro
               <div className="grid grid-cols-3 gap-2">
                 {GUEST.map(([id, n]) => {
                   const r = id === 'momo' ? 'momo' : charCard(id).role, taken = partner?.role === r
-                  return <button key={id} aria-pressed={pick === id} disabled={busy || taken || (couple && r !== w?.myRole)} onClick={() => setPick(id)} className="chip !min-h-14 !text-base disabled:cursor-default [&:disabled:not([aria-pressed=true])]:opacity-40">
+                  return <button key={id} aria-pressed={pick === id} disabled={busy || taken} onClick={() => setPick(id)} className="chip !min-h-14 !text-base disabled:cursor-default [&:disabled:not([aria-pressed=true])]:opacity-40">
                     {n}{taken ? ' · taken' : ''}
                   </button>
                 })}
