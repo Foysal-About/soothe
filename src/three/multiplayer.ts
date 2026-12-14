@@ -37,13 +37,13 @@ export class RemotePlayer {
   pos = new THREE.Vector3(); yaw = 0
   private buf: { t: number; x: number; y: number; z: number; yaw: number }[] = []
   private pose: Pose = clone(POSTURES.stand); private vel = zeroPose(); private target: Pose = clone(POSTURES.stand)
-  private tgt = { po: 'stand' as NetState['po'], em: null as string | null, ed: 0, ei: -1, br: 0, sp: 0, run: 0, sg: 0, sa: 0, sv: 0, bt: 0, bp: 0, bv: 0, bd: 1, fl: 0, bl: 0, ct: 0 }
+  private tgt = { po: 'stand' as NetState['po'], em: null as string | null, ed: 0, ei: -1, br: 0, sp: 0, run: 0, sg: 0, sa: 0, sv: 0, bt: 0, bp: 0, bv: 0, bd: 1, fl: 0, bl: 0, ct: 0, yt: 0 }
   private emoteT = 99
   private walkW = 0; private phase = 0; private t = Math.random() * 10; private blink = new Blink()
   private label!: THREE.Sprite; private last = new THREE.Vector3()
   private breath = 0; private gs = 0; private rev = false
   /** what they are doing on the mountain (see adventure.ts) */
-  adv = { am: 0, aq: 0, hh: 0, ac: 0, rd: 0 }
+  adv = { am: 0, aq: 0, hh: 0, dg: 0, ac: 0, rd: 0 }
   get speed() { return this.gs }
   private swimming = false; private swimW = 0; private swimCycle = 0; private swimSpeed = 0; private ripT = 0
 
@@ -54,7 +54,9 @@ export class RemotePlayer {
   /** 0 not in the car, 1 at the wheel, 2 beside the driver */
   get carSeat() { return this.tgt.ct > 0 && this.status === 'online' ? this.tgt.ct : 0 }
   /** sitting on something with no state of its own (a bench): the sent position already is the seat */
-  get perched() { return this.tgt.po === 'perch' && !this.tgt.sg && !this.tgt.bt && !this.tgt.ct && this.status === 'online' }
+  /** 0 not on the tandem, 1 in front, 2 behind */
+  get bikeSeat() { return this.tgt.yt > 0 && this.status === 'online' ? this.tgt.yt : 0 }
+  get perched() { return this.tgt.po === 'perch' && !this.tgt.sg && !this.tgt.bt && !this.tgt.ct && !this.tgt.yt && this.status === 'online' }
   private prevYaw = 0; private turnLean = 0; private speedLean = 0
   private tilt = 0; private flyW = 0; private tmpV = new THREE.Vector3()
   private game: Game
@@ -102,25 +104,26 @@ export class RemotePlayer {
     else this.buf.push({ t: now, x: s.x, y: s.y, z: s.z, yaw: s.yaw })
     while (this.buf.length > 30) this.buf.shift()
     if (s.ei !== this.tgt.ei) { this.emoteT = 0 }
-    Object.assign(this.tgt, { po: s.po, em: s.em, ed: s.ed, ei: s.ei, br: s.br, sp: s.sp, run: s.run, sg: s.sg, sa: s.sa, sv: s.sv, bt: s.bt, bp: s.bp, bv: s.bv, bd: s.bd, fl: s.fl ?? 0, bl: s.bl ?? 0, ct: s.ct ?? 0 })
+    Object.assign(this.tgt, { po: s.po, em: s.em, ed: s.ed, ei: s.ei, br: s.br, sp: s.sp, run: s.run, sg: s.sg, sa: s.sa, sv: s.sv, bt: s.bt, bp: s.bp, bv: s.bv, bd: s.bd, fl: s.fl ?? 0, bl: s.bl ?? 0, ct: s.ct ?? 0, yt: s.yt ?? 0 })
     if (s.cx !== undefined && s.cz !== undefined && !this.game.driving) { // whoever runs the car says where it is
       this.game.car.receive({ x: s.cx, z: s.cz, yaw: s.cw ?? 0, v: s.cv ?? 0, steer: s.cs ?? 0, brake: s.cb ?? 0 })
       if (this.game.carOwner !== 'me' || s.ct === 1) this.game.carOwner = 'remote'
     }
+    if (s.yx !== undefined && s.yz !== undefined && !this.game.pedaling) { // whoever rode in front last says where the tandem is
+      this.game.bike.receive({ x: s.yx, z: s.yz, yaw: s.yw ?? 0, v: s.yv ?? 0, steer: s.ys ?? 0 })
+      if (this.game.bikeOwner !== 'me' || s.yt === 1) this.game.bikeOwner = 'remote'
+    }
     if (s.cid && s.cid !== (this.cid ?? defaultChar(this.member.role ?? 'gf'))) { this.cid = s.cid; this.build(); this.applyStatus() } // they changed character: swap the body, keep everything else
     if (s.jc) this.game.hollow.merge(s.jc)
-    this.adv = { am: s.am ?? 0, aq: s.aq ?? 0, hh: s.hh ?? 0, ac: s.ac ?? 0, rd: s.rd ?? 0 }
+    this.adv = { am: s.am ?? 0, aq: s.aq ?? 0, hh: s.hh ?? 0, dg: s.dg ?? 0, ac: s.ac ?? 0, rd: s.rd ?? 0 }
     this.member.state = s
   }
 
   setStatus(s: Presence) { this.status = s; this.member.status = s; this.applyStatus() }
   private applyStatus() {
-    const away = this.status === 'offline' || this.status === 'reconnecting'
-    this.rig.root.traverse((o) => {
-      const m = (o as THREE.Mesh).material as THREE.Material | undefined
-      if (m && !(o as THREE.Sprite).isSprite) { m.transparent = away; m.opacity = away ? 0.42 : 1; m.needsUpdate = true }
-    })
-    this.setLabel(this.status === 'reconnecting' ? `${this.member.display} · reconnecting` : away ? `${this.member.display} · away` : this.member.display)
+    // away or not, the body stays solid (a see-through body showed its inner layers); the top pill says where they are
+    const n = this.member.display
+    this.setLabel(n.charAt(0).toUpperCase() + n.slice(1))
   }
 
   update(dt: number) {
@@ -146,16 +149,17 @@ export class RemotePlayer {
     // the boat works the same way: the lower bench rows, the other screen follows where it says the boat is
     const myBench = ctl.inBoat ? ctl.seat : null
     if (inBoat && (!myBench || this.tgt.bt - 1 < myBench.slot)) boat.follow(this.tgt.bp, this.tgt.bv, this.tgt.bd, dt, this.tgt.bl)
-    const car = this.game.car, inCar = this.carSeat > 0
-    const flying = this.tgt.fl === 1 && !seated && !inBoat && !inCar && !this.perched && this.status === 'online'
-    if (inCar) { car.rootPos(this.carSeat - 1, this.rig.legLen / 2, this.tmpV); this.pos.copy(this.tmpV); this.yaw = car.yaw; this.tilt = car.angle }
+    const car = this.game.car, inCar = this.carSeat > 0, bike = this.game.bike, onBike = this.bikeSeat > 0
+    const flying = this.tgt.fl === 1 && !seated && !inBoat && !inCar && !onBike && !this.perched && this.status === 'online'
+    if (onBike) { bike.rootPos(this.bikeSeat - 1, this.rig.legLen / 2, this.tmpV); this.pos.copy(this.tmpV); this.yaw = bike.yaw; this.tilt = bike.angle }
+    else if (inCar) { car.rootPos(this.carSeat - 1, this.rig.legLen / 2, this.tmpV); this.pos.copy(this.tmpV); this.yaw = car.yaw; this.tilt = car.angle }
     else if (seated) { sw.rootPos(this.tgt.sg - 1, this.rig.legLen / 2, this.tmpV); this.pos.copy(this.tmpV); this.yaw = sw.yaw; this.tilt = sw.angle }
     else if (inBoat) { boat.rootPos(this.tgt.bt - 1, this.rig.legLen / 2, this.tmpV); this.pos.copy(this.tmpV); this.yaw = boat.yaw; this.tilt = boat.angle }
     else if (flying) this.tilt += (Math.min(1.4, 0.3 + 1.0 * Math.min(1, this.tgt.sp / 9)) - this.tilt) * (1 - Math.exp(-dt * 5))
     else this.tilt *= Math.exp(-dt * 8)
     this.flyW += ((flying ? 1 : 0) - this.flyW) * (1 - Math.exp(-dt * 3.5)); if (this.flyW < 0.003) this.flyW = 0
-    const mtn = this.adv.am > 0 && this.status === 'online' && !seated && !inBoat && !inCar
-    const sitting = seated || inBoat || inCar || this.perched
+    const mtn = this.adv.am > 0 && this.status === 'online' && !seated && !inBoat && !inCar && !onBike
+    const sitting = seated || inBoat || inCar || onBike || this.perched
     if (!sitting && !mtn) this.pos.y = this.pos.y * 0.5 + Math.max(this.pos.y, groundY(this.pos.x, this.pos.z)) * 0.5 // never sink into the hills
     const sp0 = Math.hypot(this.pos.x - this.last.x, this.pos.z - this.last.z) / Math.max(dt, 1e-4)
     this.rev = (this.pos.x - this.last.x) * Math.sin(this.yaw) + (this.pos.z - this.last.z) * Math.cos(this.yaw) < -1e-4 && sp0 > 0.3; this.last.copy(this.pos)
@@ -198,7 +202,7 @@ export class RemotePlayer {
     const fr: AvatarFrame = {
       p: this.pose, walkW: this.walkW, phase: this.phase, run: this.walkW * run, speed: flying ? 0 : this.gs, swim: this.swimW, swimCycle: this.swimCycle, swimSpeed: this.swimSpeed, t: this.t, blink: this.blink.value,
       idleBreath: Math.sin(this.t * (this.breath > 0 ? 0.6 : 1.7)) * 0.5 + 0.5,
-      lookYaw: 0, lookPitch: 0, turnLean: this.turnLean, speedLean: this.speedLean, fly: this.flyW, grips: inCar && this.carSeat === 1 ? car.grips : inBoat && (!myBench || this.tgt.bt - 1 < myBench.slot) ? boat.grips : null,
+      lookYaw: 0, lookPitch: 0, turnLean: this.turnLean, speedLean: this.speedLean, fly: this.flyW, grips: onBike ? (this.bikeSeat === 1 ? bike.grips : bike.backGrips) : inCar && this.carSeat === 1 ? car.grips : inBoat && (!myBench || this.tgt.bt - 1 < myBench.slot) ? boat.grips : null,
       dt, post, rev: this.rev, emote: this.tgt.em && this.emoteT < this.tgt.ed ? { n: this.tgt.em, t: this.emoteT, d: this.tgt.ed } : null,
     }
     this.game.adventure?.remoteFrame(this, fr)
@@ -254,6 +258,10 @@ export class Multiplayer {
     if (n === 'heart') this.game.spawnHeart(hp)
     else if (n === 'wave') this.onNote?.(`${this.name} waves at you`)
     else if (n === 'hug') { this.game.spawnHeart(hp); if (Math.hypot(this.game.ctl.pos.x - r.pos.x, this.game.ctl.pos.z - r.pos.z) < 7) this.game.ctl.hugBack(d.x ?? r.pos.x, d.z ?? r.pos.z); this.onNote?.(`${this.name} gave you a hug`) }
+    else if (n === 'smooch') { // they leaned in for a kiss: turn to them and kiss back if close
+      if (Math.hypot(this.game.ctl.pos.x - r.pos.x, this.game.ctl.pos.z - r.pos.z) < 2.5) this.game.ctl.smoochBack(r.pos.x, r.pos.z)
+      this.game.spawnHeart(hp); this.onNote?.(`${this.name} kissed you`)
+    }
     else if (n === 'breathe') { this.game.ctl.startBreath(); this.onNote?.(`Breathing with ${this.name}`) }
     else if (n === 'push') { const me = this.game.ctl.onSwing ? this.game.ctl.seat : null; if (me && (!r.seated || me.slot < r.seatSlot)) this.game.swing.push(0.9); this.onNote?.(`${this.name} gave the swing a push`) }
     else if (n === 'sunset') { setSettings({ sky: 'sunset' }); this.onNote?.(`${this.name} is watching the sunset`) }
@@ -270,6 +278,7 @@ export class Multiplayer {
       this.onNote?.(`${this.name} gave you a flower`)
     }
     else if (n === 'boost' || n === 'rope' || n === 'photo') this.game.adventure?.onEvent(n, d)
+    else if (n === 'bell') { if (Math.hypot(this.game.ctl.pos.x - r.pos.x, this.game.ctl.pos.z - r.pos.z) < 40) sound.chime('bell') }
     else if (n === 'horn') { const far = Math.hypot(this.game.camera.position.x - r.pos.x, this.game.camera.position.z - r.pos.z); sound.horn(Math.max(0.15, 1 - far / 90)) }
     else if (n === 'snooze') this.game.paapie.snooze()
     else if (n === 'pet') { this.game.paapie.pet(2.6); this.game.spawnHeart(this.game.paapie.headPos()) }
@@ -294,15 +303,22 @@ export class Multiplayer {
     if (this.net.status !== 'online') return // never overwrite the saved position before the server has said hello
     const c = this.game.ctl
     this.sendAcc += dt
-    const sg = c.onSwing ? c.seat!.slot + 1 : 0, bt = c.inBoat ? c.seat!.slot + 1 : 0, b = this.game.boat, ct = c.inCar ? c.seat!.slot + 1 : 0, car = this.game.car
-    const key = `${sg}|${bt}|${ct}|${this.game.adventure?.mode ?? 0}|${this.game.adventure?.hh ? 1 : 0}|${this.game.adventure?.ac ?? 0}|${c.flying ? 1 : 0}|${c.posture}|${c.emote?.n ?? ''}|${c.emoteSeq}|${c.breathing ? 1 : 0}`
+    const sg = c.onSwing ? c.seat!.slot + 1 : 0, bt = c.inBoat ? c.seat!.slot + 1 : 0, b = this.game.boat, ct = c.inCar ? c.seat!.slot + 1 : 0, car = this.game.car, yt = c.onBike ? c.seat!.slot + 1 : 0
+    const key = `${sg}|${bt}|${ct}|${yt}|${this.game.adventure?.mode ?? 0}|${this.game.adventure?.hh ? 1 : 0}|${this.game.adventure?.dg ? 1 : 0}|${this.game.adventure?.ac ?? 0}|${c.flying ? 1 : 0}|${c.posture}|${c.emote?.n ?? ''}|${c.emoteSeq}|${c.breathing ? 1 : 0}`
     if (this.sendAcc >= 1 / 15 || key !== this.lastKey) { // 15 Hz, plus instantly on any posture/emote change
       this.sendAcc = 0; this.lastKey = key
-      this.net.send({ t: 's', s: { x: c.pos.x, y: c.pos.y, z: c.pos.z, yaw: c.yaw, sp: c.speed, run: c.run, po: c.posture, em: c.emote?.n ?? null, ed: c.emote?.d ?? 0, ei: c.emoteSeq, br: c.breathing ? 1 : 0, sg, sa: sg ? c.swing!.angle : 0, sv: sg ? c.swing!.vel : 0, bt, bp: b.p, bv: b.v, bd: b.dir, bl: b.lat, fl: c.flying ? 1 : 0, ...(this.game.charId ? { cid: this.game.charId } : {}), ...this.carFields(ct, car), ...(this.game.hollow.mask ? { jc: this.game.hollow.mask } : {}), ...this.game.adventure?.payload(), ...this.game.paapie.payload(performance.now() / 1000) } })
+      this.net.send({ t: 's', s: { x: c.pos.x, y: c.pos.y, z: c.pos.z, yaw: c.yaw, sp: c.speed, run: c.run, po: c.posture, em: c.emote?.n ?? null, ed: c.emote?.d ?? 0, ei: c.emoteSeq, br: c.breathing ? 1 : 0, sg, sa: sg ? c.swing!.angle : 0, sv: sg ? c.swing!.vel : 0, bt, bp: b.p, bv: b.v, bd: b.dir, bl: b.lat, fl: c.flying ? 1 : 0, ...(this.game.charId ? { cid: this.game.charId } : {}), ...this.carFields(ct, car), ...this.bikeFields(yt), ...(this.game.hollow.mask ? { jc: this.game.hollow.mask } : {}), ...this.game.adventure?.payload(), ...this.game.paapie.payload(performance.now() / 1000) } })
     }
   }
 
   private carTick = 0
+  /** the tandem, like the car: only from whoever runs it, every message while pedalling, once a second parked */
+  private bikeTick = 0
+  private bikeFields(yt: number) {
+    const k = this.game.bike
+    if (this.game.bikeOwner !== 'me' || !(this.game.pedaling || this.bikeTick++ % 15 === 0)) return yt ? { yt } : {}
+    return { ...(yt ? { yt } : {}), yx: k.x, yz: k.z, yw: k.yaw, yv: k.v, ys: k.steer }
+  }
   /** the car goes out only from whoever runs it: every message while it is being driven, once a second while it is parked */
   private carFields(ct: number, car: Game['car']) {
     if (this.game.carOwner !== 'me') return ct ? { ct } : {}
@@ -320,6 +336,15 @@ export class Multiplayer {
     if (this.status !== 'online') { this.onNote?.(`${this.name} isn't here right now. A heart will have to do.`); return this.game.ctl.sendHeart() }
     this.game.ctl.hugTo(p.x, p.z, () => this.emit('hug', { x: this.game.ctl.pos.x, z: this.game.ctl.pos.z }))
   }
+  /** walk up face to face and kiss */
+  smooch() {
+    const p = this.partnerPos(); if (!p) return
+    if (this.status !== 'online') { this.onNote?.(`${this.name} isn't here right now. Blow a kiss instead.`); return this.kiss() }
+    this.game.ctl.smoochTo(p.x, p.z, () => this.emit('smooch', { x: this.game.ctl.pos.x, z: this.game.ctl.pos.z }))
+  }
+  /** take their hand, offer yours, or let go */
+  hand() { this.game.hand() }
+  drag() { this.game.adventure?.drag() }
   goTo() { const p = this.partnerPos(); if (p) this.game.ctl.goToPartner(p.x, p.z) }
   sitBeside() { const r = this.remote; if (r) this.game.ctl.sitBeside(r.pos.x, r.pos.z, r.yaw) }
   breathe() { const c = this.game.ctl; const was = c.breathing; c.breathe(); if (!was) this.emit('breathe') }

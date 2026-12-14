@@ -14,6 +14,7 @@ import { buildWater } from './water'
 import { Swing } from './swing'
 import { Boat } from './boat'
 import { Car, carEnvironment } from './car'
+import { Bike } from './bike'
 import { buildWorldProps } from './world'
 import { Flock } from './sheep'
 import { Bench, buildGarden, buildTulipPatches } from './garden'
@@ -56,6 +57,9 @@ export class Game {
   readonly car = new Car()
   /** who simulates the car and sends where it is: whoever drove it last (nobody until someone does) */
   carOwner: 'me' | 'remote' | 'none' = 'none'
+  /** the tandem beside the cottage, run the same way as the car: whoever rode in front last */
+  readonly bike = new Bike()
+  bikeOwner: 'me' | 'remote' | 'none' = 'none'
   private camBoost = 0; private lastLook = 0; private fovX = 0; private baseFov = 58
   readonly flock = new Flock()
   readonly picnic = new Picnic()
@@ -129,7 +133,8 @@ export class Game {
     // the real plant models arrive a moment later and replace the low-poly stand-ins near the player
     loadNature().then((A) => { if (!this.disposed) this.veg.nature = buildNature(this.veg, A, q, mobile) }).catch((e) => console.warn('nature models failed to load', e))
     this.water = buildWater(SUN_DIR, HORIZON, ZENITH, FOG); this.scene.add(this.water.group)
-    this.scene.add(buildWorldProps(mobile).group, this.car.group, this.car.effects)
+    this.scene.add(buildWorldProps(mobile).group, this.car.group, this.car.effects, this.bike.group)
+    this.bike.onBump = (s) => sound.thump(s * 0.6)
     this.car.setEnvironment(carEnvironment(this.renderer, SUN_DIR))
     this.car.onSplash = (x, z, s) => this.water.ripple(x, z, s)
     this.car.onBump = (s) => sound.thump(s)
@@ -164,7 +169,7 @@ export class Game {
     }
      this.veg.flowerSpots.push(...this.cottage.spots)
     const tulips = buildTulipPatches(q, this.veg.solids); this.scene.add(tulips.group); this.veg.flowerSpots.push(...tulips.spots) // and the wild tulips
-    this.ctl.solids = [...this.veg.solids, ...this.hollow.solids, this.swing.solid, ...garden.solids, ...this.benches.flatMap((b) => b.solids), ...this.cottage.solids]; this.paapie.solids = this.ctl.solids; this.paapie.onHeart = (p) => this.ambient.spawnHeart(p); this.ctl.swing = this.swing; this.ctl.boat = this.boat; this.ctl.car = this.car; this.car.solids = this.ctl.solids; this.parkCar(); this.ctl.bigTrees = this.veg.bigTrees
+    this.ctl.solids = [...this.veg.solids, ...this.hollow.solids, this.swing.solid, ...garden.solids, ...this.benches.flatMap((b) => b.solids), ...this.cottage.solids]; this.paapie.solids = this.ctl.solids; this.paapie.onHeart = (p) => this.ambient.spawnHeart(p); this.ctl.swing = this.swing; this.ctl.boat = this.boat; this.ctl.car = this.car; this.car.solids = this.ctl.solids; this.parkCar(); this.ctl.bike = this.bike; this.bike.solids = this.ctl.solids; this.parkBike(); this.ctl.bigTrees = this.veg.bigTrees
     this.ctl.ev = { ...ev, step: (side, power, wet) => sound.step(wet ? 'water' : 'grass', side, power, 0), splash: (x, z) => { this.water.ripple(x, z, 1.8); setTimeout(() => this.water.ripple(x, z, 1.2), 160) }, ripple: (x, z, s) => { this.water.ripple(x, z, s); ev.ripple?.(x, z, s) }, heart: (p) => { this.spawnHeart(p); ev.heart?.(p) } }
 
     this.boat.onWake = (x, z, s) => this.water.ripple(x, z, s)
@@ -174,7 +179,7 @@ export class Game {
     }
 
     this.ctl.inCorridor = inRidge; this.ctl.noFly = (x, z) => inRidge(x, z)
-    this.input = new Input(canvas, { rotate: (dx, dy) => { this.lastLook = performance.now(); this.cam.rotate(dx, dy) }, horn: () => this.horn(), zoom: (dy) => this.cam.zoom(dy), click: (e) => this.click(e), wave: () => this.interact(), fly: () => this.toggleFlight(), jump: () => this.jump(), hand: () => this.hand() })
+    this.input = new Input(canvas, { rotate: (dx, dy) => { this.lastLook = performance.now(); this.cam.rotate(dx, dy) }, horn: () => this.horn(), zoom: (dy) => this.cam.zoom(dy), click: (e) => this.click(e), wave: () => this.interact(), fly: () => this.toggleFlight(), jump: () => this.jump(), hand: () => this.hand(), drag: () => this.adventure?.drag() })
     this.unsub = onSettings(() => { const s = getSettings(); if (s.quality !== this.qual) this.applyQuality(); this.atmo.set(s.sky, s.rain) })
     this.ro.observe(canvas)
     this.applyQuality()
@@ -185,7 +190,7 @@ export class Game {
   private click(e: PointerEvent) {
     const r = this.canvas.getBoundingClientRect()
     this.ray.setFromCamera(this.ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), this.camera)
-    if (this.ctl.inCar) { if (e.pointerType === 'mouse' && !this.input.locked) this.canvas.requestPointerLock?.(); return }
+    if (this.ctl.inCar || this.ctl.onBike) { if (e.pointerType === 'mouse' && !this.input.locked) this.canvas.requestPointerLock?.(); return }
     if (this.ray.intersectObject(this.avatar.root, true).length) return this.ctl.tap()
     // march along the ray to find where the tap meets the ground
     for (let d = 2; d < 120; d += 0.6) {
@@ -207,7 +212,7 @@ export class Game {
   reset() {
     this.mp?.dispose(); this.mp = null; this.picnic.clear(); this.hollow.reset(); this.adventure = new Adventure(this); this.ctl.held = null
     this.ball.hide(); this.aim.on = false; this.throwing = false; this.aimRing.visible = this.aimDots.visible = false; this.paapie.setAuthority(true)
-    this.charId = null; this.setRig(new Avatar()); this.teleport(0, 0, 2.1); this.car.v = 0; this.carOwner = 'none'; this.parkCar(); sound.engine(0, 0, 0, 0)
+    this.charId = null; this.setRig(new Avatar()); this.teleport(0, 0, 2.1); this.car.v = 0; this.carOwner = 'none'; this.parkCar(); this.bikeOwner = 'none'; this.parkBike(); sound.engine(0, 0, 0, 0)
     this.ctl.quiet = false; this.mySlot = 0
     this.input.hold(true)
     if (document.pointerLockElement) document.exitPointerLock()
@@ -239,7 +244,7 @@ export class Game {
   /** place the player instantly (used to restore the saved position) */
   /** wings on or off (the F key and the wing button) */
   toggleFlight() {
-    if (!this.input.active || this.rowing || this.ctl.inCar) return
+    if (!this.input.active || this.rowing || this.ctl.inCar || this.ctl.onBike) return
     this.ctl.toggleFlight()
   }
   /** the mountain's meshes, fetched the first time anyone gets near (the analytic land is already in the main bundle) */
@@ -375,7 +380,23 @@ export class Game {
   }
   get driving() { return this.ctl.inCar && this.ctl.seat!.slot === 0 }
   toggleLights() { this.car.lights = !this.car.lights }
+  /* ---- the tandem ---- */
+  /** leaning on the cottage's sunny side, beside the porch, pointing at the path */
+  parkBike() { const p = cottageWorld(4.4, 1.6); this.bike.place(p.x, p.z, COTTAGE.yaw) }
+  bikeNear() { return !this.ctl.seat && this.bike.distTo(this.ctl.pos.x, this.ctl.pos.z) < 2.6 && this.ctl.posture === 'stand' }
+  /** the front seat if it is free, else the back one */
+  bikeBoard() {
+    const slot = this.mp?.remote?.bikeSeat === 1 ? 1 : 0
+    if (slot === 0) { this.bikeOwner = 'me'; this.bike.v = 0 }
+    this.ctl.boardBike(slot); this.mp?.sendNow()
+  }
+  bikeLeave() {
+    if (this.bike.speed > 1.5) { this.ctl.ev.message?.('Slow down first.'); return }
+    this.ctl.leaveSeat(); this.mp?.sendNow()
+  }
+  get pedaling() { return this.ctl.onBike && this.ctl.seat!.slot === 0 }
   horn() {
+    if (this.ctl.onBike) { sound.chime('bell'); this.mp?.emit('bell'); return }
     if (!this.ctl.inCar) return
     sound.horn(1); this.mp?.emit('horn')
   }
@@ -432,15 +453,24 @@ export class Game {
       this.car.update(dt, inCar ? { throttle: inp.y, steer: inp.x, handbrake: inp.lift > 0.5 } : null, this.carOwner !== 'remote')
       this.carSound()
     }
+    { // the tandem: same rules as the car
+      const r = this.mp?.remote
+      if (this.pedaling) this.bikeOwner = 'me'
+      else if (r?.bikeSeat === 1) this.bikeOwner = 'remote'
+      if (this.pedaling && r?.bikeSeat === 1 && this.mySlot === 1) { this.bikeOwner = 'remote'; this.ctl.leaveSeat(); this.ctl.ev.message?.('Someone got to the front first.') }
+      this.bike.duo = (this.ctl.onBike ? 1 : 0) + (r?.bikeSeat ? 1 : 0) === 2
+      this.bike.update(dt, this.pedaling ? { throttle: inp.y, steer: inp.x } : null, this.bikeOwner !== 'remote')
+    }
     this.mp?.update(dt)
     const rem = this.mp?.remote, rower = inBoat ? (this.rowing ? this.ctl.seat!.slot : rem?.boatSlot ?? 0) : rem?.inBoat ? rem.boatSlot : 0
     this.boat.rowSlot = rower
     this.boat.riders = (this.ctl.inBoat ? 1 : 0) + (this.mp?.remoteInBoat ? 1 : 0)
     this.boat.update(dt, t)
-    const walk = inBoat || this.ctl.inCar ? { x: 0, y: 0, run: false, lift: 0 } : this.adventure.pre(dt, inp, this.cam.camYaw)
+    const walk = inBoat || this.ctl.inCar || this.ctl.onBike ? { x: 0, y: 0, run: false, lift: 0 } : this.adventure.pre(dt, inp, this.cam.camYaw)
     const frame = this.ctl.update(dt, walk as typeof inp, this.cam.camYaw)
     this.adventure.post(dt, frame)
     if (this.driving && this.ctl.posture === 'perch') frame.grips = this.car.grips // both hands on the wheel
+    if (this.ctl.onBike && this.ctl.posture === 'perch') frame.grips = this.pedaling ? this.bike.grips : this.bike.backGrips
     if (inBoat && this.rowing && this.ctl.posture === 'perch') frame.grips = this.boat.grips // the rower's hands are on the oars
     this.avatar.root.rotation.order = 'YXZ'
     this.avatar.root.position.copy(this.ctl.pos); this.avatar.root.rotation.y = this.ctl.yaw; this.avatar.root.rotation.x = this.ctl.tilt
@@ -478,11 +508,11 @@ export class Game {
     else if (this.ctl.inWater && this.ctl.moving && Math.floor(t * 3) !== Math.floor((t - dt) * 3)) this.water.ripple(this.ctl.pos.x, this.ctl.pos.z, 0.7)
 
     { // chase camera: swings in behind the car when you are not looking around, pulls back and widens with speed
-      const inCar = this.ctl.inCar
-      this.camBoost += ((inCar ? 1 : 0) - this.camBoost) * (1 - Math.exp(-dt * 2.2)); this.cam.boost = this.camBoost
-      if (inCar && performance.now() - this.lastLook > 1600) {
-        const k = 1 - Math.exp(-dt * (0.9 + Math.min(1.6, this.car.speed / 10)))
-        this.cam.yaw += angDiff(this.cam.yaw, this.car.yaw + (this.car.v < -1 ? Math.PI : 0)) * k; this.cam.pitch += (0.24 - this.cam.pitch) * k * 0.7
+      const inCar = this.ctl.inCar, veh = inCar ? this.car : this.ctl.onBike ? this.bike : null
+      this.camBoost += ((inCar ? 1 : veh ? 0.35 : 0) - this.camBoost) * (1 - Math.exp(-dt * 2.2)); this.cam.boost = this.camBoost
+      if (veh && performance.now() - this.lastLook > 1600) {
+        const k = 1 - Math.exp(-dt * (0.9 + Math.min(1.6, veh.speed / 10)))
+        this.cam.yaw += angDiff(this.cam.yaw, veh.yaw + (veh.v < -1 ? Math.PI : 0)) * k; this.cam.pitch += (0.24 - this.cam.pitch) * k * 0.7
       }
       const fovT = inCar ? Math.min(1, this.car.speed / 26) * 9 : 0
       this.fovX += (fovT - this.fovX) * (1 - Math.exp(-dt * 3))

@@ -57,7 +57,7 @@ export function ropePose(t: number, dir: number, out: { pos: THREE.Vector3; grip
 }
 
 /** what the adventure panel shows */
-export interface AdventureView { inRegion: boolean; place: string; chapter: number; title: string; goal: string; partner: string | null; prompt: { key: string; text: string } | null; hand: string | null; done: boolean }
+export interface AdventureView { inRegion: boolean; place: string; chapter: number; title: string; goal: string; partner: string | null; prompt: { key: string; text: string } | null; hand: string | null; drag: string | null; done: boolean }
 
 type Act = { text: string; run: () => void } | null
 const near = (a: { x: number; z: number }, b: { x: number; z: number }, r: number) => (a.x - b.x) ** 2 + (a.z - b.z) ** 2 < r * r
@@ -74,6 +74,9 @@ export class Adventure {
   hh = false
   /** we were hand in hand and neither let go on purpose: saved with the position, so signing back in puts you side by side again */
   together = false
+  /** pulling the partner along by the hand (they follow behind, whatever they press, until someone lets go) */
+  dg = false
+  private free = false // being dragged, I pulled free: ignore their pull until they let go
   private line = false; private dir = 1; private modeT = 0; private from = new THREE.Vector3()
   private zone: Zone = 'valley'; private lastZone: Zone = 'valley'; private wetT = 0; private heldOnce = false; private offerT = 0
   private holding = false; private wasIn = false; private bal = 0
@@ -113,6 +116,21 @@ export class Adventure {
     if (!(r.adv.hh && near(r.pos, c.pos, 3))) { c.emote = { n: 'reach', t: 0, d: 1.4 }; c.emoteSeq++ }
   }
 
+  /** being pulled along by the partner right now */
+  private get dragged() { const r = this.r; return !!r && !!r.adv.dg && !this.free && near(r.pos, this.game.ctl.pos, 5) }
+  /** G: take their hand and pull them along, let go, or (when you are the one pulled) pull free */
+  drag() {
+    const r = this.r, c = this.game.ctl
+    if (this.dg) { this.dg = false; this.game.mp?.onNote?.('You let go.'); return }
+    if (this.dragged) { this.free = true; this.game.mp?.onNote?.('You pulled free.'); return }
+    if (!r) { this.game.mp?.onNote?.(`${this.name} isn't here right now.`); return }
+    if (this.mode || c.seat || c.flying || r.adv.am) return
+    if (!near(r.pos, c.pos, 2.5)) { this.game.mp?.onNote?.(`Get closer to ${this.name} first.`); return }
+    this.dg = true; this.hh = false; this.holding = false
+    c.emote = { n: 'reach', t: 0, d: 1 }; c.emoteSeq++
+    this.game.mp?.onNote?.(`You take ${this.name}'s hand. Off you go.`)
+  }
+
   /* ---------------- the frame ---------------- */
   /** runs before the controller: climbing and the rope move the body here; holding hands steers a follower. Returns the input to walk with. */
   pre(dt: number, inp: { x: number; y: number; run: boolean; fast?: boolean; kb?: boolean; lift: number }, camYaw: number) {
@@ -122,6 +140,19 @@ export class Adventure {
     else if (this.mode === MODE.rope) this.ropeStep(dt, inp, camYaw)
     else if (this.mode === MODE.anchor) { const p = near(c.pos, POST_A, 3) ? POST_A : POST_B; c.held = { x: p.x, y: height(p.x, p.z), z: p.z, yaw: p === POST_A ? Math.PI : 0 }; if (Math.hypot(inp.x, inp.y) > 0.6) this.setMode(MODE.none) }
     else if (this.mode === MODE.boost && this.modeT > 1.6) { this.setMode(MODE.none); c.posture = 'stand' }
+    // dragging: the puller lets go when apart or busy; the one pulled walks behind them, whatever they press
+    if (r && !r.adv.dg) this.free = false
+    if (this.dg && (!r || this.mode || c.seat || c.flying || r.adv.am || !near(r.pos, c.pos, 5))) { this.dg = false; if (r) this.game.mp?.onNote?.(near(r.pos, c.pos, 5) ? 'You let go.' : `${this.name} slipped free.`) }
+    if (this.dragged && r && !this.mode && !c.seat && !c.flying) {
+      this.hh = false; this.holding = false
+      const back = 0.85, side = this.game.mySlot === 0 ? -0.3 : 0.3, fx = Math.sin(r.yaw), fz = Math.cos(r.yaw)
+      const tx = r.pos.x - fx * back - fz * side, tz = r.pos.z - fz * back + fx * side
+      const dx = tx - c.pos.x, dz = tz - c.pos.z, d = Math.hypot(dx, dz)
+      if (d < 0.2) return { x: 0, y: 0, run: false, lift: 0 } // held: no wandering off
+      const k = Math.min(1, d / 0.7), ux = dx / d, uz = dz / d, sn = Math.sin(camYaw), cs = Math.cos(camYaw)
+      return { x: (-ux * cs + uz * sn) * k, y: (ux * sn + uz * cs) * k, run: r.speed > 3 || d > 2, fast: r.speed > 1.8 || d > 1.2, lift: 0 }
+    }
+    if (this.dg) inp = { ...inp, run: false } // pulling someone along: brisk at most
     // holding hands: let go when apart, jumping, sitting; follow when only the other one walks
     if (this.hh && r) {
       this.offerT += dt
@@ -171,6 +202,9 @@ export class Adventure {
     if (this.grips) frame.grips = this.grips
     if (this.holding && r) {
       this.handAt.set((p.x + r.pos.x) / 2, Math.max(p.y, r.pos.y) + g.avatar.height * 0.47, (p.z + r.pos.z) / 2)
+      frame.hand = { side: g.mySlot === 0 ? 'r' : 'l', at: this.handAt }
+    } else if (r && (this.dg || this.dragged)) { // one arm stretched between you
+      this.handAt.set((p.x + r.pos.x) / 2, Math.max(p.y, r.pos.y) + g.avatar.height * 0.5, (p.z + r.pos.z) / 2)
       frame.hand = { side: g.mySlot === 0 ? 'r' : 'l', at: this.handAt }
     }
     this.act = this.findAct()
@@ -316,7 +350,7 @@ export class Adventure {
     else if (a.am === MODE.rope) { ropePose(a.aq, Math.cos(r.yaw) < 0 ? 1 : -1, t); f.grips = t.grips; f.hang = 1; f.phase = a.aq * ROPE_LEN * 2.4 }
     else if (a.am === MODE.pull) { f.hang = 0.4 }
     else if (a.am === MODE.anchor) { const q = ropeAt(near(r.pos, POST_A, 3) ? 0.03 : 0.97); t.grips[0].set(q.x + 0.08, q.y - 0.6, q.z); t.grips[1].set(q.x - 0.08, q.y - 0.75, q.z + (q.z > r.pos.z ? -0.35 : 0.35)); f.grips = t.grips }
-    if (a.hh && this.holding) f.hand = { side: this.game.mySlot === 0 ? 'l' : 'r', at: this.handAt }
+    if ((a.hh && this.holding) || (a.dg && this.dragged) || (this.dg && near(r.pos, this.game.ctl.pos, 5))) f.hand = { side: this.game.mySlot === 0 ? 'l' : 'r', at: this.handAt }
   }
 
   /** the optional fields this screen adds to its state message */
@@ -328,7 +362,7 @@ export class Adventure {
     this.ac = Math.min(6, Math.max(a & 7, b & 7)); this.ropeDown = !!((a | b) & 8)
     if (a & 16 && other) { this.together = true; const c = this.game.ctl; this.game.teleport(other.x + (this.game.mySlot === 0 ? -0.8 : 0.8), other.z + 0.2, c.yaw) }
   }
-  payload() { return { kb: this.pack(), am: this.mode, aq: this.q, hh: this.hh ? 1 : 0, ac: this.ac, ...(this.ropeDown ? { rd: 1 } : {}) } }
+  payload() { return { kb: this.pack(), am: this.mode, aq: this.q, hh: this.hh ? 1 : 0, ac: this.ac, ...(this.dg ? { dg: 1 } : {}), ...(this.ropeDown ? { rd: 1 } : {}) } }
 
   /** the adventure panel */
   view(): AdventureView {
@@ -344,12 +378,13 @@ export class Adventure {
     }
     const a = this.act, rr = this.r
     const hand = !rr || c.seat || this.mode ? null : this.holding ? 'Let go' : rr.adv.hh && near(rr.pos, p, 3) ? `Take ${this.name}'s hand` : this.hh ? 'Hand offered' : near(rr.pos, p, 6) ? 'Offer your hand' : null
+    const drag = !rr || c.seat || this.mode || c.flying ? null : this.dg ? 'Let go' : this.dragged ? 'Pull free' : near(rr.pos, p, 2.5) && !rr.adv.am ? `Drag ${this.name}` : null
     let prompt = a ? { key: 'E', text: a.text } : null
     if (!prompt && this.mode === MODE.climb) prompt = { key: 'W', text: this.q < 0.05 ? 'Climb (S to step down)' : 'Climb' }
     else if (!prompt && this.mode === MODE.rope) prompt = { key: 'W', text: 'Hand over hand' }
     else if (!prompt && inn && ridgeDeck(p.x, p.z)?.kind === 'log') prompt = { key: '', text: 'Slow steps. Running wobbles the log.' }
     else if (!prompt && inn && this.zone === 'valley' && near(p, FORD, 4)) prompt = { key: 'Space', text: 'Jump from stone to stone' }
-    return { inRegion: inn, place, chapter: ch, title: CHAPTERS[ch].title, goal: this.solo ? CHAPTERS[ch].solo : CHAPTERS[ch].goal, partner, prompt, hand, done: this.ac >= 6 }
+    return { inRegion: inn, place, chapter: ch, title: CHAPTERS[ch].title, goal: this.solo ? CHAPTERS[ch].solo : CHAPTERS[ch].goal, partner, prompt, hand, drag, done: this.ac >= 6 }
   }
   /** the mountain chip: to base camp */
   static camp = { x: BASE_CAMP.x - 3, z: BASE_CAMP.z - 3, yaw: -2.2 }

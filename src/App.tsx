@@ -25,8 +25,8 @@ import { RotateCard, goLandscape, useAutoFullscreen } from './ui/Landscape'
 type Act = [icon: string, label: string, fn: () => void, keepOpen?: boolean]
 /** the Together panel: gestures that stay open for repeats, moves and shared moments that close it */
 const TOGETHER = (sit: string, mp: () => Multiplayer | null | undefined): { title: string; items: Act[] }[] => [
-  { title: 'Show you care', items: [['👋', `Wave at ${sit}`, () => mp()?.wave(), true], ['💗', 'Send a heart', () => mp()?.heart(), true], ['🤗', 'Give a hug', () => mp()?.hug()], ['💋', 'Blow a kiss', () => mp()?.kiss(), true], ['💃', 'Dance', () => mp()?.dance(), true]] },
-  { title: 'Come closer', items: [['🌷', 'Give a flower', () => mp()?.flower()], ['🚶', `Walk to ${sit}`, () => mp()?.goTo()], ['🪑', `Sit beside ${sit}`, () => mp()?.sitBeside()]] },
+  { title: 'Show you care', items: [['👋', `Wave at ${sit}`, () => mp()?.wave(), true], ['💗', 'Send a heart', () => mp()?.heart(), true], ['🤗', 'Give a hug', () => mp()?.hug()], ['😘', 'Kiss', () => mp()?.smooch()], ['💋', 'Blow a kiss', () => mp()?.kiss(), true], ['💃', 'Dance', () => mp()?.dance(), true]] },
+  { title: 'Come closer', items: [['🤝', 'Hold hands', () => mp()?.hand()], ['🫳', 'Drag along', () => mp()?.drag()], ['🌷', 'Give a flower', () => mp()?.flower()], ['🚶', `Walk to ${sit}`, () => mp()?.goTo()], ['🪑', `Sit beside ${sit}`, () => mp()?.sitBeside()]] },
   { title: 'Share a moment', items: [['🧺', 'Have a picnic', () => mp()?.picnic()], ['🌅', 'Watch the sunset', () => mp()?.sunset()], ['✨', 'Look at the stars', () => mp()?.stargaze()]] },
 ]
 
@@ -54,6 +54,7 @@ export default function App() {
   const [coupled, setCoupled] = useState(false)
   const [sw, setSw] = useState({ near: false, on: false, pal: false }) // contextual swing menu
   const [bt, setBt] = useState({ near: false, on: false, pal: false, rowing: false }) // contextual boat menu
+  const [bk, setBk] = useState({ near: false, on: false, front: false, pal: false }) // the tandem
   const [cr, setCr] = useState({ near: false, on: false, drv: false, pal: false, kmh: 0, lights: false }) // contextual car menu
   const [bn, setBn] = useState({ i: -1, on: false, pal: false, bed: false }) // contextual bench menu
   const [flying, setFlying] = useState(false)
@@ -62,6 +63,8 @@ export default function App() {
   const [myChar, setMyChar] = useState<CharId | null>(() => savedChar()) // the body I chose; null = my role's own
   useAutoFullscreen(started)
   const [adv, setAdv] = useState<AdventureView | null>(null) // Lumen Ridge panel
+  const [drag, setDrag] = useState<string | null>(null) // G: Drag them / Let go / Pull free
+  const [hand, setHand] = useState<string | null>(null) // hold hands anywhere: Offer your hand / Take their hand / Let go
   const [hol, setHol] = useState<HollowView | null>(null) // Emerald Hollow panel
   const [shot, setShot] = useState(false) // photo mode: the interface hides while the picture is taken
   const [flash, setFlash] = useState(false)
@@ -78,7 +81,9 @@ export default function App() {
       setBt((o) => (o.near === b.near && o.on === b.on && o.pal === b.pal && o.rowing === b.rowing ? o : b))
       const k = { near: g.carNear(), on: g.ctl.inCar, drv: g.driving, pal: g.mp?.remote?.carSeat === 1 || (g.mp?.remote?.carSeat === 2 && !g.ctl.inCar), kmh: g.ctl.inCar ? g.car.kmh : 0, lights: g.car.lights }
       setCr((o) => (o.near === k.near && o.on === k.on && o.drv === k.drv && o.pal === k.pal && o.kmh === k.kmh && o.lights === k.lights ? o : k))
-      { const v = g.adventure.view(), j = JSON.stringify(v); setAdv((o) => (o && JSON.stringify(o) === j ? o : v.inRegion ? v : null)) }
+      const y = { near: g.bikeNear(), on: g.ctl.onBike, front: g.pedaling, pal: !!g.mp?.remote?.bikeSeat }
+      setBk((o) => (o.near === y.near && o.on === y.on && o.front === y.front && o.pal === y.pal ? o : y))
+      { const v = g.adventure.view(), j = JSON.stringify(v); setAdv((o) => (o && JSON.stringify(o) === j ? o : v.inRegion ? v : null)); setHand(v.inRegion ? null : v.hand); setDrag(v.drag) } // off the mountain the hand chip sits under the partner pill
       { const v = g.hollow.view(g.ctl.pos, g.mp?.remote ? g.mp.name : null), j = JSON.stringify(v); setHol((o) => (o && JSON.stringify(o) === j ? o : v.inRegion ? v : null)) }
       const ci = g.benchNear(), c = { i: ci, on: g.ctl.onBench, pal: ci >= 0 && g.partnerOnBench(ci), bed: ci >= 0 && g.benches[ci].spot.kind === 'kbed' }
       setBn((o) => (o.i === c.i && o.on === c.on && o.pal === c.pal && o.bed === c.bed ? o : c))
@@ -267,6 +272,8 @@ export default function App() {
             {!partner ? `Waiting for your person · ${me?.world?.code}` : partner.status === 'online' ? `${partner.name} is here` : partner.status === 'reconnecting' ? `${partner.name} is reconnecting…` : `${partner.name} is away`}
           </span>
           {link !== 'online' && <span className="rounded-full bg-[#f8e3b8]/95 px-3 py-1 text-xs font-semibold text-moss">{link === 'offline' ? 'Disconnected' : 'Reconnecting…'}</span>}
+          {hand && <button className="chip pointer-events-auto !min-h-9 !px-3 !text-xs" onClick={() => game.current?.hand()}>🤝 Q · {hand}</button>}
+          {drag && <button className="chip pointer-events-auto !min-h-9 !px-3 !text-xs" onClick={() => game.current?.adventure?.drag()}>🫳 G · {drag}</button>}
         </div>
       )}
 
@@ -291,7 +298,19 @@ export default function App() {
         </div>
       )}
 
-      {ui && !sw.near && !sw.on && !bt.near && !bt.on && (cr.near || cr.on) && (
+      {ui && !sw.near && !sw.on && !bt.near && !bt.on && !cr.on && (bk.near || bk.on) && (
+        <div className="absolute left-1/2 top-[24%] flex -translate-x-1/2 flex-col items-center gap-2" role="group" aria-label="Tandem bicycle">
+          {bk.on ? <>
+            <div className="flex gap-2">
+              <button className="chip" onClick={() => game.current?.bikeLeave()}>Hop off</button>
+              <button className="chip" onClick={() => game.current?.horn()}>🔔 Ring</button>
+            </div>
+            <span className="rounded-full bg-cream/90 px-3 py-1 text-center text-xs font-semibold text-moss">{bk.front ? 'W pedal · S brake · A / D steer · H bell' : `${sit} is steering. Enjoy the ride.`}</span>
+          </> : <button className="chip" onClick={act(() => game.current?.bikeBoard())}>{bk.pal ? `Hop on behind ${sit}` : '🚲 Ride the tandem'}</button>}
+        </div>
+      )}
+
+      {ui && !sw.near && !sw.on && !bt.near && !bt.on && !bk.on && (cr.near || cr.on) && (
         <div className="absolute left-1/2 top-[24%] flex -translate-x-1/2 flex-col items-center gap-2" role="group" aria-label="Car">
           {cr.on ? <>
             <button className="chip" onClick={() => game.current?.carLeave()}>Step out of the car</button>

@@ -40,3 +40,17 @@ describe('cleanEvent', () => {
     for (const bad of [null, {}, { n: 'explode' }, { n: 3 }, 'wave']) expect(cleanEvent(bad)).toBeNull()
   })
 })
+
+test('the drag flag is 0/1 and only rides with the adventure fields', () => {
+  const base = { x: 0, y: 0, z: 0, yaw: 0 }
+  expect(cleanState({ ...base, ac: 0, dg: 'yes' })?.dg).toBe(1)
+  expect(cleanState({ ...base, ac: 0 })?.dg).toBeUndefined()
+  expect(cleanState({ ...base, dg: 1 })?.dg).toBeUndefined()
+})
+
+test('tandem fields are clamped and optional', () => {
+  const base = { x: 0, y: 0, z: 0, yaw: 0 }
+  const s = cleanState({ ...base, yt: 2, yx: 9999, yz: 1, yv: 50 })!
+  expect([s.yt, s.yx, s.yv]).toEqual([2, 460, 10])
+  expect(cleanState({ ...base, yt: 3 })?.yt).toBeUndefined()
+})
