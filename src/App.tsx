@@ -143,7 +143,7 @@ export default function App() {
     g.input.active = true
     sound.setScene('world')
     void goLandscape() // phones: fullscreen + sideways where the browser allows (Play is a tap, so it may)
-    if (m?.world?.myRole) enter(g, m)
+    if (m?.world?.myRole) { if (guest !== 'momo') { saveChar(guest); setMyChar(guest) } enter(g, m) } // the body picked on the home screen
     else if (guest !== 'momo') { // a guest can walk as either character (solo, no account)
       g.mySlot = charCard(guest).role === 'gf' ? 1 : 0
       if (charCard(guest).kind === 'proc') g.equip(guest)

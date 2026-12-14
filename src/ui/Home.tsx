@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../net/client'
 import type { Me } from '../net/state'
 import { defaultLook, type Role } from '../character/rig'
-import { CHARACTERS, type CharId } from '../character/proc/registry'
+import { CHARACTERS, charCard, savedChar, type CharId } from '../character/proc/registry'
 import { Card, Err, Screen, field, type Panel } from './Onboarding'
 
 interface Props {
@@ -18,14 +18,14 @@ interface Props {
 // typed digits stay as typed; a pasted message ("…join with code 042") gives its last 3-digit group
 const pickCode = (v: string) => { const d = v.replace(/\D/g, ''); return d.length <= 3 ? d : (v.match(/\d{3}(?=\D*$)/)?.[0] ?? d.slice(0, 3)) }
 const GUEST: ['momo' | CharId, string][] = [['momo', 'Momo'], ...CHARACTERS.map((c): [CharId, string] => [c.id, c.name])]
-// a signed-in player is Him or Her (the extra characters are solo-only), or walks as Momo outside the room
-const SIGNED_IN: ['momo' | Role, string][] = [['momo', 'Momo'], ['bf', 'Him'], ['gf', 'Her']]
 
 /** The hub after sign-in: pick a character once, optionally join a partner, then Play. */
 export function Home({ me, onMe, ready, error, onPlay, onAccount, onPanel }: Props) {
   const w = me?.world ?? null
   const partner = w?.members.find((m) => m.userId !== me!.user.id) ?? null
-  const [role, setRole] = useState<Role | 'momo'>(w?.myRole ?? (partner?.role === 'bf' ? 'gf' : 'bf'))
+  // a signed-in player picks any body; its card's role is the seat it takes (Him and Pip: bf, Her and Prom: gf), Momo walks alone outside the room
+  const [pick, setPick] = useState<'momo' | CharId>(() => { const r = w?.myRole ?? (partner?.role === 'bf' ? 'gf' : 'bf'), s = savedChar(); return s && charCard(s).role === r ? s : r })
+  const role: Role | 'momo' = pick === 'momo' ? 'momo' : charCard(pick).role
   const [code, setCode] = useState(''); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false); const [copied, setCopied] = useState(false)
   const couple = /^(prom|joy)(@|$)/i.test(me?.user.name ?? '') // their character is fixed by the server
   const [gc, setGc] = useState<'momo' | CharId>('momo')
@@ -33,7 +33,7 @@ export function Home({ me, onMe, ready, error, onPlay, onAccount, onPanel }: Pro
   // notice the partner joining or taking a role while this screen is open
   useEffect(() => { if (!me) return; const id = setInterval(() => api('me').then(onMe).catch(() => {}), 3000); return () => clearInterval(id) }, [me?.user.id, onMe]) // eslint-disable-line react-hooks/exhaustive-deps
   // the partner took my character (or holds it in the room I just joined): move to the free one
-  useEffect(() => { if (partner?.role && partner.role === role) setRole(role === 'bf' ? 'gf' : 'bf') }, [partner?.role, role])
+  useEffect(() => { if (partner?.role && partner.role === role) setPick(role === 'bf' ? 'gf' : 'bf') }, [partner?.role, role])
 
   const run = async (fn: () => Promise<Me | void>) => { setErr(''); setBusy(true); try { await fn() } catch (x) { setErr((x as Error).message) } finally { setBusy(false) } }
   const play = () => run(async () => {
@@ -42,7 +42,7 @@ export function Home({ me, onMe, ready, error, onPlay, onAccount, onPanel }: Pro
     let m = me
     if (!m.world) m = await api('world/create', {})
     if (m.world!.myRole !== role) m = await api('world/role', { role, appearance: defaultLook(role) })
-    onMe(m); onPlay(m)
+    onMe(m); onPlay(m, pick)
   })
   const join = () => run(async () => {
     if (code === w?.code) throw new Error("That's your own room code. Send it to your partner instead.")
@@ -61,14 +61,14 @@ export function Home({ me, onMe, ready, error, onPlay, onAccount, onPanel }: Pro
             <div>
               <span className="mb-1.5 block text-sm font-semibold text-moss/80">Choose your character</span>
               <div className="grid grid-cols-3 gap-2">
-                {SIGNED_IN.map(([r, n]) => {
-                  const taken = partner?.role === r
-                  return <button key={r} aria-pressed={role === r} disabled={busy || taken || (couple && r !== w?.myRole)} onClick={() => setRole(r)} className="chip !min-h-14 !text-base disabled:cursor-default [&:disabled:not([aria-pressed=true])]:opacity-40">
+                {GUEST.map(([id, n]) => {
+                  const r = id === 'momo' ? 'momo' : charCard(id).role, taken = partner?.role === r
+                  return <button key={id} aria-pressed={pick === id} disabled={busy || taken || (couple && r !== w?.myRole)} onClick={() => setPick(id)} className="chip !min-h-14 !text-base disabled:cursor-default [&:disabled:not([aria-pressed=true])]:opacity-40">
                     {n}{taken ? ' · taken' : ''}
                   </button>
                 })}
               </div>
-              {role === 'momo' && <p className="mt-1.5 text-center text-xs text-moss/60">Momo walks alone. Choose Him or Her to play together.</p>}
+              {role === 'momo' && <p className="mt-1.5 text-center text-xs text-moss/60">Momo walks alone. Choose another character to play together.</p>}
             </div>
             {partner
               ? <p className="rounded-2xl bg-[#eef5e4] px-4 py-2.5 text-center text-sm font-semibold text-moss">Playing with {partner.display}</p>
