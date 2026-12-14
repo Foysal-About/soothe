@@ -165,12 +165,13 @@ body {
   box-shadow: none; font-weight: 600; font-size: 1rem; min-height: 48px; width: 100%; backdrop-filter: blur(2px);
 }
 .gm .cta { min-height: 52px; font-size: 1.05rem; }
+.gm .chip.shrink-0 { width: auto; } /* buttons beside a field keep their own width */
 .gm .chip:hover, .gm .cta:hover:not(:disabled) { background: rgba(255,255,255,.16); }
 .gm .chip[aria-pressed="true"] { background: #fff; color: #0a0a0a; }
 .gm .chip:disabled { opacity: .45; }
 .gm .chip:focus-visible, .gm .cta:focus-visible { outline: 3px solid #f5c542; outline-offset: 2px; }
 .gm input:not([type="range"]) { background: rgba(8,9,8,.82) !important; color: #fff !important; border: 2px solid rgba(255,255,255,.7) !important; border-radius: 12px !important; }
-.gm input:not([type="range"])::placeholder { color: rgba(255,255,255,.4); }
+.gm input:not([type="range"])::placeholder { color: rgba(255,255,255,.6); }
 .gm input:not([type="range"]):focus { border-color: #f5c542 !important; box-shadow: none !important; }
 .gm [role="tab"] { color: rgba(255,255,255,.75) !important; border-radius: 10px !important; box-shadow: none !important; }
 .gm [role="tab"][aria-selected="true"] { background: #fff !important; color: #0a0a0a !important; }

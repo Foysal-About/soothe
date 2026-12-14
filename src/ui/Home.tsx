@@ -80,8 +80,9 @@ export function Home({ me, onMe, ready, error, onPlay, onAccount, onPanel }: Pro
                     <button className="chip !min-h-9 !px-3 !text-sm" onClick={share}>Share</button>
                   </span>
                 </div> : <button className="chip w-full" disabled={busy} onClick={() => run(async () => onMe(await api('world/create', {})))}>Create a room</button>}
+                <label htmlFor="room-code" className="-mb-1 text-sm font-semibold text-moss/80">Have your partner's code? Enter it to join</label>
                 <form onSubmit={(e) => { e.preventDefault(); join() }} className="flex gap-2">
-                  <input aria-label="Room code" className={`${field} !py-2 text-center font-bold uppercase tracking-[.12em]`} value={code} onChange={(e) => setCode(pickCode(e.target.value))} placeholder="3-digit code" inputMode="numeric" autoComplete="off" />
+                  <input id="room-code" className={`${field} min-w-0 flex-1 !py-2 text-center !text-lg font-bold uppercase tracking-[.3em]`} value={code} onChange={(e) => setCode(pickCode(e.target.value))} placeholder="000" inputMode="numeric" autoComplete="off" />
                   {navigator.clipboard?.readText && <button type="button" className="chip shrink-0 !px-3" disabled={busy} onClick={() => navigator.clipboard.readText().then((t) => setCode(pickCode(t))).catch(() => setErr('Paste was blocked. Long-press the box and choose Paste.'))}>Paste</button>}
                   <button className="chip shrink-0" disabled={busy || code.length !== 3}>Join room</button>
                 </form>
