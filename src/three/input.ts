@@ -13,6 +13,8 @@ export interface InputHandlers {
   horn?(): void
   /** Space pressed (on foot: jump) */
   jump?(): void
+  /** G: pull the partner along, let go, or pull free */
+  drag?(): void
   /** Q: offer, take or let go of a hand */
   hand?(): void
 }
@@ -63,6 +65,7 @@ export class Input {
     const k = (e.key ?? '').toLowerCase() // Chrome autofill sends key events without a key
     if (k === ' ' && !e.repeat) this.h.jump?.()
     if (k === 'q' && !e.repeat) this.h.hand?.()
+    if (k === 'g' && !e.repeat) this.h.drag?.()
     if (MOVE_KEYS.includes(k)) { e.preventDefault(); this.keys.add(k) } else if (k === 'e' && !e.repeat) this.h.wave(); else if (k === 'f' && !e.repeat) this.h.fly?.(); else if (k === 'h' && !e.repeat) this.h.horn?.()
   }
   private ku = (e: KeyboardEvent) => { this.keys.delete((e.key ?? '').toLowerCase()) }

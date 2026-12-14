@@ -7,6 +7,7 @@ import { gait } from '../character/gait'
 import type { Swing } from './swing'
 import type { Boat, Ride } from './boat'
 import type { Car } from './car'
+import type { Bike } from './bike'
 import { applySwingLegs } from '../character/pose'
 
 type Task =
@@ -81,11 +82,12 @@ export class Controller {
   legLen = 0.472 // metres; set from the rig so strides match the ground speed
   emoteSeq = 0
   moving = false; manual = false; inWater = false
-  swing: Swing | null = null; boat: Boat | null = null; car: Car | null = null; seat: { slot: number; ride: Ride } | null = null; tilt = 0
+  swing: Swing | null = null; boat: Boat | null = null; car: Car | null = null; bike: Bike | null = null; seat: { slot: number; ride: Ride } | null = null; tilt = 0
   get onSwing() { return !!this.seat && this.seat.ride === this.swing }
   get inBoat() { return !!this.seat && this.seat.ride === this.boat }
   get inCar() { return !!this.seat && this.seat.ride === this.car }
-  get onBench() { return !!this.seat && !this.onSwing && !this.inBoat && !this.inCar }
+  get onBike() { return !!this.seat && this.seat.ride === this.bike }
+  get onBench() { return !!this.seat && !this.onSwing && !this.inBoat && !this.inCar && !this.onBike }
   private from = new THREE.Vector3(); private to = new THREE.Vector3(); private move = new THREE.Vector3()
   swimming = false; swimW = 0; swimCycle = 0; private swimSpeed = 0
   private idle = 0; private idleLimit = 7; private msgAt = 18; private lastMsg = -1
@@ -195,6 +197,7 @@ export class Controller {
   leaveSeat() {
     if (!this.seat) return
     if (this.seat.ride === this.car && this.car!.speed > 2.5) return // no stepping out of a moving car
+    if (this.seat.ride === this.bike && this.bike!.speed > 1.5) return
     const { slot, ride } = this.seat; this.seat = null; this.emote = null
     this.cur = { k: 'dismount', slot, ride }; this.start(this.cur)
   }
@@ -226,6 +229,13 @@ export class Controller {
     this.queue.push({ k: 'post', p: 'stand' }, { k: 'walk', x: p.x, z: p.z, r: 0.45 }, { k: 'mount', slot, ride: c })
   }
 
+  /** walk to the tandem's side and climb on: slot 0 in front (pedals and steers), slot 1 behind */
+  boardBike(slot: number) {
+    const b = this.bike; if (!b || this.swimming) return
+    this.cancel(); const p = b.standPoint(slot, new THREE.Vector3())
+    this.queue.push({ k: 'post', p: 'stand' }, { k: 'walk', x: p.x, z: p.z, r: 0.4 }, { k: 'mount', slot, ride: b })
+  }
+
   /* ---- together ---- */
   private near(px: number, pz: number, dist: number) {
     const dx = this.pos.x - px, dz = this.pos.z - pz, l = Math.hypot(dx, dz) || 1
@@ -255,6 +265,19 @@ export class Controller {
   hugBack(fx: number, fz: number) {
     this.cancel(); if (this.posture !== 'stand') this.queue.push({ k: 'post', p: 'stand' })
     this.queue.push({ k: 'face', yaw: Math.atan2(fx - this.pos.x, fz - this.pos.z) }, { k: 'emote', n: 'hug', d: 3.2, fx: () => this.ev.heart?.(new THREE.Vector3(this.pos.x, this.pos.y + 2, this.pos.z)) })
+  }
+  /** walk up close, face them and lean in for a kiss with arms around them */
+  smoochTo(px: number, pz: number, onArrive: () => void) {
+    this.cancel(); const t = this.near(px, pz, 0.6)
+    this.goTo(t.x, t.z, [
+      { k: 'face', yaw: Math.atan2(px - t.x, pz - t.z) },
+      { k: 'emote', n: 'smooch', d: 3.2, fx: () => { onArrive(); this.ev.heart?.(new THREE.Vector3(this.pos.x, this.pos.y + 2, this.pos.z)) } },
+    ])
+  }
+  /** they kissed us: turn toward them and kiss back */
+  smoochBack(fx: number, fz: number) {
+    this.cancel(); if (this.posture !== 'stand') this.queue.push({ k: 'post', p: 'stand' })
+    this.queue.push({ k: 'face', yaw: Math.atan2(fx - this.pos.x, fz - this.pos.z) }, { k: 'emote', n: 'smooch', d: 3, fx: () => this.ev.heart?.(new THREE.Vector3(this.pos.x, this.pos.y + 2, this.pos.z)) })
   }
   /** blow a kiss; fx fires when it leaves the hand */
   kiss(fx: () => void, toward?: { x: number; z: number }) {
@@ -615,7 +638,7 @@ export class Controller {
       }
     } else if (this.seat) {
       sw.rootPos(this.seat.slot, hd, this.pos); this.tilt = sw.angle
-      if (mag > 0.5 && sw !== this.boat && sw !== this.car) this.leaveSeat() // in the boat the stick rows, in the car it drives
+      if (mag > 0.5 && sw !== this.boat && sw !== this.car && sw !== this.bike) this.leaveSeat() // in the boat the stick rows, in the car or on the bike it drives
     }
     if (this.emote) { this.emote.t += dt; if (this.emote.t >= this.emote.d) this.emote = null }
   }

@@ -72,6 +72,12 @@ export function applyEmote(p: Pose, name: string, t: number, d: number) {
       p.torso += 5 * wrap; p.head += 6 * wrap; p.arc = lerp(p.arc, 1, wrap); p.smile = 1; p.blush = 1
       break
     }
+    case 'smooch': { // lean in, arms around them, eyes soft, a kiss
+      const q = ramp(t, d, 0.7)
+      p.shL = lerp(p.shL, -70, q); p.shR = lerp(p.shR, -70, q); p.elL = lerp(p.elL, -60, q); p.elR = lerp(p.elR, -60, q)
+      p.torso += 9 * q; p.head += 12 * q; p.arc = lerp(p.arc, -1, q); p.smile = 1; p.blush = 1; p.mouth = lerp(p.mouth, 0.3, q)
+      break
+    }
     case 'kiss': { // hand to the lips, then the kiss is sent off
       const q = ramp(t, d, 0.5), th = Math.max(0, Math.min(1, (t / d - 0.5) / 0.22))
       p.shR = lerp(p.shR, -100 - 25 * th, q); p.elR = lerp(p.elR, -125 + 100 * th, q)
