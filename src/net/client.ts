@@ -51,7 +51,8 @@ const friendly = (m: string) =>
   /already registered/i.test(m) ? 'That player ID is taken. Try signing in, or pick another.' :
   /password/i.test(m) && /6|short|weak/i.test(m) ? 'Please use a password with at least 6 characters.' : m
 /** Players sign in with an ID, not an email; Supabase auth still wants an email, so the ID is wrapped in a fixed fake domain. */
-const idEmail = (id: unknown) => `${String(id ?? '').trim().toLowerCase()}@players.soothe.app`
+// prom and joy were once a reserved couple; their old emails may still be blocked by a database trigger (see 0005), so they sign in under another domain
+const idEmail = (id: unknown) => { const v = String(id ?? '').trim().toLowerCase(); return `${v}@${v === 'prom' || v === 'joy' ? 'free.' : ''}players.soothe.app` }
 
 /** Same call shape the UI always used; each path maps to Supabase auth or one SQL function. */
 export async function api(path: string, body?: Record<string, unknown>): Promise<Me> {

@@ -156,6 +156,7 @@ Soothe is a calm 3D open-world website for emotional wellness. The player walks 
 ## Former fixed couple (Prom and Joy)
 
 - Retired on request: `prom` and `joy` are ordinary player IDs now and pair up with a room code like anyone. Migration `0005_free_couple.sql` drops the `guard_couple` trigger and makes `is_couple()` return false, which switches off every couple rule in 0002-0004. The dummy backend deletes the old seeded `couple-*` users and the `SOOTHE-PRMJOY` world on load.
+- `idEmail` in `client.ts` maps `prom`/`joy` to `<id>@free.players.soothe.app`, so sign-up works even where 0005 was never run (the old `guard_couple` trigger only blocks `@players.soothe.app`). Never change that mapping once those accounts exist.
 - Heart Peak was removed (a circular design was rejected). The retired `kb` field now carries Lumen Ridge progress in the saved state (`Adventure.pack()`: chapters 0..6, +8 rope down, +16 together; `Adventure.load()` on sign-in). Both backends save it with the position; "together" puts you beside your partner's saved spot and offers a hand again, and stays set until someone lets go on purpose.
 
 ## Lumen Ridge (the mountain expedition)
