@@ -1,22 +1,5 @@
 -- The fixed couple: the player IDs "prom" and "joy" always share one world, the same one every time.
--- Run once in the Supabase SQL Editor after 0001. The accounts are made on their first sign-in (the client
--- checks the password first); they can also be made by hand in Auth -> Users (password "soothe-couple:<pin>").
-
--- Nobody else can claim the two IDs: their accounts are only accepted with the couple's own password
--- (sign-up from the browser or by hand both pass through here). Supabase keeps pgcrypto in "extensions".
-create or replace function public.guard_couple() returns trigger
-language plpgsql security definer set search_path = '' as $$
-declare pin text := case lower(new.email) when 'prom@players.soothe.app' then '14' when 'joy@players.soothe.app' then '25' end;
-begin
-  if pin is not null and (new.encrypted_password is null or new.encrypted_password = ''
-      or extensions.crypt('soothe-couple:' || pin, new.encrypted_password) <> new.encrypted_password) then
-    raise exception 'That player ID is reserved.';
-  end if;
-  return new;
-end $$;
-drop trigger if exists guard_couple on auth.users;
-create trigger guard_couple before insert or update of email, encrypted_password on auth.users
-  for each row execute function public.guard_couple();
+-- Run once in the Supabase SQL Editor after 0001. (Retired by 0005: the IDs are ordinary now.)
 
 create or replace function public.is_couple(uid uuid) returns boolean
 language sql stable security definer set search_path = '' as $$
@@ -87,7 +70,7 @@ begin
   return null;
 end $$;
 
-revoke all on function public.guard_couple(), public.is_couple(uuid), public.couple_world() from public, anon, authenticated;
+revoke all on function public.is_couple(uuid), public.couple_world() from public, anon, authenticated;
 
 -- same as 0001, plus Heart Peak's climb progress (kb: bit mask of tasks done, ke: which climb), so a new sign-in resumes it
 create or replace function public.save_state(p_state jsonb) returns void
