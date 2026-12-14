@@ -115,7 +115,10 @@ export default function App() {
 
   useEffect(() => {
     if (!configured || dev) return
-    (dummy ? api('me').then(setMe) : hasSession().then((yes) => (yes ? api('me').then(setMe) : undefined))).catch(() => {}).finally(() => setBooting(false))
+    const boot = dummy ? api('me').then(setMe) : hasSession().then((yes) => (yes ? api('me').then(setMe) : undefined))
+    // an unreachable backend can stall auth for a long time; show the login anyway instead of an empty meadow
+    const t = setTimeout(() => setBooting(false), 6000)
+    boot.catch(() => {}).finally(() => { clearTimeout(t); setBooting(false) })
   }, [])
 
   const enter = (g: Game, me: Me) => {
