@@ -14,6 +14,33 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Gabarito:wght@500;600;700&family=Lora:ital,wght@0,500;1,500&display=swap" rel="stylesheet" />
     <title>soothe</title>
+    <script>
+      // Recover from a main script or lazy chunk that failed to load (for example one requested mid-deploy):
+      // refetch it past the HTTP cache and reload once; if that fails too, show a tap-to-reload card instead of a blank screen.
+      (function () {
+        var K = 'soothe-reload'
+        var assets = function () { return [].map.call(document.querySelectorAll('script[src*="/assets/"],link[href*="/assets/"]'), function (e) { return e.src || e.href }) }
+        var bust = function (urls) { return Promise.all(urls.map(function (u) { return fetch(u, { cache: 'reload' }).catch(function () {}) })) }
+        var once = function () { try { if (sessionStorage.getItem(K)) return false; sessionStorage.setItem(K, '1') } catch (e) { return false } return true }
+        var show = function () {
+          if (document.getElementById('load-fail')) return
+          var b = document.createElement('button'); b.id = 'load-fail'
+          b.textContent = "Soothe couldn't load. Tap to try again."
+          b.style.cssText = 'position:fixed;inset:0;margin:auto;width:fit-content;height:fit-content;padding:1rem 1.6rem;border:0;border-radius:999px;background:#fbf4e4;color:#2f4a36;font:600 1rem system-ui,sans-serif;box-shadow:0 10px 30px -12px rgba(47,74,54,.5);cursor:pointer;z-index:99'
+          b.onclick = function () { try { sessionStorage.removeItem(K) } catch (e) {} bust(assets()).then(function () { location.reload() }) }
+          document.body.appendChild(b)
+        }
+        var fail = function (urls) { if (once()) bust(urls.concat(assets())).then(function () { location.reload() }); else show() }
+        addEventListener('error', function (e) { var t = e.target, u = t && (t.src || t.href); if (u && /\/assets\//.test(u)) fail([u]) }, true)
+        addEventListener('vite:preloadError', function (e) { e.preventDefault(); var m = String(e.payload && e.payload.message).match(/https?:\S+?\.(js|css)/); fail(m ? [m[0]] : []) })
+        addEventListener('load', function () {
+          setTimeout(function () {
+            var r = document.getElementById('root')
+            if (r && r.hasChildNodes()) { try { sessionStorage.removeItem(K) } catch (e) {} } else fail([])
+          }, 6000)
+        })
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>
