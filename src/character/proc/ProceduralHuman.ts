@@ -41,6 +41,7 @@ export class ProceduralHuman implements Rig {
     this.mats = makeMaterials(cfg)
     this.sk = buildSkeleton(cfg, this.mats, bareSkin(cfg))
     dress(this.sk, cfg, this.mats)
+    this.armRest = [...this.sk.upper, ...this.sk.lower, ...this.sk.hand].map((b) => [b, b.quaternion.clone()] as const)
     this.hair = makeHair(cfg, this.sk.face, this.mats)
     this.sk.head.add(this.hair.still)
     if (this.hair.sway) {
@@ -57,7 +58,11 @@ export class ProceduralHuman implements Rig {
 
   handWorld(out: THREE.Vector3) { this.sk.hand[1].getWorldPosition(out); return out.y += 0.03, out }
 
+  /** the arm bones' rest rotations: the emote, grip and hand-hold overlays turn these bones freely (twist included),
+   *  but the base pose only writes some axes, so each frame starts from rest or an old twist would stay after the emote */
+  private armRest: (readonly [THREE.Object3D, THREE.Quaternion])[] = []
   apply(f: AvatarFrame) {
+    for (const [b, q] of this.armRest) b.quaternion.copy(q)
     const { p, walkW: w, phase } = f, sk = this.sk, d = sk.dim, dt = clamp(f.dt ?? 1 / 60, 0.001, 0.1), post = f.post ?? 'stand'
     this.clock += dt
     const r = this.root, sw = f.swim, ba = p.breathAmt

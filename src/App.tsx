@@ -207,7 +207,7 @@ export default function App() {
 
   return (
     <div className="fixed inset-0 overflow-hidden bg-[#cfe3ee]">
-      <canvas ref={canvas} className="absolute inset-0 h-full w-full touch-none" onPointerDown={() => quiet && setQuiet(false)} aria-label="A peaceful open meadow. Move Momo with WASD or the joystick, look with the mouse or by dragging." />
+      <canvas ref={canvas} className="game-canvas absolute inset-0 h-full w-full touch-none" onPointerDown={() => quiet && setQuiet(false)} aria-label="A peaceful open meadow. Move Momo with WASD or the joystick, look with the mouse or by dragging." />
 
       <div className={`pointer-events-none absolute left-5 top-4 text-2xl font-bold tracking-tight text-cream [text-shadow:0_2px_10px_rgba(47,74,54,.55)] transition-opacity duration-700 sm:left-8 sm:top-6 ${ui ? 'opacity-95' : 'opacity-0'}`}>soothe</div>
 
@@ -378,6 +378,7 @@ export default function App() {
         </div>
       )}
 
+      {locked && <div className="reticle" aria-hidden="true"><i /></div>}
       {ui && (
         <p className="pointer-events-none absolute right-5 top-[15.6rem] hidden [@media(max-height:500px)]:!hidden max-w-[22ch] text-right font-serif text-sm italic text-cream/90 [text-shadow:0_1px_8px_rgba(47,74,54,.7)] sm:block">
           {locked ? 'WASD to walk · Shift to run · M map · P photo · Esc to free the mouse' : 'Click to look around · WASD to walk · M map · P photo'}
