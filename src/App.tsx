@@ -258,8 +258,6 @@ export default function App() {
         <button className="chip" onClick={act(() => game.current?.boatBoard())} aria-label="Row on the river" title="Row on the river"><Icon n="boat" /><span className="lbl">Row on the river</span></button>
         <button className="chip" onClick={act(() => game.current?.toMountain())} aria-label="Lumen Ridge" title="Lumen Ridge"><Icon n="ridge" /><span className="lbl">Lumen Ridge</span></button>
         <button className="chip" onClick={act(() => game.current?.toHollow())} aria-label="Emerald Hollow" title="Emerald Hollow"><Icon n="leaf" /><span className="lbl">Emerald Hollow</span></button>
-        {coupled && <button className="chip" aria-label={`Pull ${sit} close`} title={`Pull ${sit} close`} onClick={act(() => mp()?.pullClose())}><Icon n="magnet" /><span className="lbl">Pull close</span></button>}
-        {coupled && <button className="chip" aria-pressed={chained} aria-label={chained ? 'Unchain' : 'Chain up'} title={chained ? 'Unchain' : 'Chain up'} onClick={act(() => mp()?.chain())}><Icon n={chained ? 'unchain' : 'chain'} /><span className="lbl">{chained ? 'Unchain' : 'Chain up'}</span></button>}
         {coupled && <button className="chip" aria-pressed={together} aria-expanded={together} aria-label="Together" onClick={() => setTogether(!together)}><Icon n="users" /><span className="lbl">Together</span></button>}
         <button className="chip" aria-label="Just watch" title="Just watch" onClick={() => { game.current?.ctl.cancel(); setQuiet(true); setMsg(null) }}><Icon n="eye" /><span className="lbl">Just watch</span></button>
       </nav>
@@ -338,6 +336,8 @@ export default function App() {
 
       {ui && started && (
         <div className="absolute right-3 top-1/2 z-10 flex -translate-y-1/2 flex-col gap-2 max-[560px]:top-[44%]" role="group" aria-label="Paapie">
+          <button className="chip flex items-center gap-2" onClick={act(() => (mp() ? mp()!.pullClose() : say('Pull close works when you play together with your person.')))} aria-label={`Pull ${sit} close`} title={`Pull ${sit} close`}><Icon n="magnet" />Pull close</button>
+          <button className="chip flex items-center gap-2" aria-pressed={chained} onClick={act(() => (mp() ? mp()!.chain() : say('The chain works when you play together with your person.')))} aria-label={chained ? 'Unchain' : 'Chain up'}><Icon n={chained ? 'unchain' : 'chain'} />{chained ? 'Unchain' : 'Chain up'}</button>
           <button className="chip flex items-center gap-2" onClick={act(() => game.current?.whistle())} aria-label={pup.follow ? 'Whistle: let Paapie roam' : 'Whistle for Paapie'}>
             <Icon n="whistle" />
             {pup.follow ? 'Let Paapie roam' : 'Whistle'}
