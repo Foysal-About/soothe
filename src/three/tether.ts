@@ -1,0 +1,130 @@
+// "Drag partner" (a short, cute hop through the air to land at the caller's side) and "Chain up" (a soft
+// rose-gold chain between the two of you that limits how far apart you can wander). Each screen moves only
+// its own body; the partner's screen does the same for theirs, so the shared state is just the `ch` flag
+// in NetState plus the `drag` and `chain` events.
+import * as THREE from 'three'
+import type { Game } from './game'
+import type { AvatarFrame } from '../character/rig'
+import { height } from './terrain'
+
+type Inp = { x: number; y: number; run: boolean; fast?: boolean; kb?: boolean; lift: number }
+export const CHAIN_LEN = 3.2 // metres of slack between the two hands
+const LINKS = 30
+const angDiff = (a: number, b: number) => Math.atan2(Math.sin(b - a), Math.cos(b - a))
+const smoother = (k: number) => k * k * k * (k * (k * 6 - 15) + 10)
+
+export class Tether {
+  /** my end of the chain is locked (the chain shows once both ends are) */
+  on = false
+  private hop: { ax: number; ay: number; az: number; bx: number; by: number; bz: number; h: number; T: number; t: number; y0: number; yaw: number; trail: number } | null = null
+  private trail = 0 // the caller's screen: hearts follow the partner while they fly over
+  private mesh: THREE.InstancedMesh | null = null
+  private charm: THREE.Mesh | null = null
+  private m = new THREE.Matrix4(); private q = new THREE.Quaternion(); private q2 = new THREE.Quaternion()
+  private a = new THREE.Vector3(); private b = new THREE.Vector3(); private p = new THREE.Vector3(); private n = new THREE.Vector3(); private s = new THREE.Vector3()
+  private pts = Array.from({ length: LINKS + 1 }, () => new THREE.Vector3())
+  private game: Game
+  constructor(game: Game) { this.game = game }
+
+  get hopping() { return !!this.hop }
+  /** both ends locked and the partner is here */
+  get linked() { const r = this.game.mp?.remote; return this.on && !!r && r.status === 'online' && r.ch === 1 }
+
+  reset() { if (this.hop) this.game.ctl.held = null; this.on = false; this.hop = null; this.trail = 0; if (this.mesh) this.mesh.visible = this.charm!.visible = false }
+
+  /** the caller's side: hearts trail the partner for the length of their flight */
+  called() { this.trail = 2.6 }
+
+  /** the partner asked for me: fly over and land right beside them. Returns false (and why) when I can't. */
+  pulled(px: number, pz: number): string | null {
+    const c = this.game.ctl
+    if (c.seat || c.held || this.game.adventure.mode) return 'busy'
+    if (c.flying) c.endFlight()
+    c.cancel(); c.posture = 'stand'
+    const dx = c.pos.x - px, dz = c.pos.z - pz, d = Math.hypot(dx, dz)
+    if (d < 1.3) { c.delight(); return null }
+    const bx = px + (dx / d) * 0.85, bz = pz + (dz / d) * 0.85
+    this.hop = { ax: c.pos.x, ay: c.pos.y, az: c.pos.z, bx, by: height(bx, bz), bz, h: Math.min(9, 0.9 + d * 0.16), T: Math.min(2.4, 0.75 + d / 26), t: 0, y0: c.yaw, yaw: Math.atan2(-dx, -dz), trail: 0 }
+    return null
+  }
+
+  /** before the controller: at the end of the chain, you can't walk further away, and you follow when they lead */
+  pre(inp: Inp, camYaw: number): Inp {
+    const r = this.game.mp?.remote, c = this.game.ctl
+    if (!this.linked || !r || this.hop || c.seat || c.held || r.seated || r.inBoat || r.carSeat) return inp
+    const dx = r.pos.x - c.pos.x, dz = r.pos.z - c.pos.z, d = Math.hypot(dx, dz)
+    if (d < CHAIN_LEN - 0.35) return inp
+    const ux = dx / d, uz = dz / d, sn = Math.sin(camYaw), cs = Math.cos(camYaw)
+    let wx = sn * inp.y - cs * inp.x, wz = cs * inp.y + sn * inp.x
+    const away = -(wx * ux + wz * uz)
+    if (away > 0) { wx += ux * away; wz += uz * away } // keep the sideways part: you can circle round them
+    let follow = false
+    if (Math.hypot(inp.x, inp.y) < 0.15 && d > CHAIN_LEN - 0.1) { const k = Math.min(1, (d - CHAIN_LEN + 0.6) / 0.8); wx = ux * k; wz = uz * k; follow = true }
+    return { ...inp, x: -wx * cs + wz * sn, y: wx * sn + wz * cs, ...(follow ? { run: r.speed > 3.7, fast: r.speed > 2.4 } : {}) }
+  }
+
+  /** after the controller: fly the hop, hold the chain length, draw the chain */
+  post(dt: number, frame: AvatarFrame) {
+    const g = this.game, c = g.ctl, r = g.mp?.remote
+    const h = this.hop
+    if (h) {
+      h.t += dt
+      const k = Math.min(1, h.t / h.T), e = smoother(k), arc = Math.sin(Math.PI * k)
+      const x = h.ax + (h.bx - h.ax) * e, z = h.az + (h.bz - h.az) * e
+      const y = Math.max(h.ay + (h.by - h.ay) * e + h.h * arc, height(x, z) + 0.35 * arc)
+      c.held = { x, y, z, yaw: h.y0 + angDiff(h.y0, h.yaw) * Math.min(1, k * 3) }
+      c.pos.set(x, y, z); c.yaw = c.held.yaw
+      c.tilt = 0.55 * arc; c.flyW = 0.85 * arc; frame.fly = c.flyW // a little superhero lean, arms out
+      if ((h.trail -= dt) <= 0) { h.trail = 0.16; g.spawnHeart(this.p.set(x, y + 1.2, z)) }
+      if (k >= 1) {
+        this.hop = null; c.held = null; c.tilt = 0; c.flyW = 0; c.pos.set(h.bx, h.by, h.bz); c.faceYaw = h.yaw; c.posture = 'stand'
+        g.spawnHeart(this.p.set(h.bx, h.by + 2, h.bz)); c.delight()
+      }
+    }
+    if (this.trail > 0 && r) { this.trail -= dt; if ((this.trail * 6) % 1 < dt * 6) g.spawnHeart(this.p.set(r.pos.x, r.pos.y + 1.6, r.pos.z)) }
+    if (this.on && r && r.status !== 'online') this.on = false // they left: the chain falls away
+
+    const linked = this.linked && !!r
+    if (linked && !h && !c.seat && !c.held && !r.seated && !r.inBoat && !r.carSeat && !r.adv.am) { // the chain is taut: hold me at its length
+      const dx = c.pos.x - r.pos.x, dz = c.pos.z - r.pos.z, d = Math.hypot(dx, dz), over = d - CHAIN_LEN
+      if (over > 0) {
+        const pull = over > 2.5 ? over - 2.5 + over * 0.25 : over * Math.min(1, dt * 12)
+        if (!c.nudge(-(dx / d) * pull, -(dz / d) * pull) && over > 2.5) { c.pos.x -= (dx / d) * pull; c.pos.z -= (dz / d) * pull } // blocked and far: never let it stretch for ever
+      }
+    }
+    this.draw(linked)
+  }
+
+  private build() {
+    const geo = new THREE.TorusGeometry(0.042, 0.011, 6, 12); geo.scale(1, 1.35, 1)
+    const mat = new THREE.MeshStandardMaterial({ color: '#f0b9a8', metalness: 0.85, roughness: 0.28, emissive: '#5a2a2a', emissiveIntensity: 0.25 })
+    this.mesh = new THREE.InstancedMesh(geo, mat, LINKS); this.mesh.frustumCulled = false; this.mesh.castShadow = true
+    const s = new THREE.Shape() // a little heart padlock in the middle of the chain
+    s.moveTo(0, -0.07); s.bezierCurveTo(-0.1, 0, -0.07, 0.07, 0, 0.035); s.bezierCurveTo(0.07, 0.07, 0.1, 0, 0, -0.07)
+    const hg = new THREE.ExtrudeGeometry(s, { depth: 0.02, bevelEnabled: true, bevelSize: 0.008, bevelThickness: 0.008, bevelSegments: 2 }); hg.center()
+    this.charm = new THREE.Mesh(hg, new THREE.MeshStandardMaterial({ color: '#ff7ea4', metalness: 0.4, roughness: 0.35, emissive: '#ff5a8a', emissiveIntensity: 0.35 }))
+    this.game.scene.add(this.mesh, this.charm)
+  }
+
+  private draw(show: boolean) {
+    if (!show) { if (this.mesh) this.mesh.visible = this.charm!.visible = false; return }
+    if (!this.mesh) this.build()
+    const g = this.game, r = g.mp!.remote!, mesh = this.mesh!, charm = this.charm!
+    const a = g.avatar.handWorld ? g.avatar.handWorld(this.a) : this.a.set(g.ctl.pos.x, g.ctl.pos.y + 0.9, g.ctl.pos.z)
+    const b = r.rig.handWorld ? r.rig.handWorld(this.b) : this.b.set(r.pos.x, r.pos.y + 0.9, r.pos.z)
+    const sag = Math.max(0.04, (CHAIN_LEN + 0.6 - a.distanceTo(b)) * 0.4)
+    for (let i = 0; i <= LINKS; i++) {
+      const t = i / LINKS, p = this.pts[i].lerpVectors(a, b, t)
+      p.y -= sag * 4 * t * (1 - t); p.y = Math.max(p.y, height(p.x, p.z) + 0.03)
+    }
+    for (let i = 0; i < LINKS; i++) {
+      const p0 = this.pts[i], p1 = this.pts[i + 1], dir = this.n.subVectors(p1, p0), len = dir.length() || 1e-4
+      dir.divideScalar(len)
+      this.q.setFromUnitVectors(THREE.Object3D.DEFAULT_UP, dir).multiply(this.q2.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, i & 1 ? Math.PI / 2 : 0))
+      this.m.compose(this.p.addVectors(p0, p1).multiplyScalar(0.5), this.q, this.s.set(1, Math.min(2.2, Math.max(0.6, len / 0.085)), 1))
+      mesh.setMatrixAt(i, this.m)
+    }
+    mesh.instanceMatrix.needsUpdate = true; mesh.visible = true
+    charm.position.copy(this.pts[LINKS >> 1]); charm.position.y -= 0.06; charm.lookAt(g.camera.position); charm.visible = true
+  }
+}

@@ -21,7 +21,9 @@ export interface NetState { x: number; y: number; z: number; yaw: number; sp: nu
   kb?: number; ke?: number
   /** Lumen Ridge: what I am doing on the mountain (0 none, 1 climb, 2 rope, 3 holding the rope, 4 giving a boost, 5 pull-up), how far along the wall or rope, offering a hand,
    *  chapters finished (0..6) and whether the wall's rope is down */
-  am?: number; aq?: number; hh?: number; dg?: number; ac?: number; rd?: number; jc?: number }
+  am?: number; aq?: number; hh?: number; dg?: number; ac?: number; rd?: number; jc?: number
+  /** my end of the chain is locked (1) */
+  ch?: number }
 export interface Member { userId: string; display: string; role: Role | null; appearance: Look | null; status: Presence; state: NetState | null }
 export interface Me { user: { id: string; name: string; display: string }; world: { id: string; code: string; members: Member[]; myRole: Role | null } | null }
 
@@ -37,7 +39,7 @@ export type ServerMsg =
 const num = (v: unknown, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : null)
 const POST = ['stand', 'crouch', 'sit', 'lie', 'perch']
 const EMOTES = ['wave', 'giggle', 'gaze', 'look', 'reach', 'doze', 'hug', 'kiss', 'offer', 'whistle', 'throw', 'dance', 'smooch']
-export const EVENTS = ['wave', 'heart', 'hug', 'breathe', 'sunset', 'push', 'kiss', 'flower', 'picnic', 'stars', 'fetch', 'pet', 'whistle', 'throw', 'ball', 'horn', 'boost', 'rope', 'photo', 'snooze', 'smooch', 'bell']
+export const EVENTS = ['wave', 'heart', 'hug', 'breathe', 'sunset', 'push', 'kiss', 'flower', 'picnic', 'stars', 'fetch', 'pet', 'whistle', 'throw', 'ball', 'horn', 'boost', 'rope', 'photo', 'snooze', 'smooch', 'bell', 'drag', 'chain']
 
 /** Anything arriving from the other browser is clamped and whitelisted before it touches the scene. */
 export function cleanState(s: unknown): NetState | null {
@@ -51,7 +53,7 @@ export function cleanState(s: unknown): NetState | null {
     em, ed: em ? num(o.ed, 0, 60) ?? 3 : 0, ei: Math.floor(num(o.ei, 0, 1e9) ?? 0), br: o.br ? 1 : 0, sg: o.sg === 1 || o.sg === 2 ? o.sg : 0, sa: num(o.sa, -1, 1) ?? 0, sv: num(o.sv, -8, 8) ?? 0,
     bt: o.bt === 1 || o.bt === 2 ? o.bt : 0, bp: num(o.bp, 0, 500) ?? 0, bv: num(o.bv, -3, 3) ?? 0, bd: o.bd === -1 ? -1 : 1,
     pt: o.pt === 1 ? 1 : 0, px: num(o.px, -400, 400) ?? 0, pz: num(o.pz, -400, 400) ?? 0, py: num(o.py, -10, 10) ?? 0, pa: Math.floor(num(o.pa, 0, 31) ?? 0), pf: o.pf ? 1 : 0, fl: o.fl ? 1 : 0, ...(isCharId(o.cid) ? { cid: o.cid } : {}), bl: num(o.bl, -6, 6) ?? 0,
-    ct: o.ct === 1 || o.ct === 2 ? o.ct : 0,
+    ct: o.ct === 1 || o.ct === 2 ? o.ct : 0, ...(o.ch === 1 ? { ch: 1 } : {}),
     ...(o.yt === 1 || o.yt === 2 ? { yt: o.yt } : {}),
     ...(typeof o.yx === 'number' && typeof o.yz === 'number' ? { yx: num(o.yx, -460, 460) ?? 0, yz: num(o.yz, -460, 460) ?? 0, yw: num(o.yw, -1e4, 1e4) ?? 0, yv: num(o.yv, -10, 10) ?? 0, ys: num(o.ys, -1, 1) ?? 0 } : {}),
     ...(typeof o.jc === 'number' ? { jc: Math.floor(num(o.jc, 0, 0x7fff) ?? 0) } : {}),

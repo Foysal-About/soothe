@@ -20,14 +20,15 @@ import { sound } from './audio/sound'
 import type { AdventureView } from './three/adventure'
 import type { HollowView } from './three/hollow'
 import { Minimap } from './ui/Minimap'
+import { Icon } from './ui/Icon'
 import { RotateCard, goLandscape, useAutoFullscreen } from './ui/Landscape'
 
 type Act = [icon: string, label: string, fn: () => void, keepOpen?: boolean]
 /** the Together panel: gestures that stay open for repeats, moves and shared moments that close it */
-const TOGETHER = (sit: string, mp: () => Multiplayer | null | undefined): { title: string; items: Act[] }[] => [
-  { title: 'Show you care', items: [['👋', `Wave at ${sit}`, () => mp()?.wave(), true], ['💗', 'Send a heart', () => mp()?.heart(), true], ['🤗', 'Give a hug', () => mp()?.hug()], ['😘', 'Kiss', () => mp()?.smooch()], ['💋', 'Blow a kiss', () => mp()?.kiss(), true], ['💃', 'Dance', () => mp()?.dance(), true]] },
-  { title: 'Come closer', items: [['🤝', 'Hold hands', () => mp()?.hand()], ['🫳', 'Drag along', () => mp()?.drag()], ['🌷', 'Give a flower', () => mp()?.flower()], ['🚶', `Walk to ${sit}`, () => mp()?.goTo()], ['🪑', `Sit beside ${sit}`, () => mp()?.sitBeside()]] },
-  { title: 'Share a moment', items: [['🧺', 'Have a picnic', () => mp()?.picnic()], ['🌅', 'Watch the sunset', () => mp()?.sunset()], ['✨', 'Look at the stars', () => mp()?.stargaze()]] },
+const TOGETHER = (sit: string, mp: () => Multiplayer | null | undefined, chained: boolean): { title: string; items: Act[] }[] => [
+  { title: 'Show you care', items: [['wave', `Wave at ${sit}`, () => mp()?.wave(), true], ['heart', 'Send a heart', () => mp()?.heart(), true], ['hug', 'Give a hug', () => mp()?.hug()], ['kiss', 'Kiss', () => mp()?.smooch()], ['kiss', 'Blow a kiss', () => mp()?.kiss(), true], ['dance', 'Dance', () => mp()?.dance(), true]] },
+  { title: 'Come closer', items: [['magnet', `Pull ${sit} close`, () => mp()?.pullClose()], [chained ? 'unchain' : 'chain', chained ? 'Unchain' : 'Chain up', () => mp()?.chain(), true], ['hand', 'Hold hands', () => mp()?.hand()], ['walk', 'Drag along', () => mp()?.drag()], ['flower', 'Give a flower', () => mp()?.flower()], ['walk', `Walk to ${sit}`, () => mp()?.goTo()], ['sit', `Sit beside ${sit}`, () => mp()?.sitBeside()]] },
+  { title: 'Share a moment', items: [['picnic', 'Have a picnic', () => mp()?.picnic()], ['sunset', 'Watch the sunset', () => mp()?.sunset()], ['stars', 'Look at the stars', () => mp()?.stargaze()]] },
 ]
 
 const PHASE: Record<string, string> = { in: 'Breathe in', hold: 'Hold gently', out: 'Breathe out' }
@@ -58,6 +59,7 @@ export default function App() {
   const [cr, setCr] = useState({ near: false, on: false, drv: false, pal: false, kmh: 0, lights: false }) // contextual car menu
   const [bn, setBn] = useState({ i: -1, on: false, pal: false, bed: false }) // contextual bench menu
   const [flying, setFlying] = useState(false)
+  const [chained, setChained] = useState(false)
   const [pup, setPup] = useState({ near: false, fire: false, busy: false, follow: false, hold: false, house: false }) // Paapie and the hearth
   const [panel, setPanel] = useState<Panel | 'pause' | 'leave' | null>(null)
   const [myChar, setMyChar] = useState<CharId | null>(() => savedChar()) // the body I chose; null = my role's own
@@ -88,6 +90,7 @@ export default function App() {
       const ci = g.benchNear(), c = { i: ci, on: g.ctl.onBench, pal: ci >= 0 && g.partnerOnBench(ci), bed: ci >= 0 && g.benches[ci].spot.kind === 'kbed' }
       setBn((o) => (o.i === c.i && o.on === c.on && o.pal === c.pal && o.bed === c.bed ? o : c))
       setFlying(g.ctl.flying && g.ctl.flyPhase !== 'landing')
+      setChained(g.tether.on)
       const u = { near: g.pupNear(), fire: g.fireNear(), busy: g.paapie.fetching, follow: g.paapie.following, hold: g.holdingBall, house: g.houseNear() }
       setPup((o) => (o.near === u.near && o.fire === u.fire && o.busy === u.busy && o.follow === u.follow && o.hold === u.hold && o.house === u.house ? o : u))
     }, 250)
@@ -240,23 +243,25 @@ export default function App() {
           {!adv.done && <p className="mt-1 opacity-80">{adv.goal}</p>}
           {adv.partner && <p className="mt-1 text-xs opacity-70">{adv.partner}</p>}
           <div className="mt-2 flex flex-wrap gap-1.5">
-            {adv.prompt && <button className="chip !min-h-9 !px-3 !text-xs" onClick={() => game.current?.interact()}>{adv.prompt.key ? `${adv.prompt.key} · ` : ''}{adv.prompt.text}</button>}
-            {adv.hand && <button className="chip !min-h-9 !px-3 !text-xs" onClick={() => game.current?.hand()}>Q · {adv.hand}</button>}
+            {adv.prompt && <button className="chip !min-h-9 !px-3 !text-xs" onClick={() => game.current?.interact()}><Icon n="hand" size={15} />{adv.prompt.key ? `${adv.prompt.key} · ` : ''}{adv.prompt.text}</button>}
+            {adv.hand && <button className="chip !min-h-9 !px-3 !text-xs" onClick={() => game.current?.hand()}><Icon n="hand" size={15} />Q · {adv.hand}</button>}
             {adv.chapter === 5 && !adv.done && adv.place === 'Lumen Summit' && <button className="chip !min-h-9 !px-3 !text-xs" onClick={() => game.current?.adventure.onPhoto()}>Summit photo</button>}
           </div>
         </aside>
       )}
 
-      <nav aria-label="Things to do" className={`nav-chips absolute inset-x-0 bottom-0 flex flex-wrap justify-end gap-2 pl-[148px] pr-3 transition-all duration-700 sm:justify-center sm:gap-2.5 sm:px-4 ${ui && !cr.on ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-6 opacity-0'}`} style={{ paddingBottom: 'max(1.1rem, env(safe-area-inset-bottom))' }}>
-        <button className="chip" onClick={act(() => game.current?.ctl.pond())}>Sit by the pond</button>
-        <button className="chip" onClick={act(() => game.current?.ctl.treeRest())}>Rest under a tree</button>
-        <button className="chip" onClick={act(() => game.current?.ctl.hilltop())}>Climb a hill</button>
-        <button className="chip" aria-pressed={breathing} onClick={act(() => (mp() ? mp()!.breathe() : game.current?.ctl.breathe()))}>{breathing ? 'Stop breathing' : 'Breathe together'}</button>
-        <button className="chip" onClick={act(() => game.current?.boatBoard())}>Row on the river</button>
-        <button className="chip" onClick={act(() => game.current?.toMountain())}>Lumen Ridge</button>
-        <button className="chip" onClick={act(() => game.current?.toHollow())}>Emerald Hollow</button>
-        {coupled && <button className="chip" aria-pressed={together} aria-expanded={together} onClick={() => setTogether(!together)}>Together</button>}
-        <button className="chip" onClick={() => { game.current?.ctl.cancel(); setQuiet(true); setMsg(null) }}>Just watch</button>
+      <nav aria-label="Things to do" className={`nav-chips absolute inset-x-0 bottom-0 flex gap-2 pl-[148px] pr-3 pt-2 transition-all duration-700 [&>*:first-child]:ml-auto [&>*:last-child]:mr-auto sm:gap-2 sm:px-4 ${ui && !cr.on ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-6 opacity-0'}`} style={{ paddingBottom: 'max(1.1rem, env(safe-area-inset-bottom))' }}>
+        <button className="chip" onClick={act(() => game.current?.ctl.pond())} aria-label="Sit by the pond" title="Sit by the pond"><Icon n="pond" /><span className="lbl">Sit by the pond</span></button>
+        <button className="chip" onClick={act(() => game.current?.ctl.treeRest())} aria-label="Rest under a tree" title="Rest under a tree"><Icon n="tree" /><span className="lbl">Rest under a tree</span></button>
+        <button className="chip" onClick={act(() => game.current?.ctl.hilltop())} aria-label="Climb a hill" title="Climb a hill"><Icon n="hill" /><span className="lbl">Climb a hill</span></button>
+        <button className="chip" aria-pressed={breathing} aria-label={breathing ? 'Stop breathing' : 'Breathe together'} onClick={act(() => (mp() ? mp()!.breathe() : game.current?.ctl.breathe()))}><Icon n="breathe" /><span className="lbl">{breathing ? 'Stop breathing' : 'Breathe together'}</span></button>
+        <button className="chip" onClick={act(() => game.current?.boatBoard())} aria-label="Row on the river" title="Row on the river"><Icon n="boat" /><span className="lbl">Row on the river</span></button>
+        <button className="chip" onClick={act(() => game.current?.toMountain())} aria-label="Lumen Ridge" title="Lumen Ridge"><Icon n="ridge" /><span className="lbl">Lumen Ridge</span></button>
+        <button className="chip" onClick={act(() => game.current?.toHollow())} aria-label="Emerald Hollow" title="Emerald Hollow"><Icon n="leaf" /><span className="lbl">Emerald Hollow</span></button>
+        {coupled && <button className="chip" aria-label={`Pull ${sit} close`} title={`Pull ${sit} close`} onClick={act(() => mp()?.pullClose())}><Icon n="magnet" /><span className="lbl">Pull close</span></button>}
+        {coupled && <button className="chip" aria-pressed={chained} aria-label={chained ? 'Unchain' : 'Chain up'} title={chained ? 'Unchain' : 'Chain up'} onClick={act(() => mp()?.chain())}><Icon n={chained ? 'unchain' : 'chain'} /><span className="lbl">{chained ? 'Unchain' : 'Chain up'}</span></button>}
+        {coupled && <button className="chip" aria-pressed={together} aria-expanded={together} aria-label="Together" onClick={() => setTogether(!together)}><Icon n="users" /><span className="lbl">Together</span></button>}
+        <button className="chip" aria-label="Just watch" title="Just watch" onClick={() => { game.current?.ctl.cancel(); setQuiet(true); setMsg(null) }}><Icon n="eye" /><span className="lbl">Just watch</span></button>
       </nav>
 
       <div className={`transition-opacity duration-700 ${ui ? 'opacity-100' : 'pointer-events-none opacity-0'}`}>
@@ -272,19 +277,19 @@ export default function App() {
             {!partner ? `Waiting for your person · ${me?.world?.code}` : partner.status === 'online' ? `${partner.name} is here` : partner.status === 'reconnecting' ? `${partner.name} is reconnecting…` : `${partner.name} is away`}
           </span>
           {link !== 'online' && <span className="rounded-full bg-[#f8e3b8]/95 px-3 py-1 text-xs font-semibold text-moss">{link === 'offline' ? 'Disconnected' : 'Reconnecting…'}</span>}
-          {hand && <button className="chip pointer-events-auto !min-h-9 !px-3 !text-xs" onClick={() => game.current?.hand()}>🤝 Q · {hand}</button>}
-          {drag && <button className="chip pointer-events-auto !min-h-9 !px-3 !text-xs" onClick={() => game.current?.adventure?.drag()}>🫳 G · {drag}</button>}
+          {hand && <button className="chip pointer-events-auto !min-h-9 !px-3 !text-xs" onClick={() => game.current?.hand()}><Icon n="hand" size={15} />Q · {hand}</button>}
+          {drag && <button className="chip pointer-events-auto !min-h-9 !px-3 !text-xs" onClick={() => game.current?.adventure?.drag()}><Icon n="hand" size={15} />G · {drag}</button>}
         </div>
       )}
 
       {ui && (sw.near || sw.on) && (
         <div className="absolute left-1/2 top-[24%] flex -translate-x-1/2 flex-col items-center gap-2" role="group" aria-label="Swing">
           {sw.on ? <>
-            <button className="chip" onClick={() => game.current?.swingLeave()}>Get off the swing</button>
+            <button className="chip" onClick={() => game.current?.swingLeave()}><Icon n="exit" />Get off the swing</button>
             {sw.pal && <span className="rounded-full bg-cream/90 px-3 py-1 text-xs font-semibold text-moss">Swinging together</span>}
           </> : <>
-            <button className="chip" onClick={act(() => game.current?.swingMount())}>Sit on the swing</button>
-            {sw.pal && <button className="chip" onClick={() => game.current?.swingPush()}>Give a push</button>}
+            <button className="chip" onClick={act(() => game.current?.swingMount())}><Icon n="seat" />Sit on the swing</button>
+            {sw.pal && <button className="chip" onClick={() => game.current?.swingPush()}><Icon n="push" />Give a push</button>}
           </>}
         </div>
       )}
@@ -292,9 +297,9 @@ export default function App() {
       {ui && !sw.near && !sw.on && (bt.near || bt.on) && (
         <div className="absolute left-1/2 top-[24%] flex -translate-x-1/2 flex-col items-center gap-2" role="group" aria-label="Boat">
           {bt.on ? <>
-            <button className="chip" onClick={() => game.current?.boatLeave()}>Step out of the boat</button>
+            <button className="chip" onClick={() => game.current?.boatLeave()}><Icon n="exit" />Step out of the boat</button>
             <span className="rounded-full bg-cream/90 px-3 py-1 text-xs font-semibold text-moss">{bt.rowing ? 'W / S or the stick to row · A / D to steer · hold S to turn around' : `${sit} is rowing`}</span>
-          </> : <button className="chip" onClick={act(() => game.current?.boatBoard())}>{bt.pal ? `Get in with ${sit}` : 'Get in the boat'}</button>}
+          </> : <button className="chip" onClick={act(() => game.current?.boatBoard())}><Icon n="boat" />{bt.pal ? `Get in with ${sit}` : 'Get in the boat'}</button>}
         </div>
       )}
 
@@ -313,20 +318,20 @@ export default function App() {
       {ui && !sw.near && !sw.on && !bt.near && !bt.on && !bk.on && (cr.near || cr.on) && (
         <div className="absolute left-1/2 top-[24%] flex -translate-x-1/2 flex-col items-center gap-2" role="group" aria-label="Car">
           {cr.on ? <>
-            <button className="chip" onClick={() => game.current?.carLeave()}>Step out of the car</button>
+            <button className="chip" onClick={() => game.current?.carLeave()}><Icon n="exit" />Step out of the car</button>
             <span className="rounded-full bg-cream/90 px-3 py-1 text-center text-xs font-semibold text-moss">{cr.drv ? 'W / S gas and brake · A / D steer · Space handbrake · H horn' : `${sit} is driving`}</span>
-          </> : <button className="chip" onClick={act(() => game.current?.carBoard())}>{cr.pal ? `Ride with ${sit}` : 'Get in the Maybach'}</button>}
+          </> : <button className="chip" onClick={act(() => game.current?.carBoard())}><Icon n="car" />{cr.pal ? `Ride with ${sit}` : 'Get in the Maybach'}</button>}
         </div>
       )}
 
       {ui && !sw.near && !sw.on && !bt.near && !bt.on && !cr.near && !cr.on && bn.i >= 0 && (
         <div className="absolute left-1/2 top-[24%] flex -translate-x-1/2 flex-col items-center gap-2" role="group" aria-label="Bench">
           {bn.on ? <>
-            <button className="chip" onClick={() => game.current?.ctl.leaveSeat()}>Stand up</button>
+            <button className="chip" onClick={() => game.current?.ctl.leaveSeat()}><Icon n="exit" />Stand up</button>
             {bn.pal && <span className="rounded-full bg-cream/90 px-3 py-1 text-xs font-semibold text-moss">Sitting together</span>}
           </> : <>
-            <button className="chip" onClick={act(() => game.current?.benchSit(bn.i))}>{bn.pal ? `Sit with ${sit}` : 'Sit on the bench'}</button>
-            {bn.bed && <button className="chip" onClick={act(() => game.current?.lieOnBed(bn.i))}>Lie down</button>}
+            <button className="chip" onClick={act(() => game.current?.benchSit(bn.i))}><Icon n="seat" />{bn.pal ? `Sit with ${sit}` : 'Sit on the bench'}</button>
+            {bn.bed && <button className="chip" onClick={act(() => game.current?.lieOnBed(bn.i))}><Icon n="bed" />Lie down</button>}
           </>}
         </div>
       )}
@@ -334,11 +339,11 @@ export default function App() {
       {ui && started && (
         <div className="absolute right-3 top-1/2 z-10 flex -translate-y-1/2 flex-col gap-2 max-[560px]:top-[44%]" role="group" aria-label="Paapie">
           <button className="chip flex items-center gap-2" onClick={act(() => game.current?.whistle())} aria-label={pup.follow ? 'Whistle: let Paapie roam' : 'Whistle for Paapie'}>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><circle cx="8" cy="14" r="5" /><path d="M12 11l9-3v4l-5 1.5" /><path d="M8 11v-2" /></svg>
+            <Icon n="whistle" />
             {pup.follow ? 'Let Paapie roam' : 'Whistle'}
           </button>
           <button className="chip flex items-center gap-2" onClick={act(() => game.current?.ballToHand())} disabled={pup.busy && !pup.hold} aria-label={pup.hold ? 'Put the ball away' : 'Take out the ball'}>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden><circle cx="12" cy="12" r="9" /><path d="M4 9c5 2 11 2 16 0M4 15c5-2 11-2 16 0" /></svg>
+            <Icon n="ball" />
             {pup.hold ? 'Put ball away' : 'Ball'}
           </button>
         </div>
@@ -348,22 +353,22 @@ export default function App() {
       {ui && !sw.on && !bt.on && !bn.on && (pup.near || pup.fire || pup.house) && (
         <div className="absolute bottom-[26%] left-1/2 flex -translate-x-1/2 flex-wrap items-center justify-center gap-2" role="group" aria-label="Paapie and the fire">
           {pup.near && <>
-            <button className="chip" onClick={act(() => game.current?.petPup())}>Pet Paapie</button>
-            <button className="chip" onClick={act(() => game.current?.sleepWithPup())}>Sleep beside Paapie</button>
+            <button className="chip" onClick={act(() => game.current?.petPup())}><Icon n="paw" />Pet Paapie</button>
+            <button className="chip" onClick={act(() => game.current?.sleepWithPup())}><Icon n="moon" />Sleep beside Paapie</button>
           </>}
-          {pup.house && <button className="chip" onClick={act(() => game.current?.enterHouse())}>Go into the house</button>}
-          {pup.fire && <button className="chip" onClick={act(() => game.current?.fireSit())}>Sit by the fire</button>}
+          {pup.house && <button className="chip" onClick={act(() => game.current?.enterHouse())}><Icon n="home" />Go into the house</button>}
+          {pup.fire && <button className="chip" onClick={act(() => game.current?.fireSit())}><Icon n="fire" />Sit by the fire</button>}
         </div>
       )}
 
       {coupled && ui && together && (
-        <div className="together absolute bottom-[14.5rem] right-3 grid w-[min(18.5rem,calc(100vw-1.5rem))] max-h-[calc(100dvh-17rem)] gap-3 overflow-y-auto overscroll-contain rounded-[26px] bg-cream/95 p-3 shadow-[0_14px_36px_-14px_rgba(47,74,54,.6)] sm:bottom-24 sm:right-6 sm:max-h-[calc(100dvh-8rem)]" role="group" aria-label="Together">
-          {TOGETHER(sit, mp).map((g) => (
+        <div className="together absolute bottom-[14.5rem] right-3 grid w-[min(18.5rem,calc(100vw-1.5rem))] max-h-[calc(100dvh-17rem)] gap-3 overflow-y-auto overscroll-contain glass rounded-[26px] p-3 shadow-[0_14px_36px_-14px_rgba(47,74,54,.5)] sm:bottom-24 sm:right-6 sm:max-h-[calc(100dvh-8rem)]" role="group" aria-label="Together">
+          {TOGETHER(sit, mp, chained).map((g) => (
             <section key={g.title} aria-label={g.title}>
               <h3 className="mb-1.5 px-1 text-[11px] font-bold uppercase tracking-[.14em] text-moss/55">{g.title}</h3>
               <div className="grid grid-cols-2 gap-1.5 [@media(max-height:500px)]:grid-cols-1">
                 {g.items.map(([icon, label, fn, keep]) => (
-                  <button key={label} className="tile" onClick={() => { setQuiet(false); if (!keep) setTogether(false); fn() }}><span aria-hidden className="w-6 shrink-0 text-center text-lg leading-none">{icon}</span><span>{label}</span></button>
+                  <button key={label} className="tile" aria-pressed={icon === 'unchain' || undefined} onClick={() => { setQuiet(false); if (!keep) setTogether(false); fn() }}><Icon n={icon} size={17} /><span>{label}</span></button>
                 ))}
               </div>
             </section>
@@ -382,9 +387,9 @@ export default function App() {
       {flash && <div className="pointer-events-none absolute inset-0 z-50 bg-white/80 transition-opacity duration-300" />}
       <RotateCard />
       <div className={`absolute right-3 z-30 flex gap-2 transition-opacity sm:right-5 ${shot ? 'pointer-events-none opacity-0' : ''} ${ui ? 'top-[9.4rem] sm:top-[12.6rem] [@media(max-height:500px)]:top-2 [@media(max-height:500px)]:right-[7.4rem]' : 'top-3 sm:top-4'}`} style={{ marginTop: 'env(safe-area-inset-top)' }}>
-        <button aria-label={muted ? 'Turn sound on' : 'Turn sound off'} aria-pressed={!muted} className="chip !min-h-10 !px-3.5 !text-sm" onClick={() => sound.toggle()}>{muted ? '♪ Sound off' : '♪ Sound on'}</button>
-        {started && <button aria-label="Take a photo" title="Photo (P)" className="chip !min-h-10 !px-3.5 !text-sm" onClick={() => void photo()}>📷 Photo</button>}
-        {started && <button aria-label="Menu" className="chip !min-h-10 !px-3.5 !text-sm" onClick={() => open('pause')}>☰ Menu</button>}
+        <button aria-label={muted ? 'Turn sound on' : 'Turn sound off'} aria-pressed={!muted} title={muted ? 'Sound off' : 'Sound on'} className="chip ico" onClick={() => sound.toggle()}><Icon n={muted ? 'mute' : 'sound'} /></button>
+        {started && <button aria-label="Take a photo" title="Photo (P)" className="chip ico" onClick={() => void photo()}><Icon n="photo" /></button>}
+        {started && <button aria-label="Menu" title="Menu (Esc)" className="chip ico" onClick={() => open('pause')}><Icon n="menu" /></button>}
       </div>
       {panel === 'pause' && <PauseMenu coupled={coupled} code={me?.world?.code} onResume={resume} onSettings={() => setPanel('settings')} onCharacters={() => setPanel('characters')} onHome={() => (coupled ? setPanel('leave') : goHome())} />}
       {panel === 'characters' && <CharacterPicker current={myChar ?? defaultChar(me?.world?.myRole ?? 'bf')} onEquip={equip} onClose={() => (started ? setPanel('pause') : setPanel(null))} />}

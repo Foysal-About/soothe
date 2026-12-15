@@ -20,6 +20,7 @@ import { Flock } from './sheep'
 import { Bench, buildGarden, buildTulipPatches } from './garden'
 import { BENCHES, CAR_SPOT, COTTAGE, cottageLocal, cottageWorld, inCottage } from './landmarks'
 import { Adventure } from './adventure'
+import { Tether } from './tether'
 import { inRidge, ridgeWaterDist } from './ridge'
 import { Cottage } from './cottage'
 import { Paapie } from './paapie'
@@ -50,6 +51,8 @@ export class Game {
   mp: Multiplayer | null = null
   /** the mountain expedition (Lumen Ridge): gameplay lives here, the meshes load on first approach */
   adventure: Adventure = new Adventure(this)
+  /** drag partner and the chain */
+  tether = new Tether(this)
   onAdventure?: () => void
   private ridgeLoading = false
   readonly swing = new Swing()
@@ -210,7 +213,7 @@ export class Game {
 
   /** back to the home screen without reloading: drop the partner connection, return to Momo, stop the keys */
   reset() {
-    this.mp?.dispose(); this.mp = null; this.picnic.clear(); this.hollow.reset(); this.adventure = new Adventure(this); this.ctl.held = null
+    this.mp?.dispose(); this.mp = null; this.picnic.clear(); this.hollow.reset(); this.adventure = new Adventure(this); this.tether.reset(); this.ctl.held = null
     this.ball.hide(); this.aim.on = false; this.throwing = false; this.aimRing.visible = this.aimDots.visible = false; this.paapie.setAuthority(true)
     this.charId = null; this.setRig(new Avatar()); this.teleport(0, 0, 2.1); this.car.v = 0; this.carOwner = 'none'; this.parkCar(); this.bikeOwner = 'none'; this.parkBike(); sound.engine(0, 0, 0, 0)
     this.ctl.quiet = false; this.mySlot = 0
@@ -466,9 +469,10 @@ export class Game {
     this.boat.rowSlot = rower
     this.boat.riders = (this.ctl.inBoat ? 1 : 0) + (this.mp?.remoteInBoat ? 1 : 0)
     this.boat.update(dt, t)
-    const walk = inBoat || this.ctl.inCar || this.ctl.onBike ? { x: 0, y: 0, run: false, lift: 0 } : this.adventure.pre(dt, inp, this.cam.camYaw)
+    const walk = inBoat || this.ctl.inCar || this.ctl.onBike ? { x: 0, y: 0, run: false, lift: 0 } : this.tether.pre(this.adventure.pre(dt, inp, this.cam.camYaw), this.cam.camYaw)
     const frame = this.ctl.update(dt, walk as typeof inp, this.cam.camYaw)
     this.adventure.post(dt, frame)
+    this.tether.post(dt, frame)
     if (this.driving && this.ctl.posture === 'perch') frame.grips = this.car.grips // both hands on the wheel
     if (this.ctl.onBike && this.ctl.posture === 'perch') frame.grips = this.pedaling ? this.bike.grips : this.bike.backGrips
     if (inBoat && this.rowing && this.ctl.posture === 'perch') frame.grips = this.boat.grips // the rower's hands are on the oars

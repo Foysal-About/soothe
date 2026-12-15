@@ -44,6 +44,8 @@ export class RemotePlayer {
   private breath = 0; private gs = 0; private rev = false
   /** what they are doing on the mountain (see adventure.ts) */
   adv = { am: 0, aq: 0, hh: 0, dg: 0, ac: 0, rd: 0 }
+  /** their end of the chain is locked */
+  ch = 0
   get speed() { return this.gs }
   private swimming = false; private swimW = 0; private swimCycle = 0; private swimSpeed = 0; private ripT = 0
 
@@ -115,6 +117,7 @@ export class RemotePlayer {
     }
     if (s.cid && s.cid !== (this.cid ?? defaultChar(this.member.role ?? 'gf'))) { this.cid = s.cid; this.build(); this.applyStatus() } // they changed character: swap the body, keep everything else
     if (s.jc) this.game.hollow.merge(s.jc)
+    this.ch = s.ch ?? 0
     this.adv = { am: s.am ?? 0, aq: s.aq ?? 0, hh: s.hh ?? 0, dg: s.dg ?? 0, ac: s.ac ?? 0, rd: s.rd ?? 0 }
     this.member.state = s
   }
@@ -280,6 +283,12 @@ export class Multiplayer {
     else if (n === 'boost' || n === 'rope' || n === 'photo') this.game.adventure?.onEvent(n, d)
     else if (n === 'bell') { if (Math.hypot(this.game.ctl.pos.x - r.pos.x, this.game.ctl.pos.z - r.pos.z) < 40) sound.chime('bell') }
     else if (n === 'horn') { const far = Math.hypot(this.game.camera.position.x - r.pos.x, this.game.camera.position.z - r.pos.z); sound.horn(Math.max(0.15, 1 - far / 90)) }
+    else if (n === 'drag') { // they called me over: fly to their side
+      if (d.x === undefined || d.z === undefined) return
+      if (this.game.tether.pulled(d.x, d.z)) this.onNote?.(`${this.name} wants you close. Hop off first, then come over.`)
+      else { this.onNote?.(`${this.name} pulled you close`); this.sendNow() }
+    }
+    else if (n === 'chain') { this.game.tether.on = !!d.x; this.onNote?.(d.x ? `${this.name} chained you together. Stay close.` : `${this.name} unlocked the chain`); this.sendNow() }
     else if (n === 'snooze') this.game.paapie.snooze()
     else if (n === 'pet') { this.game.paapie.pet(2.6); this.game.spawnHeart(this.game.paapie.headPos()) }
     else if (n === 'whistle') { // they whistled: we hear it, and Paapie (if this screen runs it) answers them
@@ -304,10 +313,10 @@ export class Multiplayer {
     const c = this.game.ctl
     this.sendAcc += dt
     const sg = c.onSwing ? c.seat!.slot + 1 : 0, bt = c.inBoat ? c.seat!.slot + 1 : 0, b = this.game.boat, ct = c.inCar ? c.seat!.slot + 1 : 0, car = this.game.car, yt = c.onBike ? c.seat!.slot + 1 : 0
-    const key = `${sg}|${bt}|${ct}|${yt}|${this.game.adventure?.mode ?? 0}|${this.game.adventure?.hh ? 1 : 0}|${this.game.adventure?.dg ? 1 : 0}|${this.game.adventure?.ac ?? 0}|${c.flying ? 1 : 0}|${c.posture}|${c.emote?.n ?? ''}|${c.emoteSeq}|${c.breathing ? 1 : 0}`
+    const key = `${sg}|${bt}|${ct}|${yt}|${this.game.adventure?.mode ?? 0}|${this.game.adventure?.hh ? 1 : 0}|${this.game.adventure?.dg ? 1 : 0}|${this.game.adventure?.ac ?? 0}|${c.flying ? 1 : 0}|${c.posture}|${c.emote?.n ?? ''}|${c.emoteSeq}|${c.breathing ? 1 : 0}|${this.game.tether.on ? 1 : 0}|${this.game.tether.hopping ? 1 : 0}`
     if (this.sendAcc >= 1 / 15 || key !== this.lastKey) { // 15 Hz, plus instantly on any posture/emote change
       this.sendAcc = 0; this.lastKey = key
-      this.net.send({ t: 's', s: { x: c.pos.x, y: c.pos.y, z: c.pos.z, yaw: c.yaw, sp: c.speed, run: c.run, po: c.posture, em: c.emote?.n ?? null, ed: c.emote?.d ?? 0, ei: c.emoteSeq, br: c.breathing ? 1 : 0, sg, sa: sg ? c.swing!.angle : 0, sv: sg ? c.swing!.vel : 0, bt, bp: b.p, bv: b.v, bd: b.dir, bl: b.lat, fl: c.flying ? 1 : 0, ...(this.game.charId ? { cid: this.game.charId } : {}), ...this.carFields(ct, car), ...this.bikeFields(yt), ...(this.game.hollow.mask ? { jc: this.game.hollow.mask } : {}), ...this.game.adventure?.payload(), ...this.game.paapie.payload(performance.now() / 1000) } })
+      this.net.send({ t: 's', s: { x: c.pos.x, y: c.pos.y, z: c.pos.z, yaw: c.yaw, sp: c.speed, run: c.run, po: c.posture, em: c.emote?.n ?? null, ed: c.emote?.d ?? 0, ei: c.emoteSeq, br: c.breathing ? 1 : 0, sg, sa: sg ? c.swing!.angle : 0, sv: sg ? c.swing!.vel : 0, bt, bp: b.p, bv: b.v, bd: b.dir, bl: b.lat, fl: c.flying || this.game.tether.hopping ? 1 : 0, ch: this.game.tether.on ? 1 : 0, ...(this.game.charId ? { cid: this.game.charId } : {}), ...this.carFields(ct, car), ...this.bikeFields(yt), ...(this.game.hollow.mask ? { jc: this.game.hollow.mask } : {}), ...this.game.adventure?.payload(), ...this.game.paapie.payload(performance.now() / 1000) } })
     }
   }
 
@@ -345,6 +354,20 @@ export class Multiplayer {
   /** take their hand, offer yours, or let go */
   hand() { this.game.hand() }
   drag() { this.game.adventure?.drag() }
+  /** fly them over to my side (their own screen moves them, so it looks the same on both) */
+  pullClose() {
+    if (!this.remote || this.status !== 'online') { this.onNote?.(`${this.name} isn't here right now.`); return }
+    const c = this.game.ctl
+    if (!c.seat && c.posture === 'stand') { c.emote = { n: 'reach', t: 0, d: 1.4 }; c.emoteSeq++ }
+    this.emit('drag', { x: c.pos.x, z: c.pos.z }); this.game.tether.called(); this.onNote?.(`Pulling ${this.name} close…`)
+  }
+  /** lock or unlock the chain between us */
+  chain() {
+    const t = this.game.tether
+    if (!t.on && (!this.remote || this.status !== 'online')) { this.onNote?.(`${this.name} isn't here right now.`); return }
+    t.on = !t.on; this.emit('chain', { x: t.on ? 1 : 0 }); this.sendNow()
+    this.onNote?.(t.on ? `Chained to ${this.name}. Walk together.` : 'Chain unlocked.')
+  }
   goTo() { const p = this.partnerPos(); if (p) this.game.ctl.goToPartner(p.x, p.z) }
   sitBeside() { const r = this.remote; if (r) this.game.ctl.sitBeside(r.pos.x, r.pos.z, r.yaw) }
   breathe() { const c = this.game.ctl; const was = c.breathing; c.breathe(); if (!was) this.emit('breathe') }

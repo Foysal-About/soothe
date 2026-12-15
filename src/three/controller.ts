@@ -372,6 +372,8 @@ export class Controller {
     if (height(o.x, o.z) > this.pos.y + 0.2) return false
     this.pos.x = o.x; this.pos.z = o.z; return true
   }
+  /** move by a small amount with the walking rules (slopes, water, trunks); false when blocked */
+  nudge(dx: number, dz: number) { return this.flying ? this.airStep(dx, dz) : this.step(dx, dz) }
   private step(dx: number, dz: number) {
     for (let k = 0; k < 3; k++) { // straight, then slide along x, then along z
       const ax = k === 2 ? 0 : dx, az = k === 1 ? 0 : dz
