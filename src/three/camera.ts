@@ -51,6 +51,8 @@ export class OrbitCamera {
   indoor = 0; private ik = 0
   /** a zoom of its own indoors (closer and lower limits), kept apart from the outdoor one */
   distIn = 2.4
+  /** true while the player is mid-jump: the view then rises only a little with them, so the screen doesn't bounce */
+  jumping = false; private baseY = NaN
   /** 0..1: lying on your back, the camera at your eyes looking up at the sky (drag to look around) */
   sky = 0
   readonly pivot = new THREE.Vector3()
@@ -77,7 +79,9 @@ export class OrbitCamera {
   update(dt: number, pos: THREE.Vector3, posture: Posture, bodyHeight: number, fly = 0) {
     const cs = bodyHeight > 1.3 ? 1.4 : 1
     this.ik += (this.indoor - this.ik) * (1 - Math.exp(-dt * 3))
-    this.target.set(pos.x, pos.y + (posture === 'lie' ? 0.5 : 1.05) * cs + 0.55 * this.boost, pos.z)
+    if (!this.jumping || Number.isNaN(this.baseY)) this.baseY = pos.y
+    const py = this.jumping ? this.baseY + Math.max(0, pos.y - this.baseY) * 0.2 : pos.y // a jump lifts the view by a fifth of its height
+    this.target.set(pos.x, py + (posture === 'lie' ? 0.5 : 1.05) * cs + 0.55 * this.boost, pos.z)
     this.pivot.lerp(this.target, 1 - Math.exp(-dt * (9 - 4.5 * fly + 16 * this.boost))) // in flight the camera trails a little, which reads as speed
     const pp = Math.max(this.camPitch, -0.05), cy = Math.cos(pp), right = this.right.set(-Math.cos(this.camYaw), 0, Math.sin(this.camYaw))
     const d = this.dist * (posture === 'lie' ? 0.8 : 1) * (cs > 1 ? 1.1 : 1) * (1 + 0.3 * fly) * (1 + 0.75 * this.boost) * (1 + (this.distIn / this.dist - 1) * this.ik)
