@@ -65,18 +65,31 @@ body {
 
 /* ---------- UI ---------- */
 .chip {
-  background: var(--color-cream);
+  /* frosted glass: the meadow shows through, the label stays readable */
+  display: inline-flex; align-items: center; justify-content: center; gap: .45rem; white-space: nowrap;
+  background: rgba(251,244,228,.34);
+  -webkit-backdrop-filter: blur(12px) saturate(1.4); backdrop-filter: blur(12px) saturate(1.4);
+  border: 1px solid rgba(255,255,255,.55);
   color: var(--color-moss);
   border-radius: 999px;
-  padding: 0 1.1rem;
-  min-height: 48px;
+  padding: 0 1rem;
+  min-height: 44px;
   font-weight: 600;
-  font-size: .95rem;
-  box-shadow: 0 2px 0 rgba(47,74,54,.18), 0 8px 18px -8px rgba(47,74,54,.35);
+  font-size: .9rem;
+  text-shadow: 0 1px 0 rgba(255,255,255,.45);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.5), 0 6px 18px -10px rgba(30,50,36,.45);
   transition: transform .18s ease, background .2s;
   cursor: pointer;
 }
-.chip:hover { background: #fff8ea; }
+.chip:hover { background: rgba(255,250,238,.6); }
+.chip:disabled { opacity: .5; cursor: default; }
+/* round icon-only buttons (sound, photo, menu) */
+.chip.ico { padding: 0; width: 44px; }
+/* the bottom row: one line that scrolls sideways instead of stacking over the view */
+.nav-chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 12px, #000 calc(100% - 12px), transparent); }
+.nav-chips::-webkit-scrollbar { display: none; }
+.nav-chips > * { flex: none; }
+.glass { background: rgba(251,244,228,.42); -webkit-backdrop-filter: blur(16px) saturate(1.4); backdrop-filter: blur(16px) saturate(1.4); border: 1px solid rgba(255,255,255,.5); }
 .chip:active { transform: translateY(2px) scale(.98); }
 .chip[aria-pressed="true"] { background: var(--color-moss); color: var(--color-cream); }
 .chip:focus-visible, .cta:focus-visible { outline: 3px solid #2f4a36; outline-offset: 3px; }
@@ -106,6 +119,7 @@ body {
 
 @media (max-width: 520px) {
   .chip { min-height: 40px; padding: 0 .8rem; font-size: .8rem; }
+  .chip.ico { width: 40px; }
 }
 
 .star { animation: tw var(--d, 3s) ease-in-out infinite alternate; animation-delay: var(--delay, 0s); }
@@ -126,7 +140,10 @@ body {
 
 /* phones on their side: little height, so everything in the corners gets smaller and flatter */
 @media (max-height: 500px) {
-  .chip { min-height: 34px; padding: 0 .75rem; font-size: .78rem; }
+  .chip { min-height: 34px; padding: 0 .7rem; font-size: .76rem; }
+  .chip.ico { width: 34px; }
+  .nav-chips .lbl { display: none; } /* icon-only on a sideways phone; each button keeps its aria-label */
+  .nav-chips .chip { width: 38px; padding: 0; }
   .nav-chips { padding-left: 11rem; padding-right: 6.5rem; gap: .4rem; justify-content: flex-start; }
   .together { bottom: 5.2rem; width: min(31rem, 66vw); max-height: calc(100dvh - 12rem); grid-template-columns: repeat(3, 1fr); padding: .6rem; gap: .5rem; }
   .tile { min-height: 36px; font-size: .74rem; padding: 0 .5rem; }
@@ -143,10 +160,11 @@ body {
 /* Together panel tiles: an icon and a short label, large enough to tap */
 .tile {
   display: flex; align-items: center; gap: .4rem; min-height: 44px; padding: 0 .6rem; border-radius: 16px;
-  background: rgba(255,255,255,.72); color: var(--color-moss); font-size: .82rem; font-weight: 600; line-height: 1.15; text-align: left; cursor: pointer;
+  background: rgba(255,255,255,.32); border: 1px solid rgba(255,255,255,.45); color: var(--color-moss); font-size: .82rem; font-weight: 600; line-height: 1.15; text-align: left; cursor: pointer;
   transition: background .2s, transform .15s;
 }
-.tile:hover { background: #fff; }
+.tile:hover { background: rgba(255,255,255,.62); }
+.tile[aria-pressed="true"] { background: var(--color-moss); color: var(--color-cream); }
 .tile:active { transform: scale(.97); }
 .tile:focus-visible { outline: 3px solid #2f4a36; outline-offset: 2px; }
 
