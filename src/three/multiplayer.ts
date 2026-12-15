@@ -122,6 +122,8 @@ export class RemotePlayer {
     this.member.state = s
   }
 
+  /** while they are away, this screen may move their body (pulled close, led on the chain) */
+  puppet(x: number, y: number, z: number, yaw: number) { this.buf = [{ t: performance.now(), x, y, z, yaw }] }
   setStatus(s: Presence) { this.status = s; this.member.status = s; this.applyStatus() }
   private applyStatus() {
     // away or not, the body stays solid (a see-through body showed its inner layers); the top pill says where they are
@@ -356,16 +358,17 @@ export class Multiplayer {
   drag() { this.game.adventure?.drag() }
   /** fly them over to my side (their own screen moves them, so it looks the same on both) */
   pullClose() {
-    if (!this.remote || this.status !== 'online') { this.onNote?.(`${this.name} isn't here right now.`); return }
+    if (!this.remote?.rig.root.visible) { this.onNote?.(`${this.name} isn't here right now.`); return }
     const c = this.game.ctl
+    if (this.status !== 'online') { if (!c.seat && c.posture === 'stand') { c.emote = { n: 'reach', t: 0, d: 1.4 }; c.emoteSeq++ } this.game.tether.pullAway(); this.onNote?.(`Pulling ${this.name} close…`); return }
     if (!c.seat && c.posture === 'stand') { c.emote = { n: 'reach', t: 0, d: 1.4 }; c.emoteSeq++ }
     this.emit('drag', { x: c.pos.x, z: c.pos.z }); this.game.tether.called(); this.onNote?.(`Pulling ${this.name} close…`)
   }
   /** lock or unlock the chain between us */
   chain() {
     const t = this.game.tether
-    if (!t.on && (!this.remote || this.status !== 'online')) { this.onNote?.(`${this.name} isn't here right now.`); return }
-    t.on = !t.on; this.emit('chain', { x: t.on ? 1 : 0 }); this.sendNow()
+    if (!t.on && !this.remote?.rig.root.visible) { this.onNote?.(`${this.name} isn't here right now.`); return }
+    t.on = !t.on; if (this.status === 'online') { this.emit('chain', { x: t.on ? 1 : 0 }); this.sendNow() }
     this.onNote?.(t.on ? `Chained to ${this.name}. Walk together.` : 'Chain unlocked.')
   }
   goTo() { const p = this.partnerPos(); if (p) this.game.ctl.goToPartner(p.x, p.z) }

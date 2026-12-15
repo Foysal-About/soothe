@@ -28,12 +28,22 @@ export class Tether {
 
   get hopping() { return !!this.hop }
   /** both ends locked and the partner is here */
-  get linked() { const r = this.game.mp?.remote; return this.on && !!r && r.status === 'online' && r.ch === 1 }
+  get linked() { const r = this.game.mp?.remote; return this.on && !!r && r.rig.root.visible && (r.status !== 'online' || r.ch === 1) }
+  /** their body is shown but their screen is closed: this screen moves it (pulled close, led on the chain) */
+  private away() { const r = this.game.mp?.remote; return r && r.status !== 'online' && r.rig.root.visible ? r : null }
+  private ghop: { ax: number; ay: number; az: number; t: number; T: number; h: number; yaw: number; trail: number } | null = null
 
   reset() { if (this.hop) this.game.ctl.held = null; this.on = false; this.hop = null; this.trail = 0; if (this.mesh) this.mesh.visible = this.charm!.visible = false }
 
   /** the caller's side: hearts trail the partner for the length of their flight */
   called() { this.trail = 2.6 }
+  /** they are away: fly the body this screen shows over to me */
+  pullAway() {
+    const r = this.away(), c = this.game.ctl; if (!r) return
+    const d = Math.hypot(r.pos.x - c.pos.x, r.pos.z - c.pos.z)
+    if (d < 1.3) return
+    this.ghop = { ax: r.pos.x, ay: r.pos.y, az: r.pos.z, t: 0, T: Math.min(2.4, 0.75 + d / 26), h: Math.min(9, 0.9 + d * 0.16), yaw: r.yaw, trail: 0 }
+  }
 
   /** the partner asked for me: fly over and land right beside them. Returns false (and why) when I can't. */
   pulled(px: number, pz: number): string | null {
@@ -51,7 +61,7 @@ export class Tether {
   /** before the controller: at the end of the chain, you can't walk further away, and you follow when they lead */
   pre(inp: Inp, camYaw: number): Inp {
     const r = this.game.mp?.remote, c = this.game.ctl
-    if (!this.linked || !r || this.hop || c.seat || c.held || r.seated || r.inBoat || r.carSeat) return inp
+    if (!this.linked || !r || r.status !== 'online' || this.hop || c.seat || c.held || r.seated || r.inBoat || r.carSeat) return inp
     const dx = r.pos.x - c.pos.x, dz = r.pos.z - c.pos.z, d = Math.hypot(dx, dz)
     if (d < CHAIN_LEN - 0.35) return inp
     const ux = dx / d, uz = dz / d, sn = Math.sin(camYaw), cs = Math.cos(camYaw)
@@ -82,10 +92,27 @@ export class Tether {
       }
     }
     if (this.trail > 0 && r) { this.trail -= dt; if ((this.trail * 6) % 1 < dt * 6) g.spawnHeart(this.p.set(r.pos.x, r.pos.y + 1.6, r.pos.z)) }
-    if (this.on && r && r.status !== 'online') this.on = false // they left: the chain falls away
+    const gr = this.away()
+    if (!gr) this.ghop = null
+    else if (this.ghop) { // their away body flies to land in front of me, facing me
+      const q = this.ghop; q.t += dt
+      const k = Math.min(1, q.t / q.T), e = smoother(k), arc = Math.sin(Math.PI * k)
+      const dx = q.ax - c.pos.x, dz = q.az - c.pos.z, d = Math.hypot(dx, dz) || 1
+      const bx = c.pos.x + (dx / d) * 0.85, bz = c.pos.z + (dz / d) * 0.85, by = height(bx, bz), face = Math.atan2(-dx, -dz)
+      const x = q.ax + (bx - q.ax) * e, z = q.az + (bz - q.az) * e, y = Math.max(q.ay + (by - q.ay) * e + q.h * arc, height(x, z) + 0.35 * arc)
+      gr.puppet(x, y, z, q.yaw + angDiff(q.yaw, face) * Math.min(1, k * 3))
+      if ((q.trail -= dt) <= 0) { q.trail = 0.16; g.spawnHeart(this.p.set(x, y + 1.2, z)) }
+      if (k >= 1) { this.ghop = null; g.spawnHeart(this.p.set(bx, by + 2, bz)) }
+    } else if (this.on) { // on the chain, their away body follows me at the chain's length
+      const dx = gr.pos.x - c.pos.x, dz = gr.pos.z - c.pos.z, d = Math.hypot(dx, dz), over = d - CHAIN_LEN
+      if (over > 0) {
+        const step = over > 4 ? over : Math.min(over, Math.max(c.speed, 1) * dt * 1.15), x = gr.pos.x - (dx / d) * step, z = gr.pos.z - (dz / d) * step
+        gr.puppet(x, height(x, z), z, Math.atan2(-dx, -dz))
+      }
+    }
 
     const linked = this.linked && !!r
-    if (linked && !h && !c.seat && !c.held && !r.seated && !r.inBoat && !r.carSeat && !r.adv.am) { // the chain is taut: hold me at its length
+    if (linked && r.status === 'online' && !h && !c.seat && !c.held && !r.seated && !r.inBoat && !r.carSeat && !r.adv.am) { // the chain is taut: hold me at its length
       const dx = c.pos.x - r.pos.x, dz = c.pos.z - r.pos.z, d = Math.hypot(dx, dz), over = d - CHAIN_LEN
       if (over > 0) {
         const pull = over > 2.5 ? over - 2.5 + over * 0.25 : over * Math.min(1, dt * 12)
