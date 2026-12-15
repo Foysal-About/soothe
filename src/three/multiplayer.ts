@@ -49,6 +49,8 @@ export class RemotePlayer {
   get speed() { return this.gs }
   private swimming = false; private swimW = 0; private swimCycle = 0; private swimSpeed = 0; private ripT = 0
 
+  /** flying (or being pulled through the air) */
+  get flying() { return this.tgt.fl === 1 && this.status === 'online' }
   get seatSlot() { return this.tgt.sg - 1 }
   get seated() { return this.tgt.sg > 0 && this.status === 'online' }
   get inBoat() { return this.tgt.bt > 0 && this.status === 'online' }
@@ -283,6 +285,7 @@ export class Multiplayer {
       this.onNote?.(`${this.name} gave you a flower`)
     }
     else if (n === 'boost' || n === 'rope' || n === 'photo') this.game.adventure?.onEvent(n, d)
+    else if (n === 'coffee') this.game.partnerCoffee()
     else if (n === 'bell') { if (Math.hypot(this.game.ctl.pos.x - r.pos.x, this.game.ctl.pos.z - r.pos.z) < 40) sound.chime('bell') }
     else if (n === 'horn') { const far = Math.hypot(this.game.camera.position.x - r.pos.x, this.game.camera.position.z - r.pos.z); sound.horn(Math.max(0.15, 1 - far / 90)) }
     else if (n === 'drag') { // they called me over: fly to their side

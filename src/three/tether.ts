@@ -17,6 +17,7 @@ export class Tether {
   /** my end of the chain is locked (the chain shows once both ends are) */
   on = false
   private hop: { ax: number; ay: number; az: number; bx: number; by: number; bz: number; h: number; T: number; t: number; y0: number; yaw: number; trail: number } | null = null
+  private carried = false // this flight was started by the chain (my partner flew off), so it lands when they do
   private trail = 0 // the caller's screen: hearts follow the partner while they fly over
   private mesh: THREE.InstancedMesh | null = null
   private charm: THREE.Mesh | null = null
@@ -61,8 +62,19 @@ export class Tether {
   /** before the controller: at the end of the chain, you can't walk further away, and you follow when they lead */
   pre(inp: Inp, camYaw: number): Inp {
     const r = this.game.mp?.remote, c = this.game.ctl
-    if (!this.linked || !r || r.status !== 'online' || this.hop || c.seat || c.held || r.seated || r.inBoat || r.carSeat) return inp
+    if (!this.linked || !r || r.status !== 'online' || this.hop || c.seat || c.held || r.seated || r.inBoat || r.carSeat) { this.carried = false; return inp }
     const dx = r.pos.x - c.pos.x, dz = r.pos.z - c.pos.z, d = Math.hypot(dx, dz)
+    // they flew off: the chain lifts me after them, and brings me down when they land
+    const alt = r.pos.y - height(r.pos.x, r.pos.z)
+    if (r.flying && alt > 2.5 && !c.flying) { c.toggleFlight(); this.carried = c.flying }
+    else if (this.carried && c.flyPhase === 'air' && (!r.flying || alt < 1.2)) { c.toggleFlight(); this.carried = false }
+    if (!c.flying) this.carried = false
+    if (this.carried && c.flyPhase === 'air') {
+      const lift = inp.lift ? inp.lift : Math.max(-1, Math.min(1, (r.pos.y - c.pos.y) / 1.5))
+      if (d < CHAIN_LEN - 0.8 || Math.hypot(inp.x, inp.y) > 0.15) return { ...inp, lift }
+      const k = Math.min(1, (d - CHAIN_LEN + 1.2) / 1.5), ux = dx / d, uz = dz / d, sn = Math.sin(camYaw), cs = Math.cos(camYaw)
+      return { ...inp, x: (-ux * cs + uz * sn) * k, y: (ux * sn + uz * cs) * k, lift }
+    }
     if (d < CHAIN_LEN - 0.35) return inp
     const ux = dx / d, uz = dz / d, sn = Math.sin(camYaw), cs = Math.cos(camYaw)
     let wx = sn * inp.y - cs * inp.x, wz = cs * inp.y + sn * inp.x
@@ -105,10 +117,9 @@ export class Tether {
       if (k >= 1) { this.ghop = null; g.spawnHeart(this.p.set(bx, by + 2, bz)) }
     } else if (this.on) { // on the chain, their away body follows me at the chain's length
       const dx = gr.pos.x - c.pos.x, dz = gr.pos.z - c.pos.z, d = Math.hypot(dx, dz), over = d - CHAIN_LEN
-      if (over > 0) {
-        const step = over > 4 ? over : Math.min(over, Math.max(c.speed, 1) * dt * 1.15), x = gr.pos.x - (dx / d) * step, z = gr.pos.z - (dz / d) * step
-        gr.puppet(x, height(x, z), z, Math.atan2(-dx, -dz))
-      }
+      const step = over <= 0 ? 0 : over > 4 ? over : Math.min(over, Math.max(c.speed, 1) * dt * 1.15), x = gr.pos.x - (dx / d) * step, z = gr.pos.z - (dz / d) * step
+      const ground = height(x, z), gy = c.flying ? Math.max(ground, c.pos.y - 0.3) : ground, y = gr.pos.y + (gy - gr.pos.y) * Math.min(1, dt * 4)
+      if (step > 0 || Math.abs(y - gr.pos.y) > 0.01) gr.puppet(x, Math.max(ground, y), z, step > 0 ? Math.atan2(-dx, -dz) : gr.yaw) // in the air with me when I fly
     }
 
     const linked = this.linked && !!r

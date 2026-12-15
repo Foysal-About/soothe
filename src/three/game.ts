@@ -163,7 +163,7 @@ export class Game {
     this.ctl.yaw = this.ctl.faceYaw = 2.1
     const garden = buildGarden(q); this.scene.add(garden.group, ...this.benches.map((b) => b.group))
     this.veg.flowerSpots.push(...garden.spots) // the butterflies find the garden
-    this.paapie = new Paapie(mobile ? 3 : 5); this.cottage = new Cottage(q); this.scene.add(this.cottage.group, this.paapie.group, this.ball.mesh)
+    this.paapie = new Paapie(mobile ? 3 : 5); this.cottage = new Cottage(q); this.scene.add(this.cottage.group, this.cottage.coffee.held, this.paapie.group, this.ball.mesh)
     { // the landing marker shown while aiming a throw: a ring where it will land and a dotted arc to it
       this.aimRing = new THREE.Mesh(new THREE.RingGeometry(0.26, 0.34, 28).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#fff4d6', transparent: true, opacity: 0.85, depthWrite: false }))
       const g = new THREE.BufferGeometry(); this.aimPos = new THREE.BufferAttribute(new Float32Array(26 * 3), 3); g.setAttribute('position', this.aimPos)
@@ -304,6 +304,36 @@ export class Game {
   /** standing on the lawn in front of the porch */
   houseNear() { if (this.cottage.inside || this.ctl.seat || this.ctl.posture !== 'stand' || this.ctl.flying) return false; const l = cottageLocal(this.ctl.pos.x, this.ctl.pos.z); return Math.abs(l.lx - 1) < 4.5 && l.lz > 3.5 && l.lz < 8.5 }
   enterHouse() { const c = cottageWorld(0.3, 0.9); this.ctl.walkTo(c.x, c.z) }
+  get inHouse() { return this.cottage.inside }
+  /** step straight out onto the front path, facing away from the door */
+  leaveHouse() { const p = cottageWorld(1.0, 5.4); this.teleport(p.x, p.z, COTTAGE.yaw); this.mp?.sendNow() }
+  /** house-local waypoints from where you are to the kitchen (through the front door, the hall and the side doorway) */
+  private kitchenRoute() {
+    const l = cottageLocal(this.ctl.pos.x, this.ctl.pos.z), pts: [number, number][] = []
+    if (!inCottage(this.ctl.pos.x, this.ctl.pos.z)) pts.push([1.0, 3.4], [1.0, 1.4])
+    else if (l.lz < -2.3) { // back wing: out of the room, along the hall, through the back doorway
+      if (l.lz < -3.7) { const d = [-5.4, -2.75, 1.6].reduce((a, b) => (Math.abs(b - l.lx) < Math.abs(a - l.lx) ? b : a)); pts.push([d, -4.3], [d, -3.0]) }
+      pts.push([0.2, -3.0], [0.2, -1.6])
+    }
+    if (!(inCottage(this.ctl.pos.x, this.ctl.pos.z) && l.lx < -2.8 && l.lz > -2.3)) pts.push([-2.2, -1.2], [-3.4, -1.2])
+    pts.push([-5.95, -0.95])
+    return pts
+  }
+  get brewing() { return this.cottage.coffee.busy }
+  get holdingCoffee() { return this.cottage.coffee.holding('me') }
+  /** walk to the island and brew a cup: grind, boil, pour; then carry the mug */
+  makeCoffee() {
+    const c = this.ctl; if (this.brewing || c.flying) return
+    c.cancel(); c.queue.push({ k: 'post', p: 'stand' })
+    for (const [lx, lz] of this.kitchenRoute()) { const w = cottageWorld(lx, lz); c.queue.push({ k: 'walk', x: w.x, z: w.z, r: 0.35 }) }
+    const at = cottageWorld(Cottage.COFFEE_AT.x, Cottage.COFFEE_AT.z), f = cottageWorld(Cottage.COFFEE_FACE.x, Cottage.COFFEE_FACE.z)
+    c.queue.push({ k: 'walk', x: at.x, z: at.z, r: 0.2 }, { k: 'face', yaw: Math.atan2(f.x - at.x, f.z - at.z) },
+      { k: 'emote', n: 'reach', d: 2.4, fx: () => { if (this.cottage.coffee.brew('me')) { this.mp?.emit('coffee', { x: 1 }); c.ev.message?.('Grinding the beans. It smells wonderful already.') } } },
+      { k: 'wait', d: 2.0 }, { k: 'emote', n: 'reach', d: 3.0, fx: () => c.ev.message?.('The kettle sings. A slow pour over the grounds...') },
+      { k: 'wait', d: 0.9 }, { k: 'emote', n: 'reach', d: 1.0, fx: () => setTimeout(() => c.ev.message?.('A warm cup of coffee, just for you.'), 900) })
+  }
+  /** the partner started a cup: play the same brew on this screen; the mug ends up in their hand */
+  partnerCoffee() { this.cottage.coffee.brew('pal') }
   fireNear() { const c = cottageWorld(-1.2, -0.95); return this.cottage.inside && Math.hypot(this.ctl.pos.x - c.x, this.ctl.pos.z - c.z) < 2.6 && !this.ctl.seat && this.ctl.posture === 'stand' }
   /** sit on the rug, each of you on your own side, looking at the fire */
   fireSit() { const c = cottageWorld(-1.2 + (this.mySlot ? 0.45 : -0.45), -1.0); this.ctl.sitAt(c.x, c.z, COTTAGE.yaw - Math.PI); this.mp?.sendNow() }
@@ -349,6 +379,7 @@ export class Game {
     for (let k = 0; k < 8; k++) { const x = c.pos.x + dx * d, z = c.pos.z + dz * d; if (waterDepth(x, z) < 0.1 && !inCottage(x, z) && Math.hypot(x, z) < WORLD.walk + 2) break; d *= 0.8 }
     return out.set(c.pos.x + dx * d, 0, c.pos.z + dz * d)
   }
+  private cupA = new THREE.Vector3(); private cupB = new THREE.Vector3()
   /** the right hand of a body (a ball is held there); bodies without one get a spot in front of the chest */
   private handPos(rig: Rig, p: THREE.Vector3, yaw: number, out: THREE.Vector3) {
     if (rig.handWorld) return rig.handWorld(out)
@@ -486,6 +517,9 @@ export class Game {
     this.flock.update(Date.now() / 1000, dt, people)
     { // the cottage (door, hearth, roof) and Paapie, who follows you both
       const inn = this.cottage.update(dt, this.ctl.pos.x, this.ctl.pos.z, this.camera.position)
+      { const r = this.mp?.remote, cf = this.cottage.coffee, live = r && r.rig.root.visible
+        if (this.ctl.flying) cf.putDown('me')
+        cf.update(dt, { me: this.handPos(this.avatar, this.ctl.pos, this.ctl.yaw, this.cupA), pal: live ? this.handPos(r.rig, r.pos, r.yaw, this.cupB) : null }, { me: this.ctl.yaw, pal: r?.yaw ?? 0 }) }
       if (inn === 'in') this.ctl.ev.message?.('Warm in here. The fire is crackling.')
       const r = this.mp?.remote, other = r && r.status === 'online' ? r.pos : null, pc = this.petCtx
       this.paapie.setAuthority(!other || this.mySlot === 0) // one screen runs Paapie's brain; the other shows what it sends
