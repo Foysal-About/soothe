@@ -92,7 +92,9 @@ export const gardenWorld = (lx: number, lz: number) => ({ x: GARDEN.x + lx * GC 
  * House: lx -2.8..2.8, lz -2.3..2.3; porch lz 2.3..3.9; door at lx 1.0.
  */
 /** the whole cottage (house, annex, back wing, yard) is built in its own local units and drawn this much bigger */
-export const COTTAGE_K = 1.5
+/** the cottage is drawn COTTAGE_K times bigger across the floor and COTTAGE_KV times taller (furniture keeps human heights);
+ * walls, gables, roof and chimney get a further COTTAGE_LIFT for high old ceilings */
+export const COTTAGE_K = 1.8, COTTAGE_KV = 1.2, COTTAGE_LIFT = 1.4
 export const COTTAGE = (() => {
   let best = { x: -40, z: -40, score: 1e9 }
   for (let r = 28; r <= 72; r += 2)

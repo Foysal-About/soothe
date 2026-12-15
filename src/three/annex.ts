@@ -19,6 +19,8 @@ export interface AnnexCtx {
   floorMat: THREE.Material; wallMat: THREE.Material; stone: THREE.Material; white: THREE.Material
   roofMat: THREE.Material; paneMat: THREE.Material
   WZ: number; WH: number; TH: number; RIDGE_Z: number; RIDGE_Y: number; EAVE_Y: number
+  /** the walls' extra lift (doorway lintels are divided by it so doors keep their height) */
+  S: number
 }
 
 const badges = new Map<string, THREE.MeshBasicMaterial>()
@@ -92,13 +94,13 @@ export function buildAnnex(c: AnnexCtx) {
   const KZ = -1.85
   add(0.8, 1.85, 0.7, -7.75, 0.925, -1.8, '#c9ced4'); add(0.74, 0.02, 0.01, -7.75, 1.2, -1.44, '#7c838b'); add(0.04, 0.5, 0.04, -7.45, 1.0, -1.42, '#7c838b') // fridge
   badge('Ninja CoolBox Fridge', 0.5, -7.75, 1.52, -1.447, '+z')
-  add(1.0, 0.86, 0.6, -6.85, 0.43, KZ, '#efe3cd'); add(1.02, 0.04, 0.62, -6.85, 0.88, KZ, '#5c6066') // cabinet + sink counter
+  add(1.0, 0.86, 0.6, -6.85, 0.43, KZ, '#8b5a36'); add(1.02, 0.04, 0.62, -6.85, 0.88, KZ, '#c79660') // cabinet + sink counter
   add(0.46, 0.03, 0.34, -6.85, 0.9, KZ + 0.02, '#2b2d31'); cyl(0.012, 0.28, -6.85, 1.04, KZ - 0.2, '#c5c9ce'); add(0.03, 0.03, 0.16, -6.85, 1.17, KZ - 0.12, '#c5c9ce')
   add(0.8, 0.86, 0.6, -5.9, 0.43, KZ, '#222428'); add(0.7, 0.4, 0.02, -5.9, 0.42, KZ + 0.31, '#0d1a22'); add(0.6, 0.03, 0.03, -5.9, 0.72, KZ + 0.33, '#c5c9ce') // oven
   add(0.82, 0.04, 0.62, -5.9, 0.88, KZ, '#17181b'); for (const [dx, dz] of [[-0.18, -0.12], [0.18, -0.12], [-0.18, 0.12], [0.18, 0.12]]) cyl(0.09, 0.012, -5.9 + dx, 0.91, KZ + dz, '#4a4d54')
   badge('Ninja Smart Oven', 0.34, -5.9, 0.8, KZ + 0.312, '+z'); badge('Ninja Induction Hob', 0.3, -5.9, 0.918, KZ + 0.02, 'up')
-  add(2.1, 0.86, 0.6, -4.45, 0.43, KZ, '#efe3cd'); add(2.12, 0.04, 0.62, -4.45, 0.88, KZ, '#5c6066')
-  for (let i = 0; i < 5; i++) add(0.38, 0.7, 0.01, -5.2 + i * 0.42, 0.45, KZ + 0.305, '#e2d3b8')
+  add(2.1, 0.86, 0.6, -4.45, 0.43, KZ, '#8b5a36'); add(2.12, 0.04, 0.62, -4.45, 0.88, KZ, '#c79660')
+  for (let i = 0; i < 5; i++) add(0.38, 0.7, 0.01, -5.2 + i * 0.42, 0.45, KZ + 0.305, '#a06c44')
   add(0.5, 0.3, 0.38, -5.15, 1.05, KZ, '#2a2c30'); add(0.34, 0.24, 0.02, -5.22, 1.05, KZ + 0.2, '#0d1a22'); add(0.08, 0.24, 0.02, -4.98, 1.05, KZ + 0.2, '#6d727a') // microwave
   badge('Ninja Microwave', 0.2, -4.98, 1.14, KZ + 0.212, '+z')
   add(0.3, 0.34, 0.34, -4.62, 1.07, KZ, '#26282c'); cyl(0.06, 0.02, -4.62, 1.25, KZ + 0.18, '#555a62'); badge('Ninja Air Fryer', 0.2, -4.62, 1.0, KZ + 0.172, '+z')
@@ -107,12 +109,18 @@ export function buildAnnex(c: AnnexCtx) {
   add(0.24, 0.17, 0.16, -3.58, 0.985, KZ, '#c9ced4'); add(0.2, 0.01, 0.02, -3.58, 1.07, KZ, '#25272b'); badge('Ninja Toaster', 0.14, -3.58, 1.0, KZ + 0.082, '+z')
   cyl(0.1, 0.2, -6.5, 1.0, KZ - 0.05, '#c9ced4', 0.12); cyl(0.04, 0.03, -6.5, 1.12, KZ - 0.05, '#25272b'); badge('Ninja Kettle', 0.13, -6.5, 1.0, KZ + 0.077, '+z')
   cyl(0.13, 0.22, -7.2, 1.01, KZ - 0.05, '#f1ece0', 0.15); badge('Ninja Rice Cooker', 0.16, -7.2, 1.0, KZ + 0.103, '+z')
-  add(0.8, 0.7, 0.32, -4.1, 1.85, -2.0, '#e6d8be'); add(0.8, 0.7, 0.32, -7.0, 1.85, -2.0, '#e6d8be'); add(0.9, 0.08, 0.5, -5.9, 1.55, -1.92, '#b8bdc4'); add(0.3, 0.55, 0.3, -5.9, 1.85, -2.0, '#b8bdc4') // wall cabinets + hood
+  add(0.8, 0.7, 0.32, -4.1, 1.85, -2.0, '#8b5a36'); add(0.8, 0.7, 0.32, -7.0, 1.85, -2.0, '#8b5a36'); add(0.9, 0.08, 0.5, -5.9, 1.55, -1.92, '#b87333'); add(0.3, 0.55, 0.3, -5.9, 1.85, -2.0, '#b87333') // wall cabinets + hood
+  for (let i = 0; i < 5; i++) cyl(0.018, 0.02, -5.2 + i * 0.42, 0.72, KZ + 0.315, '#d8b04a') // brass knobs
+  // open oak shelves over the run with plates and storage jars
+  for (const y of [1.45, 1.8]) add(1.5, 0.04, 0.26, -4.4, y, -2.02, '#7a4e2e')
+  const plate = (r: number, x: number, y: number, z: number, col: string) => P.push([new THREE.CylinderGeometry(r, r * 0.8, 0.015, 14).rotateX(Math.PI / 2 - 0.25).translate(x, y, z), col])
+  for (let i = 0; i < 6; i++) plate(0.1, -4.98 + i * 0.22, 1.58, -2.06, '#f3ead9')
+  for (let i = 0; i < 5; i++) cyl(0.055, 0.16, -5.0 + i * 0.25, 1.9, -2.02, ['#d9c08a', '#b5524a', '#e8dcc3', '#6f9a86', '#c58f8a'][i])
   badge('Ninja Range Hood', 0.3, -5.9, 1.55, -1.664, '+z')
 
   // --- dining table, four chairs, laptop, smart speaker
-  add(1.3, 0.05, 0.8, -5.0, 0.75, 0.1, '#c99f72'); for (const [dx, dz] of [[-0.58, -0.32], [0.58, -0.32], [-0.58, 0.32], [0.58, 0.32]]) add(0.06, 0.73, 0.06, -5.0 + dx, 0.37, 0.1 + dz, '#a9824f')
-  for (const dx of [-0.32, 0.32]) for (const s of [-1, 1]) { add(0.4, 0.04, 0.4, -5.0 + dx, 0.45, 0.1 + s * 0.68, '#8aa07a'); add(0.4, 0.4, 0.04, -5.0 + dx, 0.68, 0.1 + s * 0.88, '#8aa07a'); for (const [ax, az] of [[-0.17, -0.17], [0.17, -0.17], [-0.17, 0.17], [0.17, 0.17]]) add(0.04, 0.44, 0.04, -5.0 + dx + ax, 0.22, 0.1 + s * 0.68 + az, '#a9824f') }
+  add(1.3, 0.05, 0.8, -5.0, 0.75, 0.1, '#8b5a36'); for (const [dx, dz] of [[-0.58, -0.32], [0.58, -0.32], [-0.58, 0.32], [0.58, 0.32]]) add(0.06, 0.73, 0.06, -5.0 + dx, 0.37, 0.1 + dz, '#a9824f')
+  for (const dx of [-0.32, 0.32]) for (const s of [-1, 1]) { add(0.4, 0.04, 0.4, -5.0 + dx, 0.45, 0.1 + s * 0.68, '#7a4e2e'); add(0.4, 0.4, 0.04, -5.0 + dx, 0.68, 0.1 + s * 0.88, '#7a4e2e'); for (const [ax, az] of [[-0.17, -0.17], [0.17, -0.17], [-0.17, 0.17], [0.17, 0.17]]) add(0.04, 0.44, 0.04, -5.0 + dx + ax, 0.22, 0.1 + s * 0.68 + az, '#a9824f') }
   add(0.32, 0.02, 0.22, -4.75, 0.785, 0.2, '#b9bec6'); { const lid = box(0.32, 0.22, 0.015).rotateX(-0.3).translate(-4.75, 0.9, 0.09); P.push([lid, '#b9bec6']) }
   screen(0.28, 0.18, '#9fd0ff', '#e8f3ff', -4.75, 0.9, 0.1 + 0.0, 0).position.z = 0.112; badge('Ninja Laptop', 0.14, -4.75, 0.9, 0.078, '-z')
   cyl(0.055, 0.15, -5.35, 0.86, -0.1, '#26282c'); cyl(0.058, 0.012, -5.35, 0.94, -0.1, '#5fd3ff'); badge('Ninja Smart Speaker', 0.11, -5.35, 0.85, -0.04, '+z')
@@ -120,8 +128,20 @@ export function buildAnnex(c: AnnexCtx) {
   // --- TV lounge on the far wall: media cabinet, TV, soundbar, sofa, tower fan, wall air-conditioner, robot vacuum
   add(0.4, 0.45, 1.7, -7.9, 0.225, 0.4, '#a9824f'); add(0.1, 0.07, 0.95, -7.9, 0.485, 0.4, '#1d1e22'); badge('Ninja Soundbar', 0.2, -7.848, 0.485, 0.4, '+x')
   add(0.05, 0.62, 1.05, -8.1, 1.25, 0.4, '#16171a'); screen(0.98, 0.56, '#1d3b5c', '#6a4c93', -8.07, 1.25, 0.4, Math.PI / 2); badge('Ninja Smart TV', 0.28, -8.07, 0.9, 0.4, '+x')
-  add(0.85, 0.4, 1.6, -6.5, 0.2, 0.4, '#7f9a8a'); add(0.2, 0.55, 1.6, -6.15, 0.55, 0.4, '#7f9a8a'); for (const s of [-1, 1]) add(0.85, 0.3, 0.16, -6.5, 0.45, 0.4 + s * 0.8, '#6f8a7a')
-  cyl(0.1, 0.05, -7.65, 0.025, 1.8, '#26282c'); cyl(0.07, 1.0, -7.65, 0.55, 1.8, '#e9e9ea'); badge('Ninja Tower Fan', 0.12, -7.65, 0.8, 1.725, '-z')
+  // the farmhouse island (the coffee corner sits on it, see coffee.ts): oak base with panelled doors, a thick butcher-block top, turned legs
+  add(0.7, 0.8, 1.45, -6.6, 0.42, 0.55, '#8b5a36'); add(0.86, 0.08, 1.62, -6.6, 0.88, 0.55, '#c79660')
+  for (const dz of [-0.36, 0.0, 0.36]) { add(0.012, 0.55, 0.3, -6.244, 0.45, 0.55 + dz, '#a06c44'); add(0.012, 0.55, 0.3, -6.956, 0.45, 0.55 + dz, '#a06c44'); cyl(0.016, 0.02, -6.236, 0.62, 0.55 + dz + 0.1, '#d8b04a') }
+  for (const dx of [-0.38, 0.38]) for (const dz of [-0.76, 0.76]) cyl(0.04, 0.84, -6.6 + dx, 0.42, 0.55 + dz, '#7a4e2e')
+  for (const dz of [-0.1, 1.2]) { cyl(0.13, 0.04, -7.15, 0.6, dz, '#8b5a36'); for (const [ax, az] of [[-0.08, -0.08], [0.08, -0.08], [-0.08, 0.08], [0.08, 0.08]]) add(0.03, 0.6, 0.03, -7.15 + ax, 0.3, dz + az, '#7a4e2e') }
+  // hanging pot rack over the island: an oak frame on chains, copper pans
+  add(0.05, 0.05, 1.3, -6.85, 2.05, 0.55, '#7a4e2e'); add(0.05, 0.05, 1.3, -6.35, 2.05, 0.55, '#7a4e2e'); for (const dz of [-0.62, 0.62]) add(0.55, 0.05, 0.05, -6.6, 2.05, 0.55 + dz, '#7a4e2e')
+  for (const dz of [-0.62, 0.62]) add(0.01, 0.5, 0.01, -6.6, 2.3, 0.55 + dz, '#3a3a3a')
+  for (let i = 0; i < 4; i++) { const z = 0.08 + i * 0.32, r = 0.09 + (i % 2) * 0.03; add(0.01, 0.16, 0.01, -6.6, 1.95, z, '#3a3a3a'); cyl(r, 0.06, -6.6, 1.84 - r * 0.2, z, '#c0743f'); add(0.02, 0.02, 0.2, -6.6, 1.84, z + r + 0.08, '#2b2b2b') }
+  // a Welsh dresser on the front wall: cupboards below, plate rails above
+  add(1.4, 0.85, 0.45, -7.25, 0.425, 1.88, '#7a4e2e'); add(1.46, 0.05, 0.5, -7.25, 0.875, 1.88, '#c79660'); add(1.4, 1.2, 0.22, -7.25, 1.5, 2.0, '#7a4e2e'); add(1.5, 0.08, 0.3, -7.25, 2.14, 1.98, '#4f3220')
+  for (const y of [1.25, 1.65]) { add(1.32, 0.03, 0.2, -7.25, y, 1.9, '#8b5a36'); for (let i = 0; i < 5; i++) { const g = new THREE.CylinderGeometry(0.11, 0.09, 0.015, 14).rotateX(-Math.PI / 2 + 0.25).translate(-7.78 + i * 0.26, y + 0.12, 1.96); P.push([g, ['#f3ead9', '#9db8c9', '#f3ead9', '#c58f8a', '#f3ead9'][i]]) } }
+  for (const dx of [-0.35, 0.35]) { add(0.6, 0.65, 0.012, -7.25 + dx, 0.42, 1.65, '#8b5a36'); cyl(0.018, 0.02, -7.25 + dx * 0.25, 0.48, 1.64, '#d8b04a') }
+  cyl(0.1, 0.05, -7.7, 0.025, -0.75, '#26282c'); cyl(0.07, 1.0, -7.7, 0.55, -0.75, '#e9e9ea'); badge('Ninja Tower Fan', 0.12, -7.7, 0.8, -0.675, '+z')
   add(0.22, 0.28, 0.85, -8.05, 2.15, -0.9, '#f2f2f0'); add(0.1, 0.03, 0.8, -7.97, 2.06, -0.9, '#8a8f96'); badge('Ninja Cool Air AC', 0.3, -7.935, 2.17, -0.9, '+x')
 
   // --- bathroom: shower stall, washing machine, toilet with a smart seat, vanity with a smart mirror, water heater
@@ -146,7 +166,8 @@ export function buildAnnex(c: AnnexCtx) {
   for (let x = -5.0; x < -4.1; x += 0.4) c.W(x, 0.6, 0.2)
   for (let x = -7.75; x < -3.4; x += 0.45) c.W(x, -1.8, 0.35)
   c.W(-5.0, 0.1, 0.55); c.W(-5.4, 0.1, 0.4); c.W(-4.6, 0.1, 0.4)
-  for (let z = -0.3; z <= 1.1; z += 0.45) c.W(-6.4, z, 0.4)
+  for (let z = -0.15; z <= 1.3; z += 0.36) c.W(-6.6, z, 0.4) // island
+  for (let x = -7.85; x <= -6.6; x += 0.4) c.W(x, 1.9, 0.28) // dresser
   for (let z = -0.3; z <= 1.1; z += 0.45) c.W(-7.9, z, 0.25)
   c.W(-4.5, 0.9, 0.35)
 
@@ -192,7 +213,7 @@ export function buildWing(c: AnnexCtx) {
   const tz = (a: number, b: number, z: number, y0 = 0, y1 = h) => { c.walls.push(part(box(b - a, y1 - y0, 0.12, (a + b) / 2, (y0 + y1) / 2, z), c.wallMat, 0, 0, 0)) }
   const tx = (a: number, b: number, x: number) => { c.walls.push(part(box(0.12, h, b - a, x, h / 2, (a + b) / 2), c.wallMat, 0, 0, 0)) }
   const doors = [-5.4, -2.75, 1.6]; let px = x0
-  for (const d of doors) { tz(px, d - 0.5, -3.7); px = d + 0.5 } tz(px, x1, -3.7); tz(x0, x1, -3.7, 2.2, h)
+  for (const d of doors) { tz(px, d - 0.5, -3.7); px = d + 0.5 } tz(px, x1, -3.7); tz(x0, x1, -3.7, 2.2 / c.S, h)
   tx(z1, -3.7, -4.6); tx(z1, -3.7, -0.9)
 
   // hall: shoe bench, console with a lamp, air purifier

@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { COTTAGE_K } from './landmarks'
+import { COTTAGE_K, COTTAGE_KV } from './landmarks'
 
 /**
  * The gaming bedroom: the middle room of the back wing (house-local x -4.6..-0.9, z -3.7..-11.5). Built in metres in a group that
@@ -146,7 +146,7 @@ const neonTex = (text: string, col: string) => tex(512, 160, (x) => { x.font = '
 
 export interface GameRoomCtx { G: THREE.Group; W: (lx: number, lz: number, r: number) => void }
 export function buildGameRoom(c: GameRoomCtx) {
-  const R = new THREE.Group(); R.position.set(ROOM.lx, 0, ROOM.lz); R.scale.setScalar(1 / K); c.G.add(R)
+  const R = new THREE.Group(); R.position.set(ROOM.lx, 0, ROOM.lz); R.scale.set(1 / K, 1 / COTTAGE_KV, 1 / K); c.G.add(R)
   const put = <T extends THREE.Object3D>(o: T, x: number, y: number, z: number, ry = 0) => { o.position.set(x, y, z); o.rotation.y = ry; R.add(o); return o }
   const col = (x: number, z: number, r: number) => c.W(ROOM.lx + x / K, ROOM.lz + z / K, r / K)
   const P: [THREE.BufferGeometry, string][] = []

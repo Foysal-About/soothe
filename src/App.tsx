@@ -60,7 +60,7 @@ export default function App() {
   const [bn, setBn] = useState({ i: -1, on: false, pal: false, bed: false }) // contextual bench menu
   const [flying, setFlying] = useState(false)
   const [chained, setChained] = useState(false)
-  const [pup, setPup] = useState({ near: false, fire: false, busy: false, follow: false, hold: false, house: false }) // Paapie and the hearth
+  const [pup, setPup] = useState({ near: false, fire: false, busy: false, follow: false, hold: false, house: false, inside: false, brew: false }) // Paapie, the hearth and the house
   const [panel, setPanel] = useState<Panel | 'pause' | 'leave' | null>(null)
   const [myChar, setMyChar] = useState<CharId | null>(() => savedChar()) // the body I chose; null = my role's own
   useAutoFullscreen(started)
@@ -91,8 +91,8 @@ export default function App() {
       setBn((o) => (o.i === c.i && o.on === c.on && o.pal === c.pal && o.bed === c.bed ? o : c))
       setFlying(g.ctl.flying && g.ctl.flyPhase !== 'landing')
       setChained(g.tether.on)
-      const u = { near: g.pupNear(), fire: g.fireNear(), busy: g.paapie.fetching, follow: g.paapie.following, hold: g.holdingBall, house: g.houseNear() }
-      setPup((o) => (o.near === u.near && o.fire === u.fire && o.busy === u.busy && o.follow === u.follow && o.hold === u.hold && o.house === u.house ? o : u))
+      const u = { near: g.pupNear(), fire: g.fireNear(), busy: g.paapie.fetching, follow: g.paapie.following, hold: g.holdingBall, house: g.houseNear(), inside: g.inHouse && !g.ctl.flying, brew: g.brewing }
+      setPup((o) => (o.near === u.near && o.fire === u.fire && o.busy === u.busy && o.follow === u.follow && o.hold === u.hold && o.house === u.house && o.inside === u.inside && o.brew === u.brew ? o : u))
     }, 250)
     return () => clearInterval(id)
   }, [])
@@ -350,7 +350,7 @@ export default function App() {
       )}
       {ui && started && pup.hold && <AimPad onAim={(x, y) => game.current?.setAim(x, y)} onEnd={(fire) => game.current?.endAim(fire)} />}
 
-      {ui && !sw.on && !bt.on && !bn.on && (pup.near || pup.fire || pup.house) && (
+      {ui && !sw.on && !bt.on && !bn.on && (pup.near || pup.fire || pup.house || pup.inside) && (
         <div className="absolute bottom-[26%] left-1/2 flex -translate-x-1/2 flex-wrap items-center justify-center gap-2" role="group" aria-label="Paapie and the fire">
           {pup.near && <>
             <button className="chip" onClick={act(() => game.current?.petPup())}><Icon n="paw" />Pet Paapie</button>
@@ -358,6 +358,8 @@ export default function App() {
           </>}
           {pup.house && <button className="chip" onClick={act(() => game.current?.enterHouse())}><Icon n="home" />Go into the house</button>}
           {pup.fire && <button className="chip" onClick={act(() => game.current?.fireSit())}><Icon n="fire" />Sit by the fire</button>}
+          {pup.inside && <button className="chip" disabled={pup.brew} aria-busy={pup.brew} onClick={act(() => game.current?.makeCoffee())}><Icon n="coffee" />{pup.brew ? 'Brewing…' : 'Make a cup of coffee'}</button>}
+          {pup.inside && <button className="chip" onClick={act(() => game.current?.leaveHouse())}><Icon n="exit" />Go outside</button>}
         </div>
       )}
 

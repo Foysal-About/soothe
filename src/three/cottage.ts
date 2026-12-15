@@ -1,9 +1,10 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { COTTAGE, COTTAGE_K, cottageLocal, cottageWorld, inCottage } from './landmarks'
+import { COTTAGE, COTTAGE_K, COTTAGE_KV, COTTAGE_LIFT, cottageLocal, cottageWorld, inCottage } from './landmarks'
 import { rng } from './noise'
 import { buildAnnex, buildWing } from './annex'
 import { buildGameRoom } from './gameroom'
+import { Coffee } from './coffee'
 import { height, pathDist } from './terrain'
 import type { Quality, Solid } from './vegetation'
 
@@ -38,9 +39,9 @@ export function porchBenchMesh() {
   return furniture(p)
 }
 
-/** a deep two-seat sofa in oatmeal linen */
+/** a deep two-seat sofa in old rose velvet on dark oak feet */
 export function sofaMesh() {
-  const fabric = '#d8c7ae', dark = '#bba98f', wood = '#7a5a3c'
+  const fabric = '#9a5a4e', dark = '#7d4438', wood = '#4f3220'
   const p: [THREE.BufferGeometry, string][] = [
     [box(2.0, 0.22, 0.78, 0, TOP - 0.26, -0.04), dark], [box(0.86, 0.14, 0.66, -0.45, TOP - 0.07, 0.0), fabric], [box(0.86, 0.14, 0.66, 0.45, TOP - 0.07, 0.0), fabric],
     [box(2.0, 0.5, 0.2, 0, 0.62, -0.36), fabric], [box(0.2, 0.34, 0.78, -1.0, 0.5, -0.04), dark], [box(0.2, 0.34, 0.78, 1.0, 0.5, -0.04), dark],
@@ -83,6 +84,22 @@ const shingles = () => canvasTex(128, 128, (x) => {
     x.fillStyle = `rgb(${125 * tone | 0},${72 * tone | 0},${60 * tone | 0})`; x.fillRect(c * 32 + ox + 1, r * 16 + 1, 30, 14)
   }
 })
+/** old timber framing: limewashed plaster panels between dark oak beams, with a brace in each panel */
+const timber = () => canvasTex(128, 128, (x) => {
+  x.fillStyle = '#efe3c6'; x.fillRect(0, 0, 128, 128)
+  for (let i = 0; i < 260; i++) { x.fillStyle = `rgba(${150 + (i % 5) * 12},${130 + (i % 7) * 8},100,.08)`; x.fillRect((i * 37) % 128, (i * 61) % 128, 3 + (i % 4), 2 + (i % 3)) }
+  x.fillStyle = '#5a3b26'; x.fillRect(0, 0, 9, 128); x.fillRect(119, 0, 9, 128); x.fillRect(0, 0, 128, 7); x.fillRect(0, 121, 128, 7); x.fillRect(0, 60, 128, 8)
+  x.strokeStyle = '#5a3b26'; x.lineWidth = 8; x.beginPath(); x.moveTo(6, 122); x.lineTo(122, 66); x.stroke()
+  x.fillStyle = 'rgba(0,0,0,.18)'; for (const y of [7, 68]) x.fillRect(9, y, 110, 2)
+})
+/** inside: sage striped wallpaper with tiny cream flowers over an oak wainscot and chair rail */
+const wallpaper = () => canvasTex(128, 256, (x) => {
+  x.fillStyle = '#dfe2c9'; x.fillRect(0, 0, 128, 256)
+  for (let i = 0; i < 4; i++) { x.fillStyle = 'rgba(160,175,135,.45)'; x.fillRect(i * 32 + 4, 0, 10, 256) }
+  for (let r = 0; r < 9; r++) for (let c = 0; c < 4; c++) { x.fillStyle = r % 2 ? '#f6efdc' : '#e8b7a5'; x.beginPath(); x.arc(c * 32 + 23 + (r % 2) * 4, r * 18 + 10, 2.6, 0, 7); x.fill() }
+  x.fillStyle = '#7a5032'; x.fillRect(0, 168, 128, 88); x.fillStyle = '#5a3b26'; x.fillRect(0, 164, 128, 8)
+  for (let c = 0; c < 4; c++) { x.strokeStyle = 'rgba(40,22,10,.55)'; x.lineWidth = 3; x.strokeRect(c * 32 + 5, 182, 22, 62) }
+}, [5, 1])
 function uv(g: THREE.BufferGeometry, u: number, v: number) { const a = g.attributes.uv; for (let i = 0; i < a.count; i++) a.setXY(i, a.getX(i) * u, a.getY(i) * v); return g }
 
 /* ------------------------------------------------------------------ the cottage ------------------------------------------------------------------ */
@@ -109,9 +126,10 @@ export class Cottage {
   private room!: { tick(t: number, inRoom: boolean, near: boolean): void }
 
   constructor(q: Quality) {
-    const G = this.group; G.position.set(COTTAGE.x, COTTAGE.y, COTTAGE.z); G.rotation.y = COTTAGE.yaw; G.scale.setScalar(COTTAGE_K)
+    const G = this.group; G.position.set(COTTAGE.x, COTTAGE.y, COTTAGE.z); G.rotation.y = COTTAGE.yaw; G.scale.set(COTTAGE_K, COTTAGE_KV, COTTAGE_K)
+    const tall: THREE.Object3D[] = [], S = COTTAGE_LIFT // structure that rises for the high ceilings (see the end)
     const R = rng(77)
-    const wood = boards('#c99f72', 'rgba(70,40,20,.55)'), woodIn = boards('#efe1c8', 'rgba(120,90,60,.35)', 6), floorT = boards('#b88a5c', 'rgba(60,35,15,.6)', 6)
+    const wood = timber(), woodIn = wallpaper(), floorT = boards('#94613b', 'rgba(40,20,8,.7)', 6)
     this.wallMat = lam({ map: wood })
     const inner = lam({ map: woodIn }), white = lam({ color: '#f6efe3' }), trim = lam({ color: '#f3ead9' })
     const part = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, shadow = true) => {
@@ -133,13 +151,13 @@ export class Cottage {
       const m = side === 'z' ? part(g, this.wallMat, cx, cy, z) : part(g, this.wallMat, z, cy, cx)
       this.walls.push(m)
       const lin = side === 'z' ? part(box(w, h, 0.03), inner, cx, cy, z - Math.sign(z) * (TH / 2 + 0.015), false) : part(box(0.03, h, w), inner, z - Math.sign(z) * (TH / 2 + 0.015), cy, cx, false)
-      lin.receiveShadow = true
+      lin.receiveShadow = true; tall.push(lin)
     }
     const dl = DOOR.x - DOOR.w / 2, dr = DOOR.x + DOOR.w / 2
-    wall(-WX, -0.3, 0, WH, -WZ, 'z'); wall(0.7, WX, 0, WH, -WZ, 'z'); wall(-0.3, 0.7, 2.2, WH, -WZ, 'z') // back, with a doorway into the wing
+    wall(-WX, -0.3, 0, WH, -WZ, 'z'); wall(0.7, WX, 0, WH, -WZ, 'z'); wall(-0.3, 0.7, 2.2 / S, WH, -WZ, 'z') // back, with a doorway into the wing
     wall(-WZ, WZ, 0, WH, WX, 'x')
-    wall(-WZ, -1.7, 0, WH, -WX, 'x'); wall(-0.7, WZ, 0, WH, -WX, 'x'); wall(-1.7, -0.7, 2.2, WH, -WX, 'x') // left wall opens into the annex
-    wall(-WX, dl, 0, FRONT_H, WZ, 'z'); wall(dr, WX, 0, FRONT_H, WZ, 'z'); wall(dl, dr, DOOR.h, FRONT_H, WZ, 'z') // front around the doorway
+    wall(-WZ, -1.7, 0, WH, -WX, 'x'); wall(-0.7, WZ, 0, WH, -WX, 'x'); wall(-1.7, -0.7, 2.2 / S, WH, -WX, 'x') // left wall opens into the annex
+    wall(-WX, dl, 0, FRONT_H, WZ, 'z'); wall(dr, WX, 0, FRONT_H, WZ, 'z'); wall(dl, dr, DOOR.h / S, FRONT_H, WZ, 'z') // front around the doorway
     // gables: the part of each end wall between the eaves line and the roof
     for (const sx of [-1, 1]) {
       const sh = new THREE.Shape(); const sl = (EAVE_Y + 0.157)
@@ -204,8 +222,7 @@ export class Cottage {
     // --- chimney: stone, through the roof above the fireplace, with a trickle of smoke
     const stoneT = canvasTex(64, 64, (x) => { x.fillStyle = '#9b948a'; x.fillRect(0, 0, 64, 64); for (let r = 0; r < 4; r++) for (let c = 0; c < 3; c++) { x.fillStyle = `hsl(30,6%,${50 + ((r * 5 + c * 11) % 5) * 4}%)`; x.fillRect(c * 21 + (r % 2) * 10 - 10, r * 16 + 1, 19, 14) } }, [1, 2.5])
     const FP = { x: -1.2, z: -WZ + 0.55 }
-    part(box(0.9, 3.2, 0.9), lam({ map: stoneT }), FP.x, 3.3, FP.z - 0.1)
-    part(box(1.05, 0.14, 1.05), lam({ color: '#6f6a62' }), FP.x, 4.95, FP.z - 0.1)
+    tall.push(part(box(0.9, 3.2, 0.9), lam({ map: stoneT }), FP.x, 3.3, FP.z - 0.1), part(box(1.05, 0.14, 1.05), lam({ color: '#6f6a62' }), FP.x, 4.95, FP.z - 0.1))
 
     // --- the fireplace inside (stone surround, mantel, logs, flames) and a rug in front of it
     part(box(1.5, 1.35, 0.55), lam({ map: stoneT }), FP.x, 0.68, -WZ + 0.45)
@@ -267,7 +284,7 @@ export class Cottage {
     for (const [x, z, r, c] of [[0.55, -1.1, 0.62, '#a9c3a6'], [-0.2, 1.7, 0.5, '#e6c28a']] as const) { const m = new THREE.Mesh(new THREE.CircleGeometry(r, 20).rotateX(-Math.PI / 2), lam({ color: c })); m.receiveShadow = true; G.add(at(m, x, 0.022, z)); m.scale.z = 1.4 }
 
     // --- porch: two posts, a rail, lanterns hanging from the eave, and a welcome mat
-    for (const sx of [-1, 1]) part(box(0.14, 2.5, 0.14), white, sx * 2.65, 1.25, WZ + 1.55)
+    for (const sx of [-1, 1]) tall.push(part(box(0.14, 2.5, 0.14), white, sx * 2.65, 1.25, WZ + 1.55))
     for (const [x0, x1] of [[-2.62, 0.2], [1.8, 2.62]]) part(box(x1 - x0, 0.06, 0.06), white, (x0 + x1) / 2, 0.95, WZ + 1.55, false)
     for (const x of [-2.2, -1.6, -1.0, -0.4, 0.2]) part(box(0.04, 0.85, 0.04), white, x, 0.5, WZ + 1.55, false)
     for (const x of [1.9, 2.25]) part(box(0.04, 0.85, 0.04), white, x, 0.5, WZ + 1.55, false)
@@ -279,7 +296,7 @@ export class Cottage {
       const gl = new THREE.MeshBasicMaterial({ color: '#ffd58a' }); this.lit.push(gl); lg.add(at(new THREE.Mesh(box(0.12, 0.24, 0.12), gl), 0, 0.015, 0))
       G.add(at(lg, x, y, z)); glow(x, y, z, 1.1, 0.35)
     }
-    lantern(-2.2, EAVE_Y + 0.05 - 0.5, WZ + 3.2, 0.5); lantern(0.4, EAVE_Y + 0.05 - 0.4, WZ + 3.2, 0.4); lantern(2.2, EAVE_Y + 0.05 - 0.5, WZ + 3.2, 0.5)
+    lantern(-2.2, EAVE_Y * S + 0.05 - 0.5, WZ + 3.2, 0.5); lantern(0.4, EAVE_Y * S + 0.05 - 0.4, WZ + 3.2, 0.4); lantern(2.2, EAVE_Y * S + 0.05 - 0.5, WZ + 3.2, 0.5)
     // posts with lanterns along the path to the road
     const plen = COTTAGE.pathLen
     for (const [lx, lz] of [[-0.1, 6.6], [2.1, 6.6], [-0.1, 6.6 + (plen - 6.6) * 0.55], [2.1, 6.6 + (plen - 6.6) * 0.55]]) {
@@ -303,15 +320,72 @@ export class Cottage {
     const W = (lx: number, lz: number, r: number) => this.solids.push({ ...cottageWorld(lx, lz), r: r * COTTAGE_K })
     for (let x = -WX; x <= WX + 0.01; x += 0.45) { if (x < -0.5 || x > 0.8) W(x, -WZ, 0.3); if (x < DOOR.x - DOOR.w / 2 - 0.15 || x > DOOR.x + DOOR.w / 2 + 0.15) W(x, WZ, 0.3) }
     for (let z = -WZ + 0.45; z < WZ - 0.1; z += 0.45) { if (z < -2 || z > -0.4) W(-WX, z, 0.3); W(WX, z, 0.3) }
-    const cx = { G, roof: this.roof, walls: this.walls, lit: this.lit, part, wall, W, box, merged, tex: (w: number, h: number, d: (x: CanvasRenderingContext2D) => void) => canvasTex(w, h, d), lam, floorMat: lam({ map: floorT }), wallMat: this.wallMat, stone, white, roofMat, paneMat, WZ, WH, TH, RIDGE_Z, RIDGE_Y, EAVE_Y }
+    const cx = { G, roof: this.roof, walls: this.walls, lit: this.lit, part, wall, W, box, merged, tex: (w: number, h: number, d: (x: CanvasRenderingContext2D) => void) => canvasTex(w, h, d), lam, floorMat: lam({ map: floorT }), wallMat: this.wallMat, stone, white, roofMat, paneMat, WZ, WH, TH, RIDGE_Z, RIDGE_Y, EAVE_Y, S }
     buildWing(cx)
     this.room = buildGameRoom({ G, W })
-    this.annex = buildAnnex({ G, roof: this.roof, walls: this.walls, lit: this.lit, part, wall, W, box, merged, tex: (w, h, d) => canvasTex(w, h, d), lam, floorMat: lam({ map: floorT }), wallMat: this.wallMat, stone, white, roofMat, paneMat, WZ, WH, TH, RIDGE_Z, RIDGE_Y, EAVE_Y })
+    this.annex = buildAnnex(cx)
     W(-2.65, WZ + 1.55, 0.14); W(2.65, WZ + 1.55, 0.14)
     for (const dx of [-0.45, 0, 0.45]) W(-1.2 + dx, -WZ + 0.55, 0.3)
     W(2.05, 1.3, 0.4); W(-2.48, 1.55, 0.3); W(-2.48, 1.05, 0.3); W(-2.48, 2.0, 0.2); W(2.1, -1.05, 0.5); W(2.1, -1.55, 0.5); W(2.1, -0.55, 0.5); W(-2.25, 0.45, 0.28)
+    this.oldWood(G, W, part, glow)
+    // the high ceilings: walls, linings, gables, partitions, the roof, chimney and porch posts all rise by S from the floor
+    for (const m of [...this.walls, ...tall]) { m.position.y *= S; m.scale.y *= S }
+    this.roof.scale.y = S
     G.updateMatrixWorld(true)
   }
+
+  /** the coffee corner on the kitchen island (see coffee.ts) */
+  readonly coffee = new Coffee()
+  private pendulum!: THREE.Object3D
+
+  /** old-fashioned wooden pieces: a rocking chair by the fire, a grandfather clock in the hall, and the kitchen island's coffee corner.
+   *  Built in metres inside a group that cancels the house's stretch. */
+  private oldWood(G: THREE.Group, W: (lx: number, lz: number, r: number) => void, part: (g: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, sh?: boolean) => THREE.Mesh, glow: (x: number, y: number, z: number, size: number, base: number) => void) {
+    const metric = (lx: number, ly: number, lz: number, ry = 0) => { const g = new THREE.Group(); g.position.set(lx, ly, lz); g.rotation.y = ry; g.scale.set(1 / COTTAGE_K, 1 / COTTAGE_KV, 1 / COTTAGE_K); G.add(g); return g }
+    const piece = (g: THREE.Group, parts: [THREE.BufferGeometry, string][]) => { const m = new THREE.Mesh(merged(parts), lam({ vertexColors: true })); m.castShadow = m.receiveShadow = true; g.add(m); return m }
+    const oak = '#7a4e2e', dark = '#4f3220', brass = '#c9a04a'
+    { // rocking chair, turned toward the hearth
+      const g = metric(0.3, 0, -0.55, Math.atan2(-1.5, -1.05)), p: [THREE.BufferGeometry, string][] = []
+      for (const sx of [-0.24, 0.24]) {
+        const r = new THREE.TorusGeometry(0.9, 0.025, 5, 18, 0.9).rotateZ(-Math.PI / 2 - 0.45).rotateY(Math.PI / 2).translate(sx, 0.92, 0); p.push([r, dark])
+        for (const z of [-0.2, 0.2]) p.push([box(0.04, 0.4, 0.04, sx, 0.24, z), oak])
+        p.push([box(0.05, 0.04, 0.5, sx, 0.66, 0.02), oak], [box(0.035, 0.22, 0.035, sx, 0.55, 0.22), oak], [box(0.045, 0.95, 0.045, sx, 0.9, -0.24).rotateX(0), oak])
+      }
+      p.push([box(0.52, 0.05, 0.48, 0, 0.44, 0), oak], [box(0.46, 0.06, 0.42, 0, 0.49, 0.01), '#8c4f43'])
+      for (let i = 0; i < 5; i++) p.push([box(0.025, 0.7, 0.025, -0.16 + i * 0.08, 0.86, -0.24), oak])
+      p.push([box(0.56, 0.08, 0.05, 0, 1.36, -0.24), oak], [box(0.5, 0.05, 0.04, 0, 0.62, -0.24), oak])
+      p.push([box(0.4, 0.02, 0.5, 0.05, 0.53, 0.0).rotateZ(0.08), '#d9c08a']) // a knitted throw
+      piece(g, p); W(0.3, -0.55, 0.3)
+    }
+    { // grandfather clock in the hall, with a swinging brass pendulum
+      const g = metric(-4.3, 0, -3.55), p: [THREE.BufferGeometry, string][] = [
+        [box(0.5, 0.35, 0.3, 0, 0.175, 0), dark], [box(0.4, 1.2, 0.26, 0, 0.95, 0), oak], [box(0.5, 0.55, 0.32, 0, 1.82, 0), dark], [box(0.56, 0.08, 0.36, 0, 2.13, 0), dark],
+        [new THREE.CylinderGeometry(0.17, 0.17, 0.02, 20).rotateX(Math.PI / 2).translate(0, 1.84, 0.165), '#f3ead9'], [box(0.02, 0.12, 0.01, 0, 1.88, 0.178), '#222'], [box(0.08, 0.015, 0.01, 0.03, 1.84, 0.178), '#222'],
+        [box(0.26, 0.9, 0.01, 0, 0.98, 0.131), '#2a1a10'], [new THREE.CylinderGeometry(0.03, 0.03, 0.05, 8).translate(0.13, 2.22, 0), brass], [new THREE.CylinderGeometry(0.03, 0.03, 0.05, 8).translate(-0.13, 2.22, 0), brass],
+      ]
+      piece(g, p)
+      const pen = new THREE.Group(); pen.position.set(0, 1.4, 0.15); g.add(pen); this.pendulum = pen
+      pen.add(at(new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.6, 0.01), lam({ color: brass })), 0, -0.3, 0), at(new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.015, 16).rotateX(Math.PI / 2), lam({ color: '#e0b955' })), 0, -0.62, 0))
+      W(-4.3, -3.5, 0.2)
+    }
+    { // the island's coffee corner, and two pendant lamps over the island
+      const isl = { x: -6.6, z: 0.55 }
+      const g = metric(isl.x, 0.93, isl.z, -Math.PI / 2); g.add(this.coffee.group); this.coffee.group.position.set(0, 0, 0.05)
+      for (const dz of [-0.4, 0.45]) {
+        const l = metric(isl.x, 0, isl.z + dz)
+        l.add(at(new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 1.2, 4), lam({ color: '#2b2b2b' })), 0, 3.0, 0))
+        const sh = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.2, 0.18, 14, 1, true), new THREE.MeshLambertMaterial({ color: '#2f4a36', side: THREE.DoubleSide })); l.add(at(sh, 0, 2.35, 0))
+        const b = new THREE.MeshBasicMaterial({ color: '#ffe1a6' }); this.lit.push(b); l.add(at(new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), b), 0, 2.3, 0))
+        glow(isl.x, 2.3 / COTTAGE_KV, isl.z + dz, 1.4, 0.35)
+      }
+      const kl = new THREE.PointLight('#ffc98a', 1.4, 7, 1.8); G.add(at(kl, isl.x, 2.1 / COTTAGE_KV, isl.z)); this.kitchenLight = kl
+    }
+    void part
+  }
+  private kitchenLight!: THREE.PointLight
+  /** where you stand to brew (east side of the island), and the point you face */
+  static readonly COFFEE_AT = { x: -5.95, z: 0.7 }
+  static readonly COFFEE_FACE = { x: -6.6, z: 0.62 }
 
   private flowerGarden(q: Quality, R: () => number) {
     const stems: THREE.Matrix4[] = [], blooms: { m: THREE.Matrix4; c: THREE.Color }[] = []
@@ -400,7 +474,8 @@ export class Cottage {
   setNight(n: number) { this.night = n }
 
   update(dt: number, px: number, pz: number, camPos: THREE.Vector3) {
-    this.t += dt; this.annex.tick(this.t)
+    this.t += dt; this.annex.tick(this.t); this.pendulum.rotation.z = Math.sin(this.t * Math.PI) * 0.16
+    this.kitchenLight.intensity = this.inside ? 1.2 + this.night * 1.4 : 0
     const was = this.inside; this.inside = inCottage(px, pz)
     { const l = cottageLocal(px, pz); this.room.tick(this.t, this.inside && l.lz < -3.6 && l.lx > -4.7 && l.lx < -0.8, this.inside) }
     // the door swings open when someone is close to it (local only; it is a picture, not a state)
@@ -423,7 +498,7 @@ export class Cottage {
     if (this.smoke.length < 6) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: puffTex(), color: '#d8d4cc', transparent: true, depthWrite: false, opacity: 0 })); this.group.add(s); this.smoke.push(s) }
     this.smoke.forEach((s, i) => {
       const k = ((this.t * 0.12 + i / 6) % 1)
-      s.position.set(-1.2 + k * 0.9 + Math.sin(this.t + i) * 0.1, 5.1 + k * 2.6, -WZ + 0.45); const sc = 0.5 + k * 1.4; s.scale.set(sc, sc, 1)
+      s.position.set(-1.2 + k * 0.9 + Math.sin(this.t + i) * 0.1, 5.1 * COTTAGE_LIFT + k * 2.6, -WZ + 0.45); const sc = 0.5 + k * 1.4; s.scale.set(sc, sc, 1)
       s.material.opacity = Math.sin(k * Math.PI) * 0.22 * (this.inside ? 0.4 : 1)
     })
     return this.inside !== was ? (this.inside ? 'in' : 'out') : null
