@@ -10,11 +10,13 @@ import { gait } from '../character/gait'
 import { height as groundY, waterDepth } from './terrain'
 import { SUN_YAW } from './sky'
 import { Picnic } from './picnic'
-import { setSettings } from '../settings'
+import { SKY_KINDS, WEATHERS, getSettings, setSettings, type SkyKind, type Weather } from '../settings'
 import { sound } from '../audio/sound'
+import { towSpot } from './adventure'
 
 const DELAY = 110 // ms: render the partner slightly in the past so there are always two samples to blend
 const MAX_EXTRAP = 250
+const WEATHER_NOTE: Record<Weather, string> = { clear: 'cleared the sky', rain: 'brought a gentle rain', snow: 'made it snow', mist: 'let the mist roll in' }
 const angDiff = (a: number, b: number) => Math.atan2(Math.sin(b - a), Math.cos(b - a))
 
 function labelSprite(text: string) {
@@ -35,7 +37,13 @@ export class RemotePlayer {
   member: Member
   status: Presence
   pos = new THREE.Vector3(); yaw = 0
-  private buf: { t: number; x: number; y: number; z: number; yaw: number }[] = []
+  /** where their own screen says they are (before we draw them at our side, see towSpot) */
+  netPos = new THREE.Vector3()
+  private buf: { t: number; x: number; y: number; z: number; yaw: number; fl: number }[] = []
+  /** flying at the moment being drawn: the flag travels with the buffered positions, so wings and legs change at the right height */
+  private flNow = 0
+  get flies() { return this.flNow === 1 && this.status === 'online' }
+  private towK = 0; private towV = new THREE.Vector3()
   private pose: Pose = clone(POSTURES.stand); private vel = zeroPose(); private target: Pose = clone(POSTURES.stand)
   private tgt = { po: 'stand' as NetState['po'], em: null as string | null, ed: 0, ei: -1, br: 0, sp: 0, run: 0, sg: 0, sa: 0, sv: 0, bt: 0, bp: 0, bv: 0, bd: 1, fl: 0, bl: 0, ct: 0, yt: 0 }
   private emoteT = 99
@@ -91,7 +99,7 @@ export class RemotePlayer {
   }
 
   private snap(s: NetState) {
-    this.buf = [{ t: performance.now(), x: s.x, y: s.y, z: s.z, yaw: s.yaw }]
+    this.buf = [{ t: performance.now(), x: s.x, y: s.y, z: s.z, yaw: s.yaw, fl: s.fl ?? 0 }]; this.flNow = s.fl ?? 0
     this.pos.set(s.x, s.y, s.z); this.yaw = s.yaw; this.last.copy(this.pos)
     this.tgt.po = s.po; this.tgt.em = null
     this.rig.root.visible = true
@@ -101,7 +109,7 @@ export class RemotePlayer {
     const now = performance.now()
     const prev = this.buf[this.buf.length - 1]
     if (!prev || Math.hypot(prev.x - s.x, prev.z - s.z) > 25) { this.snap(s) } // teleport-sized jump: don't slide across the meadow
-    else this.buf.push({ t: now, x: s.x, y: s.y, z: s.z, yaw: s.yaw })
+    else this.buf.push({ t: now, x: s.x, y: s.y, z: s.z, yaw: s.yaw, fl: s.fl ?? 0 })
     while (this.buf.length > 30) this.buf.shift()
     if (s.ei !== this.tgt.ei) { this.emoteT = 0 }
     Object.assign(this.tgt, { po: s.po, em: s.em, ed: s.ed, ei: s.ei, br: s.br, sp: s.sp, run: s.run, sg: s.sg, sa: s.sa, sv: s.sv, bt: s.bt, bp: s.bp, bv: s.bv, bd: s.bd, fl: s.fl ?? 0, bl: s.bl ?? 0, ct: s.ct ?? 0, yt: s.yt ?? 0 })
@@ -137,11 +145,17 @@ export class RemotePlayer {
       if (rt <= c.t || b.length === 1) {
         const k = c.t === a.t ? 1 : Math.min(1, Math.max(0, (rt - a.t) / (c.t - a.t)))
         this.pos.set(a.x + (c.x - a.x) * k, a.y + (c.y - a.y) * k, a.z + (c.z - a.z) * k); this.yaw = a.yaw + angDiff(a.yaw, c.yaw) * k
+        this.flNow = k < 0.5 ? a.fl : c.fl
       } else if (b.length > 1) {
         const p = b[b.length - 2], d = Math.max(1, c.t - p.t), over = Math.min(MAX_EXTRAP, rt - c.t) / d
-        this.pos.set(c.x + (c.x - p.x) * over, c.y + (c.y - p.y) * over, c.z + (c.z - p.z) * over); this.yaw = c.yaw
+        this.pos.set(c.x + (c.x - p.x) * over, c.y + (c.y - p.y) * over, c.z + (c.z - p.z) * over); this.yaw = c.yaw; this.flNow = c.fl
       }
     }
+    this.netPos.copy(this.pos)
+    // pulling them through the air: drawn at my side, where their own screen steers them (eased in and out, never snapped)
+    const ctl0 = this.game.ctl
+    this.towK += ((this.game.adventure?.towing ? 1 : 0) - this.towK) * (1 - Math.exp(-dt * 4)); if (this.towK < 0.002) this.towK = 0
+    if (this.towK > 0) { this.pos.lerp(towSpot(ctl0.pos, ctl0.yaw, 1 - this.game.mySlot, this.towV), this.towK); this.yaw += angDiff(this.yaw, ctl0.yaw) * this.towK }
     const sw = this.game.swing, seated = this.seated, boat = this.game.boat, inBoat = this.inBoat, ctl = this.game.ctl
     // one pendulum, shared: the lower seat leads (or the only rider); the other screen eases onto its angle and speed
     const local = ctl.onSwing ? ctl.seat : null
@@ -150,14 +164,17 @@ export class RemotePlayer {
     const myBench = ctl.inBoat ? ctl.seat : null
     if (inBoat && (!myBench || this.tgt.bt - 1 < myBench.slot)) boat.follow(this.tgt.bp, this.tgt.bv, this.tgt.bd, dt, this.tgt.bl)
     const car = this.game.car, inCar = this.carSeat > 0, bike = this.game.bike, onBike = this.bikeSeat > 0
-    const flying = this.tgt.fl === 1 && !seated && !inBoat && !inCar && !onBike && !this.perched && this.status === 'online'
+    const flying = this.flNow === 1 && !seated && !inBoat && !inCar && !onBike && !this.perched && this.status === 'online'
+    const sitting0 = onBike || inCar || seated || inBoat
     if (onBike) { bike.rootPos(this.bikeSeat - 1, this.rig.legLen / 2, this.tmpV); this.pos.copy(this.tmpV); this.yaw = bike.yaw; this.tilt = bike.angle }
     else if (inCar) { car.rootPos(this.carSeat - 1, this.rig.legLen / 2, this.tmpV); this.pos.copy(this.tmpV); this.yaw = car.yaw; this.tilt = car.angle }
     else if (seated) { sw.rootPos(this.tgt.sg - 1, this.rig.legLen / 2, this.tmpV); this.pos.copy(this.tmpV); this.yaw = sw.yaw; this.tilt = sw.angle }
     else if (inBoat) { boat.rootPos(this.tgt.bt - 1, this.rig.legLen / 2, this.tmpV); this.pos.copy(this.tmpV); this.yaw = boat.yaw; this.tilt = boat.angle }
-    else if (flying) this.tilt += (Math.min(1.4, 0.3 + 1.0 * Math.min(1, this.tgt.sp / 9)) - this.tilt) * (1 - Math.exp(-dt * 5))
-    else this.tilt *= Math.exp(-dt * 8)
-    this.flyW += ((flying ? 1 : 0) - this.flyW) * (1 - Math.exp(-dt * 3.5)); if (this.flyW < 0.003) this.flyW = 0
+    // wings: full in the air, folding away in the last metre or so above the ground, as on their own screen (none while crouched for take-off)
+    const wingW = flying ? THREE.MathUtils.clamp((this.pos.y - groundY(this.pos.x, this.pos.z)) / 1.2, 0, 1) : 0
+    this.flyW += (wingW - this.flyW) * (1 - Math.exp(-dt * 3.5)); if (this.flyW < 0.003 && wingW === 0) this.flyW = 0
+    if (flying) this.tilt += (Math.min(1.4, this.flyW * (0.3 + 1.0 * Math.min(1, this.tgt.sp / 9))) - this.tilt) * (1 - Math.exp(-dt * 5))
+    else if (!sitting0) this.tilt *= Math.exp(-dt * 8) // a ride already set it
     const mtn = this.adv.am > 0 && this.status === 'online' && !seated && !inBoat && !inCar && !onBike
     const sitting = seated || inBoat || inCar || onBike || this.perched
     if (!sitting && !mtn) this.pos.y = this.pos.y * 0.5 + Math.max(this.pos.y, groundY(this.pos.x, this.pos.z)) * 0.5 // never sink into the hills
@@ -264,8 +281,13 @@ export class Multiplayer {
     }
     else if (n === 'breathe') { this.game.ctl.startBreath(); this.onNote?.(`Breathing with ${this.name}`) }
     else if (n === 'push') { const me = this.game.ctl.onSwing ? this.game.ctl.seat : null; if (me && (!r.seated || me.slot < r.seatSlot)) this.game.swing.push(0.9); this.onNote?.(`${this.name} gave the swing a push`) }
-    else if (n === 'sunset') { setSettings({ sky: 'sunset' }); this.onNote?.(`${this.name} is watching the sunset`) }
-    else if (n === 'stars') { setSettings({ sky: 'night' }); this.onNote?.(`${this.name} is looking at the stars`) }
+    else if (n === 'sunset') { this.skyFrom('sunset', getSettings().weather); this.onNote?.(`${this.name} is watching the sunset`) }
+    else if (n === 'stars') { this.skyFrom('night', getSettings().weather); this.onNote?.(`${this.name} is looking at the stars`) }
+    else if (n === 'weather') {
+      const w = WEATHERS[Math.round(d.x ?? 0)] ?? 'clear', sky = SKY_KINDS[Math.round(d.z ?? 0)] ?? 'day'
+      if (w !== getSettings().weather) this.onNote?.(`${this.name} ${WEATHER_NOTE[w]}`)
+      this.skyFrom(sky, w)
+    }
     else if (n === 'kiss') { // the kiss flies over and lands on us if we are near
       if (Math.hypot(this.game.ctl.pos.x - r.pos.x, this.game.ctl.pos.z - r.pos.z) < 14) {
         const from = hp.clone(), to = this.ownHead(); this.game.flyHeart(from, to)
@@ -295,6 +317,8 @@ export class Multiplayer {
   get remoteSeated() { return !!this.remote?.seated }
   get remoteInBoat() { return !!this.remote?.inBoat }
   sendNow() { this.lastKey = '' }
+  /** the partner picked this sky: show it, and do not send it back to them */
+  private skyFrom(sky: SkyKind, weather: Weather) { this.game.netSky = `${sky}|${weather}`; setSettings({ sky, weather }) }
   emit(n: string, d: Record<string, number> = {}) { this.net.send({ t: 'e', n, d }) }
 
   /** called every frame by the game */

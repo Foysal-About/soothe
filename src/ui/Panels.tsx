@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { DEFAULTS, LOOK_RANGE, setSettings, useSettings, type Quality, type SkyKind } from '../settings'
+import { DEFAULTS, LOOK_RANGE, setSettings, useSettings, type Quality, type SkyKind, type Weather } from '../settings'
 import { canFullscreen, toggleFullscreen, useFullscreen } from './Landscape'
 
 /** A centred card over a dim backdrop. Esc or a tap outside closes it; the card scrolls if the screen is short. */
@@ -37,6 +37,7 @@ const QUALITY: { id: Quality; name: string; hint: string }[] = [
   { id: 'high', name: 'High', hint: 'Sharper picture and shadows.' },
 ]
 const SKIES: [SkyKind, string][] = [['day', 'Day'], ['sunset', 'Sunset'], ['night', 'Night']]
+const WEATHER: [Weather, string][] = [['clear', 'Clear'], ['rain', 'Rain'], ['snow', 'Snow'], ['mist', 'Mist']]
 const KEYS: [string, string][] = [
   ['Walk', 'W A S D or arrow keys'], ['Run', 'Hold Shift'], ['Look around', 'Move the mouse, or drag'], ['Zoom', 'Mouse wheel'],
   ['Wave', 'E'], ['Map', 'M'], ['Photo', 'P'], ['Menu', 'Esc'],
@@ -54,11 +55,14 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
         <p className="text-xs text-moss/60">{QUALITY.find((q) => q.id === s.quality)!.hint}</p>
       </fieldset>
       <fieldset className="grid gap-2">
-        <legend className="mb-1 text-sm font-semibold text-moss/80">Sky</legend>
+        <legend className="mb-1 text-sm font-semibold text-moss/80">Sky and weather</legend>
         <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Sky">
           {SKIES.map(([id, name]) => <button key={id} role="radio" aria-checked={s.sky === id} aria-pressed={s.sky === id} className="chip" onClick={() => setSettings({ sky: id })}>{name}</button>)}
         </div>
-        <button className="chip" aria-pressed={s.rain} onClick={() => setSettings({ rain: !s.rain })}>{s.rain ? 'Gentle rain: on' : 'Gentle rain: off'}</button>
+        <div className="grid grid-cols-4 gap-2" role="radiogroup" aria-label="Weather">
+          {WEATHER.map(([id, name]) => <button key={id} role="radio" aria-checked={s.weather === id} aria-pressed={s.weather === id} className="chip" onClick={() => setSettings({ weather: id })}>{name}</button>)}
+        </div>
+        <p className="text-xs text-moss/60">When you play together, your sky and weather are shared.</p>
       </fieldset>
       <Slider label="Music" value={s.music} onChange={(music) => setSettings({ music })} />
       <Slider label="Sounds (birds, water, sheep)" value={s.sound} onChange={(sound) => setSettings({ sound })} />
