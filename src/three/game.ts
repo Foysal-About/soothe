@@ -30,7 +30,7 @@ import { buildNature, loadNature } from './nature'
 import { OrbitCamera } from './camera'
 import { Input } from './input'
 import { Ambient } from './ambient'
-import { getSettings, onSettings } from '../settings'
+import { SKY_KINDS, WEATHERS, getSettings, onSettings, type Settings } from '../settings'
 import { Atmosphere } from './atmosphere'
 import { Picnic } from './picnic'
 import { Hollow, HOLLOW_GATE } from './hollow'
@@ -152,7 +152,7 @@ export class Game {
     this.ambient = new Ambient(this.scene, mobile) // butterflies, falling leaves, pollen, hearts
     this.ctl.butterflies = this.ambient.butterflyPos
     this.atmo = new Atmosphere({ scene: this.scene, sun: this.sun, hemi: this.hemi, sky: this.sky, water: this.water, grass: this.veg.grassTint, fogBase: FOG, mood: (n) => { this.ambient.setMood(n); this.picnic.setNight(n); this.cottage?.setNight(n); this.nightK = n } }, mobile)
-    this.atmo.snap(getSettings().sky, getSettings().rain)
+    this.atmo.snap(getSettings().sky, getSettings().weather); this.skyKey = `${getSettings().sky}|${getSettings().weather}`
     // the camera stays out of the leaves, the trunks and the swing's tree (all fixed, so gathered once)
     this.hollow = new Hollow(q); this.scene.add(this.hollow.group)
     this.cam = new OrbitCamera(this.camera, { canopies: [...this.veg.canopies, ...this.swing.canopySpheres()], trunks: [...this.veg.solids, ...this.hollow.solids, this.swing.solid] })
@@ -180,7 +180,7 @@ export class Game {
 
     this.ctl.inCorridor = inRidge; this.ctl.noFly = (x, z) => inRidge(x, z)
     this.input = new Input(canvas, { rotate: (dx, dy) => { this.lastLook = performance.now(); this.cam.rotate(dx, dy) }, horn: () => this.horn(), zoom: (dy) => this.cam.zoom(dy), click: (e) => this.click(e), wave: () => this.interact(), fly: () => this.toggleFlight(), jump: () => this.jump(), hand: () => this.hand(), drag: () => this.adventure?.drag() })
-    this.unsub = onSettings(() => { const s = getSettings(); if (s.quality !== this.qual) this.applyQuality(); this.atmo.set(s.sky, s.rain) })
+    this.unsub = onSettings(() => { const s = getSettings(); if (s.quality !== this.qual) this.applyQuality(); this.atmo.set(s.sky, s.weather); this.shareSky(s) })
     this.ro.observe(canvas)
     this.applyQuality()
     this.raf = requestAnimationFrame(this.loop)
@@ -242,9 +242,17 @@ export class Game {
   /** put on a character: position, camera, seat and progress are untouched, only the body is swapped */
   equip(id: CharId) { this.charId = id; this.setRig(makeCharacter(id, defaultLook(charCard(id).role), makeRig)) }
   /** place the player instantly (used to restore the saved position) */
+  /** sky and weather are shared in a couple: a change made here is sent once, one that came from the partner (netSky) is not sent back */
+  skyKey = ''; netSky = ''
+  private shareSky(s: Settings) {
+    const key = `${s.sky}|${s.weather}`; if (key === this.skyKey) return
+    this.skyKey = key
+    if (key !== this.netSky) this.mp?.emit('weather', { x: WEATHERS.indexOf(s.weather), z: SKY_KINDS.indexOf(s.sky) })
+  }
   /** wings on or off (the F key and the wing button) */
   toggleFlight() {
     if (!this.input.active || this.rowing || this.ctl.inCar || this.ctl.onBike) return
+    this.adventure?.beforeFlight()
     this.ctl.toggleFlight()
   }
   /** the mountain's meshes, fetched the first time anyone gets near (the analytic land is already in the main bundle) */
@@ -542,7 +550,7 @@ export class Game {
       if (k.visible && r && r.status === 'online' && this.ctl.posture === 'sit' && Math.hypot(this.ctl.pos.x - k.x, this.ctl.pos.z - k.z) < 1.8 && Math.hypot(r.pos.x - k.x, r.pos.z - k.z) < 1.8)
         this.ambient.spawnHeart(this.tmp.set((this.ctl.pos.x + r.pos.x) / 2, this.ctl.pos.y + 1.5, (this.ctl.pos.z + r.pos.z) / 2))
     }
-    if (getSettings().rain && (this.rainT -= dt) <= 0) { // raindrops on the pond and river near you
+    if (this.atmo.raining && (this.rainT -= dt) <= 0) { // raindrops on the pond and river near you
       this.rainT = 0.1; const a = Math.random() * 6.283, r = 2 + Math.random() * 11, x = this.ctl.pos.x + Math.cos(a) * r, z = this.ctl.pos.z + Math.sin(a) * r
       if (waterDepth(x, z) > 0.05) this.water.ripple(x, z, 0.35)
     }
