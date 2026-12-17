@@ -189,10 +189,6 @@ export class ProceduralHuman implements Rig {
       const straight = f.hang ? true : dA <= dB, gl = straight ? f.grips[0] : f.grips[1], gr = straight ? f.grips[1] : f.grips[0]
       this.ik('upperarm_l', 'lowerarm_l', 'hand_l', gl, -1, this.gripW, toWorld, !!f.hang); this.ik('upperarm_r', 'lowerarm_r', 'hand_r', gr, 1, this.gripW, toWorld, !!f.hang)
     }
-    // one hand holding the partner's (or reaching down to pull them up)
-    this.handW = damp(this.handW, f.hand ? 1 : 0, 9, dt)
-    if (this.handW > 0.01 && f.hand) { this.lastHand.copy(f.hand.at); this.lastSide = f.hand.side }
-    if (this.handW > 0.01) { const sd = this.lastSide; this.ik(`upperarm_${sd}`, `lowerarm_${sd}`, `hand_${sd}`, this.lastHand, sd === 'l' ? -1 : 1, this.handW, toWorld) }
     // flight: hovering with loose arms, then flat out with the arms ahead and the legs trailing
     const fk = clamp(f.fly ?? 0, 0, 1), lean = clamp(this.root.rotation.x, 0, 1.5)
     if (fk > 0.01) {
@@ -206,6 +202,10 @@ export class ProceduralHuman implements Rig {
       }
       this.sk.neck.rotation.x -= lean * fk * 0.35; this.sk.head.rotation.x -= lean * fk * 0.45   // lift the head to look where it is going
     }
+    // one hand holding the partner's (or reaching down to pull them up), after the flight pose so a hand held in the air stays held
+    this.handW = damp(this.handW, f.hand ? 1 : 0, 9, dt)
+    if (this.handW > 0.01 && f.hand) { this.lastHand.copy(f.hand.at); this.lastSide = f.hand.side }
+    if (this.handW > 0.01) { const sd = this.lastSide; this.ik(`upperarm_${sd}`, `lowerarm_${sd}`, `hand_${sd}`, this.lastHand, sd === 'l' ? -1 : 1, this.handW, toWorld) }
     void post
   }
 

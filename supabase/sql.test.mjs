@@ -118,3 +118,24 @@ test('prom and joy are ordinary players; saved progress is clamped', async () =>
   assert.deepEqual([s2.kb, s2.ke], [0, 0], 'junk progress dropped')
   assert.equal(await rpc(J, 'leave_world'), null, 'no role yet: may leave')
 })
+
+test('google profile and usernames', async () => {
+  const G = (await db.query(`insert into auth.users (email, raw_user_meta_data) values ($1, $2) returning id`, ['gina@gmail.com', { full_name: 'Gina Rossi', picture: 'https://lh3.googleusercontent.com/a/x' }])).rows[0].id
+  const H = (await db.query(`insert into auth.users (email, raw_user_meta_data) values ($1, $2) returning id`, ['hugo@gmail.com', { full_name: 'Hugo', picture: 'http://insecure/x.png' }])).rows[0].id
+  const p = await rpc(G, 'my_profile')
+  assert.equal(p.username, null); assert.equal(p.display, 'Gina Rossi'); assert.match(p.avatar_url, /^https:/)
+  assert.equal((await rpc(H, 'my_profile')).avatar_url, null, 'only https pictures')
+  assert.match((await rpc(G, 'set_username', 'x')).error, /3 to 20/)
+  assert.match((await rpc(G, 'set_username', 'bad name!')).error, /3 to 20/)
+  assert.match((await rpc(G, 'set_username', 'Admin')).error, /reserved/)
+  assert.equal((await rpc(G, 'set_username', '  Gina_R ')).username, 'gina_r')
+  assert.match((await rpc(H, 'set_username', 'GINA_R')).error, /taken/, 'case-insensitive duplicates')
+  assert.equal((await rpc(G, 'set_username', 'gina_r')).username, 'gina_r', 'keeping your own name is fine')
+  assert.equal((await rpc(G, 'set_username', 'gina2')).display, 'gina2', 'a change renames the display too')
+  assert.equal((await rpc(H, 'set_username', 'gina_r')).username, 'gina_r', 'freed names can be taken')
+  await bad(as(null, 'select public.set_username($1)', ['abc']), /sign in/)
+  await bad(as(null, 'select public.set_username($1)', ['abc'], 'anon'), /permission denied/)
+  await bad(as(G, 'update public.profiles set username = $1', ['hack']), /permission denied/)
+  // the world is found again through my_world(), never through a username
+  const w = await rpc(G, 'create_world'); assert.equal((await rpc(G, 'my_world')).code, w.code)
+})

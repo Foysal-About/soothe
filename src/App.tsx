@@ -5,20 +5,24 @@ import { Joystick } from './ui/Joystick'
 import { FlightPad } from './ui/FlightPad'
 import { DrivePad } from './ui/DrivePad'
 import { Home } from './ui/Home'
-import { Login, type Panel } from './ui/Onboarding'
+import { Login, Splash, UsernameSetup, type Panel } from './ui/Onboarding'
 import { AboutPanel, LeaveConfirm, PauseMenu, SettingsPanel } from './ui/Panels'
 import { defaultLook } from './character/rig'
 import { CharacterPicker } from './ui/CharacterPicker'
 import { charCard, defaultChar, isCharId, saveChar, savedChar, type CharId } from './character/proc/registry'
 import { loadAssets } from './three/models'
 import { Multiplayer } from './three/multiplayer'
-import { Net, api, configured, dummy, hasSession, signOut } from './net/client'
+import { Net, api, configured, dummy, hasSession, oauthError, onSignedOut, signOut } from './net/client'
 import type { Me, Presence } from './net/state'
 import { LoopNet, devMe } from './net/loopback'
 import { localSaveState } from './net/local'
 import { sound } from './audio/sound'
 import type { AdventureView } from './three/adventure'
 import type { HollowView } from './three/hollow'
+import { JournalPanel, ActivityMenu } from './ui/Journal'
+import type { ActView } from './three/activities'
+import { update as bumpProgress } from './progress'
+import { canFullscreen, toggleFullscreen, useFullscreen } from './ui/Landscape'
 import { Minimap } from './ui/Minimap'
 import { Icon } from './ui/Icon'
 import { RotateCard, goLandscape, useAutoFullscreen } from './ui/Landscape'
@@ -47,6 +51,10 @@ export default function App() {
   const dev = import.meta.env.DEV ? new URLSearchParams(location.search).get('dev') : null // ?dev=bf|gf: pretend couple over a BroadcastChannel, no backend
   const [me, setMe] = useState<Me | null>(() => (dev === 'bf' || dev === 'gf' ? devMe(dev, defaultLook) : null))
   const [booting, setBooting] = useState(configured && !dev)
+  const [notice] = useState(() => (configured && !dummy ? oauthError() : '')) // what went wrong on the way back from Google, if anything
+  const [autoOn, setAutoOn] = useState(!dev) // a returning player goes straight into the saved world, once per visit
+  const [restoring, setRestoring] = useState(false)
+  const [lost, setLost] = useState(false) // the world they had is gone
   const [solo, setSolo] = useState(() => { try { return sessionStorage.getItem('soothe-guest') === '1' } catch { return false } }) // a guest who leaves lands back on home, not the login
   const [link, setLink] = useState<Presence>('connecting')
   const [partner, setPartner] = useState<{ name: string; status: Presence } | null>(null)
@@ -60,8 +68,9 @@ export default function App() {
   const [bn, setBn] = useState({ i: -1, on: false, pal: false, bed: false }) // contextual bench menu
   const [flying, setFlying] = useState(false)
   const [chained, setChained] = useState(false)
+  const [av, setAv] = useState<ActView | null>(null); const [actOpen, setActOpen] = useState(false); const fs = useFullscreen()
   const [pup, setPup] = useState({ near: false, fire: false, busy: false, follow: false, hold: false, house: false, inside: false, brew: false }) // Paapie, the hearth and the house
-  const [panel, setPanel] = useState<Panel | 'pause' | 'leave' | null>(null)
+  const [panel, setPanel] = useState<Panel | 'pause' | 'leave' | 'journal' | null>(null)
   const [myChar, setMyChar] = useState<CharId | null>(() => savedChar()) // the body I chose; null = my role's own
   useAutoFullscreen(started)
   const [adv, setAdv] = useState<AdventureView | null>(null) // Lumen Ridge panel
@@ -89,6 +98,7 @@ export default function App() {
       { const v = g.hollow.view(g.ctl.pos, g.mp?.remote ? g.mp.name : null), j = JSON.stringify(v); setHol((o) => (o && JSON.stringify(o) === j ? o : v.inRegion ? v : null)) }
       const ci = g.benchNear(), c = { i: ci, on: g.ctl.onBench, pal: ci >= 0 && g.partnerOnBench(ci), bed: ci >= 0 && g.benches[ci].spot.kind === 'kbed' }
       setBn((o) => (o.i === c.i && o.on === c.on && o.pal === c.pal && o.bed === c.bed ? o : c))
+      if (g.acts) { const v = { ...g.actView(), folk: g.villagerNear() }, j = JSON.stringify(v); setAv((o) => (o && JSON.stringify(o) === j ? o : v)) }
       setFlying(g.ctl.flying && g.ctl.flyPhase !== 'landing')
       setChained(g.tether.on)
       const u = { near: g.pupNear(), fire: g.fireNear(), busy: g.paapie.fetching, follow: g.paapie.following, hold: g.holdingBall, house: g.houseNear(), inside: g.inHouse && !g.ctl.flying, brew: g.brewing }
@@ -123,10 +133,11 @@ export default function App() {
 
   useEffect(() => {
     if (!configured || dev) return
+    void onSignedOut(() => { setMe(null); setSolo(false) }) // the session ended elsewhere: back to the login
     const boot = dummy ? api('me').then(setMe) : hasSession().then((yes) => (yes ? api('me').then(setMe) : undefined))
     // an unreachable backend can stall auth for a long time; show the login anyway instead of an empty meadow
     const t = setTimeout(() => setBooting(false), 6000)
-    boot.catch(() => {}).finally(() => { clearTimeout(t); setBooting(false) })
+    boot.catch(() => setAutoOn(false)).finally(() => { clearTimeout(t); setBooting(false) })
   }, [])
 
   const enter = (g: Game, me: Me) => {
@@ -142,7 +153,7 @@ export default function App() {
     mp.onPartner = (m, st) => setPartner(m ? { name: m.display, status: st } : null)
     net.onStatus = (s, why) => { setLink(s); if (why === 'kicked') say('Soothe is open somewhere else, so this window has gone quiet.') }
     setPartner(other ? { name: other.display, status: loop ? 'offline' : other.status } : null)
-    g.mp = mp; setCoupled(true)
+    g.mp = mp; setCoupled(true); try { localStorage.setItem('soothe-had-world', '1') } catch { /* private mode */ }
   }
 
   const begin = (m: Me | null, guest: CharId | 'momo' = 'momo') => {
@@ -158,6 +169,15 @@ export default function App() {
       else void loadAssets().then(() => { if (game.current === g && state.current.started) g.equip(guest) }).catch(() => say('That character could not load, so Momo is here instead.'))
     }
   }
+  // Google login -> session restored -> back in the previous world, with no home screen and no room code
+  useEffect(() => {
+    if (!autoOn || started || !me || !ready || me.user.username === null) return
+    setAutoOn(false)
+    if (!me.world) { if (localStorage.getItem('soothe-had-world')) { setLost(true); localStorage.removeItem('soothe-had-world') } return }
+    if (!me.world.myRole) return // never picked a character: the home screen
+    setRestoring(true)
+    void loadAssets().catch((e) => console.warn('character models failed to load', e)).then(() => { if (game.current) begin(me) }).catch((e) => { console.warn('restore failed', e); say('Could not rejoin your world. Pick it up from the home screen.') }).finally(() => setRestoring(false))
+  }) // eslint-disable-line react-hooks/exhaustive-deps
   const devBegun = useRef(false)
   useEffect(() => { if (dev && ready && !started && !devBegun.current) { devBegun.current = true; begin(me) } }) // dev shortcut: skip the welcome screen
   // the in-game menu: keys and stick are held off while any panel is open over the world
@@ -176,7 +196,7 @@ export default function App() {
     g.reset(); sound.setScene('home')
     if (document.fullscreenElement) void document.exitFullscreen?.().catch(() => {})
     clearTimeout(timer.current)
-    state.current.started = false
+    state.current.started = false; setAutoOn(false)
     setStarted(false); setCoupled(false); setPartner(null); setTogether(false); setLink('connecting'); setQuiet(false); setMsg(null); setBreath(null); setPanel(null)
   }
   const mp = () => game.current?.mp
@@ -192,6 +212,7 @@ export default function App() {
       document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000)
       setFlash(true); setTimeout(() => setFlash(false), 350)
     }
+    if (blob) bumpProgress((s) => { s.count.photo++; return s })
     setShot(false); say(blob ? 'Saved to your downloads.' : "That one didn't come out. Try again?")
   }
   const photoRef = useRef(photo); photoRef.current = photo
@@ -259,6 +280,7 @@ export default function App() {
         <button className="chip" onClick={act(() => game.current?.toMountain())} aria-label="Lumen Ridge" title="Lumen Ridge"><Icon n="ridge" /><span className="lbl">Lumen Ridge</span></button>
         <button className="chip" onClick={act(() => game.current?.toHollow())} aria-label="Emerald Hollow" title="Emerald Hollow"><Icon n="leaf" /><span className="lbl">Emerald Hollow</span></button>
         {coupled && <button className="chip" aria-pressed={together} aria-expanded={together} aria-label="Together" onClick={() => setTogether(!together)}><Icon n="users" /><span className="lbl">Together</span></button>}
+        <button className="chip" aria-pressed={actOpen} aria-label="Activities" title="Activities" onClick={() => setActOpen(!actOpen)}><Icon n="fire" /><span className="lbl">Activities</span></button>
         <button className="chip" aria-label="Just watch" title="Just watch" onClick={() => { game.current?.ctl.cancel(); setQuiet(true); setMsg(null) }}><Icon n="eye" /><span className="lbl">Just watch</span></button>
       </nav>
 
@@ -363,6 +385,10 @@ export default function App() {
         </div>
       )}
 
+      {ui && actOpen && av && game.current && <ActivityMenu v={av} g={game.current} pupNear={pup.near} folk={av.folk} inside={av.inside} onClose={() => setActOpen(false)} />}
+      {ui && av && av.fish !== 'idle' && !actOpen && <div className="absolute left-1/2 top-[24%] -translate-x-1/2"><button className="chip" onClick={() => game.current?.fish()}>{av.fish === 'bite' ? '🎣 Reel in now!' : '🎣 Reel in'}</button></div>}
+      {ui && av && av.fire && av.fireNear && !actOpen && <div className="absolute bottom-[34%] left-1/2 -translate-x-1/2"><button className="chip" disabled={av.toasting} onClick={() => game.current?.toast()}>🍡 {av.toasting ? 'Toasting…' : 'Toast a marshmallow'}</button></div>}
+
       {coupled && ui && together && (
         <div className="together absolute bottom-[14.5rem] right-3 grid w-[min(18.5rem,calc(100vw-1.5rem))] max-h-[calc(100dvh-17rem)] gap-3 overflow-y-auto overscroll-contain glass rounded-[26px] p-3 shadow-[0_14px_36px_-14px_rgba(47,74,54,.5)] sm:bottom-24 sm:right-6 sm:max-h-[calc(100dvh-8rem)]" role="group" aria-label="Together">
           {TOGETHER(sit, mp, chained).map((g) => (
@@ -392,15 +418,20 @@ export default function App() {
       <div className={`absolute right-3 z-30 flex gap-2 transition-opacity sm:right-5 ${shot ? 'pointer-events-none opacity-0' : ''} ${ui ? 'top-[9.4rem] sm:top-[12.6rem] [@media(max-height:500px)]:top-2 [@media(max-height:500px)]:right-[7.4rem]' : 'top-3 sm:top-4'}`} style={{ marginTop: 'env(safe-area-inset-top)' }}>
         <button aria-label={muted ? 'Turn sound on' : 'Turn sound off'} aria-pressed={!muted} title={muted ? 'Sound off' : 'Sound on'} className="chip ico" onClick={() => sound.toggle()}><Icon n={muted ? 'mute' : 'sound'} /></button>
         {started && <button aria-label="Take a photo" title="Photo (P)" className="chip ico" onClick={() => void photo()}><Icon n="photo" /></button>}
+        {started && canFullscreen() && <button aria-label={fs ? 'Exit fullscreen' : 'Fullscreen'} title="Fullscreen" className="chip ico" onClick={() => void toggleFullscreen()}>{fs ? '⤡' : '⤢'}</button>}
         {started && <button aria-label="Menu" title="Menu (Esc)" className="chip ico" onClick={() => open('pause')}><Icon n="menu" /></button>}
       </div>
-      {panel === 'pause' && <PauseMenu coupled={coupled} code={me?.world?.code} onResume={resume} onSettings={() => setPanel('settings')} onCharacters={() => setPanel('characters')} onHome={() => (coupled ? setPanel('leave') : goHome())} />}
+      {panel === 'pause' && <PauseMenu coupled={coupled} code={me?.world?.code} onResume={resume} onSettings={() => setPanel('settings')} onCharacters={() => setPanel('characters')} onJournal={() => setPanel('journal')} onHome={() => (coupled ? setPanel('leave') : goHome())} />}
       {panel === 'characters' && <CharacterPicker current={myChar ?? defaultChar(me?.world?.myRole ?? 'bf')} onEquip={equip} onClose={() => (started ? setPanel('pause') : setPanel(null))} />}
       {panel === 'leave' && <LeaveConfirm code={me?.world?.code} onStay={() => setPanel('pause')} onLeave={goHome} />}
-      {panel === 'settings' && <SettingsPanel onClose={() => (started ? setPanel('pause') : setPanel(null))} />}
+      {panel === 'settings' && <SettingsPanel me={me} onMe={setMe} onClose={() => (started ? setPanel('pause') : setPanel(null))} />}
+      {panel === 'journal' && <JournalPanel onClose={() => setPanel('pause')} />}
       {panel === 'about' && <AboutPanel onClose={() => setPanel(null)} />}
-      {!started && !booting && !me && !solo && <Login onPanel={setPanel} onMe={setMe} onGuest={() => { try { sessionStorage.setItem('soothe-guest', '1') } catch { /* fine */ } setSolo(true) }} />}
-      {!started && !booting && (me || solo) && (
+      {(booting || restoring || (autoOn && !started && !!me?.world?.myRole && me.user.username !== null && !error)) && <Splash text={restoring || me ? 'Returning to your world…' : 'Opening soothe…'} />}
+      {lost && !started && !booting && me && !me.world && <p role="status" className="absolute inset-x-4 top-4 z-30 mx-auto max-w-md rounded-2xl bg-cream/95 px-4 py-3 text-center text-sm font-semibold text-moss shadow">Your previous world is no longer available. Create a new room below, or join your partner's code.</p>}
+      {!started && !booting && me && me.user.username === null && <UsernameSetup me={me} onMe={setMe} onPanel={setPanel} onSignOut={() => { signOut().finally(() => location.reload()) }} />}
+      {!started && !booting && !me && !solo && <Login notice={notice} onPanel={setPanel} onMe={setMe} onGuest={() => { try { sessionStorage.setItem('soothe-guest', '1') } catch { /* fine */ } setSolo(true) }} />}
+      {!started && !booting && !restoring && (solo || (me && me.user.username !== null)) && !(autoOn && !!me?.world?.myRole && !error) && (
         <Home onPanel={setPanel} me={me} onMe={setMe} ready={ready} error={error} onPlay={begin}
           onAccount={() => { try { sessionStorage.removeItem('soothe-guest') } catch { /* fine */ } signOut().finally(() => location.reload()) }} />
       )}

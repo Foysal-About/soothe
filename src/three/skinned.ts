@@ -395,10 +395,6 @@ export class SkinnedHuman implements Rig {
       const gl = (f.hang ? true : dA <= dB) ? f.grips[0] : f.grips[1], gr = (f.hang ? true : dA <= dB) ? f.grips[1] : f.grips[0]
       ik('upperarm_l', 'lowerarm_l', 'hand_l', gl, -1, this.gripW, !!f.hang); ik('upperarm_r', 'lowerarm_r', 'hand_r', gr, 1, this.gripW, !!f.hang)
     }
-    // one hand holding the partner's (or reaching down to pull them up)
-    this.handW = damp(this.handW, f.hand ? 1 : 0, 9, dt)
-    if (this.handW > 0.01 && f.hand) { this.lastHand.copy(f.hand.at); this.lastSide = f.hand.side }
-    if (this.handW > 0.01) { const sd = this.lastSide; ik(`upperarm_${sd}`, `lowerarm_${sd}`, `hand_${sd}`, this.lastHand, sd === 'l' ? -1 : 1, this.handW) }
     // --- flight: hovering, arms loose and low, elbows soft, one knee drawn up (arms held level read as a T-pose);
     // at speed the body lies flat, arms stretched ahead, legs trailing behind
     const fk = clamp(f.fly ?? 0, 0, 1), lean = clamp(this.root.rotation.x, 0, 1.5)
@@ -413,6 +409,10 @@ export class SkinnedHuman implements Rig {
         aim(`calf_${side}`, `foot_${side}`, toWorld(sx * 0.05, -ca + 0.22 * ahead, -sa - knee * 1.4 * hov), fk)
       }
     }
+    // one hand holding the partner's (or reaching down to pull them up); after the flight pose, so a hand held in the air is not pulled back into the wing pose
+    this.handW = damp(this.handW, f.hand ? 1 : 0, 9, dt)
+    if (this.handW > 0.01 && f.hand) { this.lastHand.copy(f.hand.at); this.lastSide = f.hand.side }
+    if (this.handW > 0.01) { const sd = this.lastSide; ik(`upperarm_${sd}`, `lowerarm_${sd}`, `hand_${sd}`, this.lastHand, sd === 'l' ? -1 : 1, this.handW) }
     // --- gaze and lean (springs, so the head follows through)
     this.look.yaw = damp(this.look.yaw, f.lookYaw + f.p.lookX * 0.4, 6, dt); this.look.pitch = damp(this.look.pitch, f.lookPitch + f.p.lookY * -0.2, 6, dt)
     const turn = (n: string, ry: number, rx: number, rz: number) => {

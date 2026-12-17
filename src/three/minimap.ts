@@ -1,4 +1,6 @@
 import * as THREE from 'three'
+import { VILLAGE } from './village'
+import { ISLANDS } from './terrain'
 import { BENCHES, COTTAGE, COTTAGE_K, DOCK, GARDEN, PASTURE, SCENIC, SWING, gardenKind, gardenLocal } from './landmarks'
 import { BRIDGES, ROADS, ROAD_W, WALKS, WORLD, gridIndex, waterLevel } from './terrain'
 
@@ -65,5 +67,7 @@ export const PLACES = [
   { x: DOCK.x, z: DOCK.z, label: 'Jetty', icon: '⚓' },
   { x: PASTURE.x, z: PASTURE.z, label: 'Sheep', icon: '☁' },
   { x: GARDEN.x, z: GARDEN.z, label: 'Garden', icon: '✿' },
+  { x: VILLAGE.x, z: VILLAGE.z, label: 'Lindenbrook', icon: '⌂' },
+  ...ISLANDS.map((i) => ({ x: i.x, z: i.z, label: i.name, icon: '◒' })),
   ...SCENIC.map((s) => ({ x: s.x, z: s.z, label: s.name.replace(' picnic', ''), icon: s.icon })),
 ]

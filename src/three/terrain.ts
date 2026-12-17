@@ -129,6 +129,17 @@ export const LAKES: Lake[] = [
   { x: 110, z: -140, r: 28, ph: 2.1, level: hBase(110, -140) - 0.5, name: 'Mirror Lake' },
 ]
 export { lakeT }
+/** islands raised inside the lakes: a flat top about 1.2 m over the water, easing down to the lake bed. Swim out to them. */
+export interface Island { x: number; z: number; r: number; top: number; name: string }
+export const ISLANDS: Island[] = [
+  { x: 119, z: -134, r: 9, top: LAKES[1].level + 1.25, name: 'Heron Isle' },
+  { x: 98, z: -151, r: 5, top: LAKES[1].level + 1.0, name: 'Pebble Isle' },
+  { x: -171, z: -130, r: 10, top: LAKES[0].level + 1.3, name: 'Willow Isle' },
+]
+const islandRise = (x: number, z: number, h: number) => {
+  for (const I of ISLANDS) { const dx = x - I.x, dz = z - I.z; if (dx * dx + dz * dz > (I.r * 2.1) ** 2) continue; const d = Math.hypot(dx, dz); h = Math.max(h, mix(I.top, h, smoothstep(I.r * 0.6, I.r * 2, d))) }
+  return h
+}
 /** distance to the river's middle line, the water level there and the distance along the river; null when far away */
 export function riverAt(x: number, z: number) {
   const segs = rGrid.get(Math.floor(x / CELL) * 4096 + Math.floor(z / CELL)); if (!segs) return null
@@ -152,6 +163,7 @@ export function landHeight(x: number, z: number) {
     const k = ridgeFlat(x, z); if (k > 0) h = mix(h, RB, k)
     h = ridgeCarve(x, z, Math.max(h, ridgeRise(x, z)))
   }
+  h = islandRise(x, z, h)
   if (!PAD.r) return h
   const d = Math.hypot(x - PAD.x, z - PAD.z); if (d >= PAD.r + PAD.blend) return h
   return d <= PAD.r ? PAD.y : mix(PAD.y, h, smoothstep(PAD.r, PAD.r + PAD.blend, d))

@@ -111,8 +111,13 @@ export class Controller {
     } else if (this.flyPhase === 'takeoff') { this.flyPhase = 'none'; this.posture = 'stand' }
     else this.flyPhase = this.flyPhase === 'air' ? 'landing' : 'air'
   }
+  /** straight into the air with no crouch (taken up by the partner's hand) */
+  liftOff() { this.cancel(); this.flyPhase = 'air'; this.flyT = 2; this.posture = 'stand'; this.emote = null; this.air = false; this.jvy = 0 }
+  /** carried through the air by the partner's hand: the spot at their side, set every frame from outside (null when nobody tows us) */
+  tow: { x: number; y: number; z: number; yaw: number } | null = null
+  private towLast = new THREE.Vector3(); private towHas = false
   /** drop everything at once (a new world, a teleport) */
-  endFlight() { this.flyPhase = 'none'; this.flyW = 0; this.vy = 0; this.tilt = 0; this.air = false; this.jvy = 0 }
+  endFlight() { this.tow = null; this.flyPhase = 'none'; this.flyW = 0; this.vy = 0; this.tilt = 0; this.air = false; this.jvy = 0 }
   /** in the air from a jump (not flying) */
   air = false; jvy = 0; airT = 0; landT = 0
   /** off the ground with a little spring; only on foot, standing, not swimming or seated. Set from outside: may the body jump here */
@@ -556,6 +561,8 @@ export class Controller {
     this.idle = 0; this.cur = null; this.queue.length = 0
     // crouch, then push off the ground
     if (ph === 'takeoff' && this.flyT >= 0.5) { this.flyPhase = 'air'; this.flyT = 0; this.posture = 'stand'; this.vy = 4.6 }
+    if (!this.tow) this.towHas = false
+    else if (this.flyPhase === 'air') return this.towStep(dt)
     const air = this.flyPhase === 'air', landing = this.flyPhase === 'landing', canGo = air || landing
     // horizontal: the velocity vector accelerates toward the camera-relative intent, the body turns after it
     let wantSpeed = 0
@@ -609,6 +616,27 @@ export class Controller {
       this.pos.y = g0; this.flyPhase = 'none'; this.vy = 0; this.posture = 'stand'; this.tilt *= 0.5 // standing at once, so walking works right away
       if (waterDepth(this.pos.x, this.pos.z) > 0.3) this.ev.splash?.(this.pos.x, this.pos.z)
     }
+    return this.flyPose(dt, g0)
+  }
+
+  /** towed: their motion fed forward (so no lag at cruise speed), the gap to the spot at their side closed softly; the pose comes from our own motion */
+  private towStep(dt: number): AvatarFrame {
+    const t = this.tow!, p = this.pos, ox = p.x, oy = p.y, oz = p.z, k = 1 - Math.exp(-dt * 4)
+    if (this.towHas) p.set(p.x + t.x - this.towLast.x, p.y + t.y - this.towLast.y, p.z + t.z - this.towLast.z)
+    this.towLast.set(t.x, t.y, t.z); this.towHas = true
+    p.set(p.x + (t.x - p.x) * k, p.y + (t.y - p.y) * k, p.z + (t.z - p.z) * k)
+    const g0 = Math.max(height(p.x, p.z), waterLevel(p.x, p.z))
+    if (p.y < g0 + MIN_ALT * 0.6) p.y = g0 + MIN_ALT * 0.6
+    const id = 1 / Math.max(dt, 1e-3), kv = 1 - Math.exp(-dt * 8) // velocity from the motion, smoothed: the network steps are not even
+    this.vx += ((p.x - ox) * id - this.vx) * kv; this.vz += ((p.z - oz) * id - this.vz) * kv; this.vy += ((p.y - oy) * id - this.vy) * kv
+    this.speed = Math.hypot(this.vx, this.vz); if (this.speed > 0.05) this.velDir = Math.atan2(this.vx, this.vz)
+    this.yaw += angDiff(this.yaw, t.yaw) * (1 - Math.exp(-dt * 5)); this.faceYaw = this.speedDir = this.yaw
+    this.manual = false; this.idle = 0; this.cur = null; this.queue.length = 0
+    return this.flyPose(dt, g0)
+  }
+
+  /** shared by flying and being towed: posture, wing weight, lean, and the walk fading out */
+  private flyPose(dt: number, g0: number): AvatarFrame {
     if (this.flyPhase !== 'takeoff') this.posture = this.flyPhase === 'landing' && this.pos.y - g0 < 1.1 ? 'crouch' : 'stand' // knees take the landing
     // pose weights: a forward lean that grows with speed; the wings fold away as the ground comes near
     const a2 = this.pos.y - g0

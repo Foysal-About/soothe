@@ -30,3 +30,22 @@ test('the pond action walks to the shore and sits down', () => {
   expect(c.posture).toBe('sit')
   expect(Math.hypot(c.pos.x - POND.x, c.pos.z - POND.z)).toBeLessThan(POND.r * 1.6)
 })
+
+test('towed through the air: lifts off at once, keeps pace beside a leader at cruise speed with the wing pose, and glides down when let go', () => {
+  const c = new Controller(); c.quiet = true
+  const lead = { x: 0, z: 0, y: height(0, 0) + 6 }
+  c.liftOff(); expect(c.flyPhase).toBe('air')
+  let frame = c.update(1 / 60, still, 0)
+  for (let i = 0; i < 300; i++) { // 5 s flying along +z at 9 m/s
+    lead.z += 9 / 60
+    c.tow = { x: lead.x + 0.8, y: lead.y, z: lead.z, yaw: 0 }
+    frame = c.update(1 / 60, still, 0)
+  }
+  expect(Math.hypot(c.pos.x - (lead.x + 0.8), c.pos.z - lead.z)).toBeLessThan(0.2) // no trailing lag at speed
+  expect(Math.abs(c.pos.y - lead.y)).toBeLessThan(0.2)
+  expect(frame.fly).toBeGreaterThan(0.95); expect(frame.walkW).toBe(0)
+  c.tow = null; c.flyPhase = 'landing'
+  run(c, 12)
+  expect(c.flying).toBe(false); expect(c.posture).toBe('stand')
+  expect(Math.abs(c.pos.y - height(c.pos.x, c.pos.z))).toBeLessThan(0.05)
+})
