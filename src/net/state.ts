@@ -23,7 +23,8 @@ export interface NetState { x: number; y: number; z: number; yaw: number; sp: nu
    *  chapters finished (0..6) and whether the wall's rope is down */
   am?: number; aq?: number; hh?: number; dg?: number; ac?: number; rd?: number; jc?: number }
 export interface Member { userId: string; display: string; role: Role | null; appearance: Look | null; status: Presence; state: NetState | null }
-export interface Me { user: { id: string; name: string; display: string }; world: { id: string; code: string; members: Member[]; myRole: Role | null } | null }
+/** username is null until a Google player has chosen one; the dummy backend and old accounts always have it */
+export interface Me { user: { id: string; name: string; display: string; username?: string | null; avatar?: string | null }; world: { id: string; code: string; members: Member[]; myRole: Role | null } | null }
 
 export interface Welcome { t: 'welcome'; me: Member; partner: Member | null; code: string }
 export type ServerMsg =

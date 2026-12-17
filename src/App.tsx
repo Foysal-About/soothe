@@ -5,14 +5,14 @@ import { Joystick } from './ui/Joystick'
 import { FlightPad } from './ui/FlightPad'
 import { DrivePad } from './ui/DrivePad'
 import { Home } from './ui/Home'
-import { Login, type Panel } from './ui/Onboarding'
+import { Login, Splash, UsernameSetup, type Panel } from './ui/Onboarding'
 import { AboutPanel, LeaveConfirm, PauseMenu, SettingsPanel } from './ui/Panels'
 import { defaultLook } from './character/rig'
 import { CharacterPicker } from './ui/CharacterPicker'
 import { charCard, defaultChar, isCharId, saveChar, savedChar, type CharId } from './character/proc/registry'
 import { loadAssets } from './three/models'
 import { Multiplayer } from './three/multiplayer'
-import { Net, api, configured, dummy, hasSession, signOut } from './net/client'
+import { Net, api, configured, dummy, hasSession, oauthError, onSignedOut, signOut } from './net/client'
 import type { Me, Presence } from './net/state'
 import { LoopNet, devMe } from './net/loopback'
 import { localSaveState } from './net/local'
@@ -50,6 +50,10 @@ export default function App() {
   const dev = import.meta.env.DEV ? new URLSearchParams(location.search).get('dev') : null // ?dev=bf|gf: pretend couple over a BroadcastChannel, no backend
   const [me, setMe] = useState<Me | null>(() => (dev === 'bf' || dev === 'gf' ? devMe(dev, defaultLook) : null))
   const [booting, setBooting] = useState(configured && !dev)
+  const [notice] = useState(() => (configured && !dummy ? oauthError() : '')) // what went wrong on the way back from Google, if anything
+  const [autoOn, setAutoOn] = useState(!dev) // a returning player goes straight into the saved world, once per visit
+  const [restoring, setRestoring] = useState(false)
+  const [lost, setLost] = useState(false) // the world they had is gone
   const [solo, setSolo] = useState(() => { try { return sessionStorage.getItem('soothe-guest') === '1' } catch { return false } }) // a guest who leaves lands back on home, not the login
   const [link, setLink] = useState<Presence>('connecting')
   const [partner, setPartner] = useState<{ name: string; status: Presence } | null>(null)
@@ -126,10 +130,11 @@ export default function App() {
 
   useEffect(() => {
     if (!configured || dev) return
+    void onSignedOut(() => { setMe(null); setSolo(false) }) // the session ended elsewhere: back to the login
     const boot = dummy ? api('me').then(setMe) : hasSession().then((yes) => (yes ? api('me').then(setMe) : undefined))
     // an unreachable backend can stall auth for a long time; show the login anyway instead of an empty meadow
     const t = setTimeout(() => setBooting(false), 6000)
-    boot.catch(() => {}).finally(() => { clearTimeout(t); setBooting(false) })
+    boot.catch(() => setAutoOn(false)).finally(() => { clearTimeout(t); setBooting(false) })
   }, [])
 
   const enter = (g: Game, me: Me) => {
@@ -145,7 +150,7 @@ export default function App() {
     mp.onPartner = (m, st) => setPartner(m ? { name: m.display, status: st } : null)
     net.onStatus = (s, why) => { setLink(s); if (why === 'kicked') say('Soothe is open somewhere else, so this window has gone quiet.') }
     setPartner(other ? { name: other.display, status: loop ? 'offline' : other.status } : null)
-    g.mp = mp; setCoupled(true)
+    g.mp = mp; setCoupled(true); try { localStorage.setItem('soothe-had-world', '1') } catch { /* private mode */ }
   }
 
   const begin = (m: Me | null, guest: CharId | 'momo' = 'momo') => {
@@ -161,6 +166,15 @@ export default function App() {
       else void loadAssets().then(() => { if (game.current === g && state.current.started) g.equip(guest) }).catch(() => say('That character could not load, so Momo is here instead.'))
     }
   }
+  // Google login -> session restored -> back in the previous world, with no home screen and no room code
+  useEffect(() => {
+    if (!autoOn || started || !me || !ready || me.user.username === null) return
+    setAutoOn(false)
+    if (!me.world) { if (localStorage.getItem('soothe-had-world')) { setLost(true); localStorage.removeItem('soothe-had-world') } return }
+    if (!me.world.myRole) return // never picked a character: the home screen
+    setRestoring(true)
+    void loadAssets().catch((e) => console.warn('character models failed to load', e)).then(() => { if (game.current) begin(me) }).catch((e) => { console.warn('restore failed', e); say('Could not rejoin your world. Pick it up from the home screen.') }).finally(() => setRestoring(false))
+  }) // eslint-disable-line react-hooks/exhaustive-deps
   const devBegun = useRef(false)
   useEffect(() => { if (dev && ready && !started && !devBegun.current) { devBegun.current = true; begin(me) } }) // dev shortcut: skip the welcome screen
   // the in-game menu: keys and stick are held off while any panel is open over the world
@@ -179,7 +193,7 @@ export default function App() {
     g.reset(); sound.setScene('home')
     if (document.fullscreenElement) void document.exitFullscreen?.().catch(() => {})
     clearTimeout(timer.current)
-    state.current.started = false
+    state.current.started = false; setAutoOn(false)
     setStarted(false); setCoupled(false); setPartner(null); setTogether(false); setLink('connecting'); setQuiet(false); setMsg(null); setBreath(null); setPanel(null)
   }
   const mp = () => game.current?.mp
@@ -402,11 +416,14 @@ export default function App() {
       {panel === 'pause' && <PauseMenu coupled={coupled} code={me?.world?.code} onResume={resume} onSettings={() => setPanel('settings')} onCharacters={() => setPanel('characters')} onJournal={() => setPanel('journal')} onHome={() => (coupled ? setPanel('leave') : goHome())} />}
       {panel === 'characters' && <CharacterPicker current={myChar ?? defaultChar(me?.world?.myRole ?? 'bf')} onEquip={equip} onClose={() => (started ? setPanel('pause') : setPanel(null))} />}
       {panel === 'leave' && <LeaveConfirm code={me?.world?.code} onStay={() => setPanel('pause')} onLeave={goHome} />}
-      {panel === 'settings' && <SettingsPanel onClose={() => (started ? setPanel('pause') : setPanel(null))} />}
+      {panel === 'settings' && <SettingsPanel me={me} onMe={setMe} onClose={() => (started ? setPanel('pause') : setPanel(null))} />}
       {panel === 'journal' && <JournalPanel onClose={() => setPanel('pause')} />}
       {panel === 'about' && <AboutPanel onClose={() => setPanel(null)} />}
-      {!started && !booting && !me && !solo && <Login onPanel={setPanel} onMe={setMe} onGuest={() => { try { sessionStorage.setItem('soothe-guest', '1') } catch { /* fine */ } setSolo(true) }} />}
-      {!started && !booting && (me || solo) && (
+      {(booting || restoring || (autoOn && !started && !!me?.world?.myRole && me.user.username !== null && !error)) && <Splash text={restoring || me ? 'Returning to your world…' : 'Opening soothe…'} />}
+      {lost && !started && !booting && me && !me.world && <p role="status" className="absolute inset-x-4 top-4 z-30 mx-auto max-w-md rounded-2xl bg-cream/95 px-4 py-3 text-center text-sm font-semibold text-moss shadow">Your previous world is no longer available. Create a new room below, or join your partner's code.</p>}
+      {!started && !booting && me && me.user.username === null && <UsernameSetup me={me} onMe={setMe} onPanel={setPanel} onSignOut={() => { signOut().finally(() => location.reload()) }} />}
+      {!started && !booting && !me && !solo && <Login notice={notice} onPanel={setPanel} onMe={setMe} onGuest={() => { try { sessionStorage.setItem('soothe-guest', '1') } catch { /* fine */ } setSolo(true) }} />}
+      {!started && !booting && !restoring && (solo || (me && me.user.username !== null)) && !(autoOn && !!me?.world?.myRole && !error) && (
         <Home onPanel={setPanel} me={me} onMe={setMe} ready={ready} error={error} onPlay={begin}
           onAccount={() => { try { sessionStorage.removeItem('soothe-guest') } catch { /* fine */ } signOut().finally(() => location.reload()) }} />
       )}
