@@ -19,6 +19,10 @@ import { localSaveState } from './net/local'
 import { sound } from './audio/sound'
 import type { AdventureView } from './three/adventure'
 import type { HollowView } from './three/hollow'
+import { JournalPanel, ActivityMenu } from './ui/Journal'
+import type { ActView } from './three/activities'
+import { update as bumpProgress } from './progress'
+import { canFullscreen, toggleFullscreen, useFullscreen } from './ui/Landscape'
 import { Minimap } from './ui/Minimap'
 import { RotateCard, goLandscape, useAutoFullscreen } from './ui/Landscape'
 
@@ -58,8 +62,9 @@ export default function App() {
   const [cr, setCr] = useState({ near: false, on: false, drv: false, pal: false, kmh: 0, lights: false }) // contextual car menu
   const [bn, setBn] = useState({ i: -1, on: false, pal: false, bed: false }) // contextual bench menu
   const [flying, setFlying] = useState(false)
+  const [av, setAv] = useState<ActView | null>(null); const [actOpen, setActOpen] = useState(false); const fs = useFullscreen()
   const [pup, setPup] = useState({ near: false, fire: false, busy: false, follow: false, hold: false, house: false }) // Paapie and the hearth
-  const [panel, setPanel] = useState<Panel | 'pause' | 'leave' | null>(null)
+  const [panel, setPanel] = useState<Panel | 'pause' | 'leave' | 'journal' | null>(null)
   const [myChar, setMyChar] = useState<CharId | null>(() => savedChar()) // the body I chose; null = my role's own
   useAutoFullscreen(started)
   const [adv, setAdv] = useState<AdventureView | null>(null) // Lumen Ridge panel
@@ -87,6 +92,7 @@ export default function App() {
       { const v = g.hollow.view(g.ctl.pos, g.mp?.remote ? g.mp.name : null), j = JSON.stringify(v); setHol((o) => (o && JSON.stringify(o) === j ? o : v.inRegion ? v : null)) }
       const ci = g.benchNear(), c = { i: ci, on: g.ctl.onBench, pal: ci >= 0 && g.partnerOnBench(ci), bed: ci >= 0 && g.benches[ci].spot.kind === 'kbed' }
       setBn((o) => (o.i === c.i && o.on === c.on && o.pal === c.pal && o.bed === c.bed ? o : c))
+      if (g.acts) { const v = { ...g.actView(), folk: g.villagerNear() }, j = JSON.stringify(v); setAv((o) => (o && JSON.stringify(o) === j ? o : v)) }
       setFlying(g.ctl.flying && g.ctl.flyPhase !== 'landing')
       const u = { near: g.pupNear(), fire: g.fireNear(), busy: g.paapie.fetching, follow: g.paapie.following, hold: g.holdingBall, house: g.houseNear() }
       setPup((o) => (o.near === u.near && o.fire === u.fire && o.busy === u.busy && o.follow === u.follow && o.hold === u.hold && o.house === u.house ? o : u))
@@ -189,6 +195,7 @@ export default function App() {
       document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000)
       setFlash(true); setTimeout(() => setFlash(false), 350)
     }
+    if (blob) bumpProgress((s) => { s.count.photo++; return s })
     setShot(false); say(blob ? 'Saved to your downloads.' : "That one didn't come out. Try again?")
   }
   const photoRef = useRef(photo); photoRef.current = photo
@@ -256,6 +263,7 @@ export default function App() {
         <button className="chip" onClick={act(() => game.current?.toMountain())}>Lumen Ridge</button>
         <button className="chip" onClick={act(() => game.current?.toHollow())}>Emerald Hollow</button>
         {coupled && <button className="chip" aria-pressed={together} aria-expanded={together} onClick={() => setTogether(!together)}>Together</button>}
+        <button className="chip" aria-pressed={actOpen} onClick={() => setActOpen(!actOpen)}>Activities</button>
         <button className="chip" onClick={() => { game.current?.ctl.cancel(); setQuiet(true); setMsg(null) }}>Just watch</button>
       </nav>
 
@@ -356,6 +364,10 @@ export default function App() {
         </div>
       )}
 
+      {ui && actOpen && av && game.current && <ActivityMenu v={av} g={game.current} pupNear={pup.near} folk={av.folk} inside={av.inside} onClose={() => setActOpen(false)} />}
+      {ui && av && av.fish !== 'idle' && !actOpen && <div className="absolute left-1/2 top-[24%] -translate-x-1/2"><button className="chip" onClick={() => game.current?.fish()}>{av.fish === 'bite' ? '🎣 Reel in now!' : '🎣 Reel in'}</button></div>}
+      {ui && av && av.fire && av.fireNear && !actOpen && <div className="absolute bottom-[34%] left-1/2 -translate-x-1/2"><button className="chip" disabled={av.toasting} onClick={() => game.current?.toast()}>🍡 {av.toasting ? 'Toasting…' : 'Toast a marshmallow'}</button></div>}
+
       {coupled && ui && together && (
         <div className="together absolute bottom-[14.5rem] right-3 grid w-[min(18.5rem,calc(100vw-1.5rem))] max-h-[calc(100dvh-17rem)] gap-3 overflow-y-auto overscroll-contain rounded-[26px] bg-cream/95 p-3 shadow-[0_14px_36px_-14px_rgba(47,74,54,.6)] sm:bottom-24 sm:right-6 sm:max-h-[calc(100dvh-8rem)]" role="group" aria-label="Together">
           {TOGETHER(sit, mp).map((g) => (
@@ -384,12 +396,14 @@ export default function App() {
       <div className={`absolute right-3 z-30 flex gap-2 transition-opacity sm:right-5 ${shot ? 'pointer-events-none opacity-0' : ''} ${ui ? 'top-[9.4rem] sm:top-[12.6rem] [@media(max-height:500px)]:top-2 [@media(max-height:500px)]:right-[7.4rem]' : 'top-3 sm:top-4'}`} style={{ marginTop: 'env(safe-area-inset-top)' }}>
         <button aria-label={muted ? 'Turn sound on' : 'Turn sound off'} aria-pressed={!muted} className="chip !min-h-10 !px-3.5 !text-sm" onClick={() => sound.toggle()}>{muted ? '♪ Sound off' : '♪ Sound on'}</button>
         {started && <button aria-label="Take a photo" title="Photo (P)" className="chip !min-h-10 !px-3.5 !text-sm" onClick={() => void photo()}>📷 Photo</button>}
+        {started && canFullscreen() && <button aria-label={fs ? 'Exit fullscreen' : 'Fullscreen'} title="Fullscreen" className="chip !min-h-10 !px-3.5 !text-sm" onClick={() => void toggleFullscreen()}>{fs ? '⤡' : '⤢'}</button>}
         {started && <button aria-label="Menu" className="chip !min-h-10 !px-3.5 !text-sm" onClick={() => open('pause')}>☰ Menu</button>}
       </div>
-      {panel === 'pause' && <PauseMenu coupled={coupled} code={me?.world?.code} onResume={resume} onSettings={() => setPanel('settings')} onCharacters={() => setPanel('characters')} onHome={() => (coupled ? setPanel('leave') : goHome())} />}
+      {panel === 'pause' && <PauseMenu coupled={coupled} code={me?.world?.code} onResume={resume} onSettings={() => setPanel('settings')} onCharacters={() => setPanel('characters')} onJournal={() => setPanel('journal')} onHome={() => (coupled ? setPanel('leave') : goHome())} />}
       {panel === 'characters' && <CharacterPicker current={myChar ?? defaultChar(me?.world?.myRole ?? 'bf')} onEquip={equip} onClose={() => (started ? setPanel('pause') : setPanel(null))} />}
       {panel === 'leave' && <LeaveConfirm code={me?.world?.code} onStay={() => setPanel('pause')} onLeave={goHome} />}
       {panel === 'settings' && <SettingsPanel onClose={() => (started ? setPanel('pause') : setPanel(null))} />}
+      {panel === 'journal' && <JournalPanel onClose={() => setPanel('pause')} />}
       {panel === 'about' && <AboutPanel onClose={() => setPanel(null)} />}
       {!started && !booting && !me && !solo && <Login onPanel={setPanel} onMe={setMe} onGuest={() => { try { sessionStorage.setItem('soothe-guest', '1') } catch { /* fine */ } setSolo(true) }} />}
       {!started && !booting && (me || solo) && (

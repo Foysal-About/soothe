@@ -311,6 +311,8 @@ export class Multiplayer {
     else if (n === 'throw') { // their ball flies from their hand to the spot; Paapie brings it back to them
       if (d.x !== undefined && d.z !== undefined) { const hand = r.rig.handWorld ? r.rig.handWorld(new THREE.Vector3()) : new THREE.Vector3(r.pos.x, r.pos.y + 1.4, r.pos.z); this.game.ball.throw(hand, d.x, d.z, 'remote') }
     }
+    else if (n === 'campfire') { if (d.x !== undefined && d.z !== undefined) { this.game.acts.lightAt(d.x, d.z); this.onNote?.(`${this.name} lit a campfire.`) } }
+    else if (n === 'fireout') this.game.acts.putOut()
     else if (n === 'picnic') { if (d.x !== undefined && d.z !== undefined) { this.game.picnic.place(d.x, d.z); this.onNote?.(`${this.name} laid out a picnic. Tap Have a picnic to join.`) } }
   }
 

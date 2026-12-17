@@ -62,7 +62,8 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
         <div className="grid grid-cols-4 gap-2" role="radiogroup" aria-label="Weather">
           {WEATHER.map(([id, name]) => <button key={id} role="radio" aria-checked={s.weather === id} aria-pressed={s.weather === id} className="chip" onClick={() => setSettings({ weather: id })}>{name}</button>)}
         </div>
-        <p className="text-xs text-moss/60">When you play together, your sky and weather are shared.</p>
+        <button className="chip" role="switch" aria-checked={s.cycle} aria-pressed={s.cycle} onClick={() => setSettings({ cycle: !s.cycle })}>{s.cycle ? 'Day and night: flowing' : 'Day and night: still'}</button>
+        <p className="text-xs text-moss/60">When you play together, your sky and weather are shared. Flowing day and night takes about eight minutes and matches on both screens.</p>
       </fieldset>
       <Slider label="Music" value={s.music} onChange={(music) => setSettings({ music })} />
       <Slider label="Sounds (birds, water, sheep)" value={s.sound} onChange={(sound) => setSettings({ sound })} />
@@ -104,8 +105,8 @@ export function AboutPanel({ onClose }: { onClose: () => void }) {
 }
 
 /** the in-game menu: a dark fade from the left, a big title and a plain list; arrows and Enter work, Esc resumes */
-export function PauseMenu({ coupled, code, onResume, onSettings, onCharacters, onHome }: { coupled: boolean; code?: string; onResume: () => void; onSettings: () => void; onCharacters: () => void; onHome: () => void }) {
-  const items = [{ label: 'Resume', run: onResume }, { label: 'Characters', run: onCharacters }, { label: 'Settings', run: onSettings }, { label: coupled ? 'Leave room' : 'Quit to homepage', run: onHome }]
+export function PauseMenu({ coupled, code, onResume, onSettings, onCharacters, onJournal, onHome }: { coupled: boolean; code?: string; onResume: () => void; onSettings: () => void; onCharacters: () => void; onJournal: () => void; onHome: () => void }) {
+  const items = [{ label: 'Resume', run: onResume }, { label: 'Journal', run: onJournal }, { label: 'Characters', run: onCharacters }, { label: 'Settings', run: onSettings }, { label: coupled ? 'Leave room' : 'Quit to homepage', run: onHome }]
   const [sel, setSel] = useState(0)
   useEffect(() => {
     const k = (e: KeyboardEvent) => {

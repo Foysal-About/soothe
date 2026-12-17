@@ -248,7 +248,10 @@ export const inKeepClearAll = (x: number, z: number) => inKeepClear(x, z) || SCE
 { const r = nearRoad(BASE_CAMP.x, BASE_CAMP.z); addWalk([[r[0], r[1]], [(r[0] + BASE_CAMP.x) / 2 + 6, (r[1] + BASE_CAMP.z) / 2], [BASE_CAMP.x, BASE_CAMP.z]]); addWalk(FORD_TRAIL) }
 
 /** no meadow grass here: the garden's gravel and beds, and the ground under each bench */
+/** extra no-grass areas other modules register at load (the village green) */
+export const NO_GRASS: ((x: number, z: number) => boolean)[] = []
 export function noGrass(x: number, z: number) {
+  if (NO_GRASS.some((f) => f(x, z))) return true
   if (inRidge(x, z)) return slope(x, z) > 0.7 || ridgeDeck(x, z) !== null // no grass on the cliffs (the tops and the valley keep theirs)
   if ((x - GARDEN.x) ** 2 + (z - GARDEN.z) ** 2 < 13 * 13) { const { lx, lz } = gardenLocal(x, z); if (gardenKind(lx, lz)) return true }
   if ((x - COTTAGE.x) ** 2 + (z - COTTAGE.z) ** 2 < (6.4 * COTTAGE_K) ** 2) return true
