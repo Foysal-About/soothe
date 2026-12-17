@@ -14,7 +14,7 @@ export const configured = dummy || !!(url && anon)
 // supabase-js is fetched only when the real backend is used (its own chunk), so dummy builds never download it
 let client: Promise<SupabaseClient> | null = null
 const supa = () => (client ??= import('@supabase/supabase-js').then(({ createClient }) => createClient(url || 'http://localhost:54321', anon || 'not-configured', {
-  auth: { persistSession: true, autoRefreshToken: true },
+  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'pkce' }, // Google comes back with ?code=, exchanged once by supabase-js
   realtime: { params: { eventsPerSecond: 25 } },
 })))
 /** is someone signed in on this device already? (real backend; the dummy backend answers through api('me')) */
@@ -27,12 +27,14 @@ async function toMe(): Promise<Me> {
   const sb = await supa()
   const { data: { user } } = await sb.auth.getUser()
   if (!user) throw new Error('Please sign in.')
-  const { data, error } = await sb.rpc('my_world')
+  const [{ data, error }, prof] = await Promise.all([sb.rpc('my_world'), sb.rpc('my_profile')])
   if (error) throw new Error(error.message)
   const w = data as RawWorld | null
-  const display = (user.user_metadata?.display as string) || (user.email ?? 'Friend').split('@')[0]
+  // before migration 0006 there is no profile function: every account then counts as named
+  const pr = prof.error ? null : prof.data as { username: string | null; display: string; avatar_url: string | null }
+  const display = pr?.username || pr?.display || (user.user_metadata?.display as string) || (user.email ?? 'Friend').split('@')[0]
   return {
-    user: { id: user.id, name: user.email ?? '', display },
+    user: { id: user.id, name: user.email ?? '', display, username: pr ? pr.username : display, avatar: pr?.avatar_url ?? null },
     world: w && { id: w.id, code: w.code, myRole: w.my_role, members: w.members.map((m) => ({
       userId: m.user_id, display: m.display, role: m.role, appearance: m.appearance, status: 'offline' as Presence, state: cleanState(m.last_state),
     })) },
@@ -74,6 +76,7 @@ export async function api(path: string, body?: Record<string, unknown>): Promise
       return toMe()
     }
     case 'me': return toMe()
+    case 'profile/username': return rpc('set_username', { p_name: body!.name })
     case 'world/create': return rpc('create_world')
     case 'world/join': return rpc('join_world', { p_code: body!.code })
     case 'world/role': return rpc('set_role', { p_role: body!.role, p_look: body!.appearance })
@@ -82,6 +85,21 @@ export async function api(path: string, body?: Record<string, unknown>): Promise
   }
   throw new Error('Unknown request')
 }
+/** Google sign-in: leaves the page for Google and returns to this address with a code that supabase-js trades for a session */
+export async function signInWithGoogle() {
+  const { error } = await (await supa()).auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname, queryParams: { prompt: 'select_account' } } })
+  if (error) throw new Error(error.message)
+}
+/** what Google or Supabase said if the round trip failed or was cancelled (read once, then removed from the address bar) */
+export function oauthError(): string {
+  const q = new URLSearchParams(location.search), h = new URLSearchParams(location.hash.replace(/^#/, ''))
+  const code = q.get('error') ?? h.get('error'); if (!code) return ''
+  const desc = q.get('error_description') ?? h.get('error_description') ?? ''
+  history.replaceState(null, '', location.pathname)
+  return code === 'access_denied' || /denied|cancel/i.test(desc) ? 'Sign-in was cancelled. Whenever you are ready.' : `Google sign-in did not work${desc ? `: ${desc.replace(/\+/g, ' ')}` : '.'} Please try again.`
+}
+/** tell the app when the session ends elsewhere (expired, signed out in another tab) */
+export async function onSignedOut(f: () => void) { if (!dummy) (await supa()).auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') f() }) }
 export const signOut = async () => { if (dummy) return localSignOut(); await (await supa()).auth.signOut() }
 
 /* ---------------- realtime ---------------- */

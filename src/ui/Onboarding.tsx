@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { api, configured } from '../net/client'
+import { api, configured, dummy, signInWithGoogle } from '../net/client'
 import type { Me } from '../net/state'
 
 export const field = 'w-full rounded-2xl border-[3px] border-moss/20 bg-white px-4 py-3 text-base text-moss outline-none transition focus:border-[#5f9a63] focus:ring-4 focus:ring-[#8fbf8a]/30'
@@ -53,8 +53,12 @@ export function Screen({ tag, onPanel, children }: { tag?: string; onPanel: (p: 
   )
 }
 
-/** Username + password. No email. */
-export function Login({ onMe, onGuest, onPanel }: { onMe: (m: Me) => void; onGuest: () => void; onPanel: (p: Panel) => void }) {
+const GoogleG = () => (
+  <svg viewBox="0 0 48 48" className="h-6 w-6" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z" /><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.2 5.5-4.7 7.2l7.6 5.9c4.4-4.1 6.9-10.1 6.9-17.6z" /><path fill="#FBBC05" d="M10.5 28.7a14.500 14.500 0 0 1 0-9.4l-7.9-6.1a24 24 0 0 0 0 21.600l7.900-6.100z" /><path fill="#34A853" d="M24 48c6.500 0 11.900-2.100 15.900-5.800l-7.600-5.900c-2.100 1.400-4.900 2.300-8.300 2.300-6.300 0-11.600-4.100-13.500-9.800l-7.900 6.100C6.500 42.600 14.600 48 24 48z" /></svg>
+)
+
+/** the legacy player-ID form (offline dev builds, and old accounts on the real backend) */
+function IdForm({ onMe }: { onMe: (m: Me) => void }) {
   const [mode, setMode] = useState<'in' | 'up'>('in')
   const [name, setName] = useState(''); const [pw, setPw] = useState('')
   const [err, setErr] = useState(''); const [busy, setBusy] = useState(false)
@@ -63,20 +67,82 @@ export function Login({ onMe, onGuest, onPanel }: { onMe: (m: Me) => void; onGue
     try { onMe(await api(mode === 'up' ? 'register' : 'login', { name, password: pw })) } catch (x) { setErr((x as Error).message) } finally { setBusy(false) }
   }
   return (
-    <Screen onPanel={onPanel}>
-        <Card>
-          <div role="tablist" className="grid grid-cols-2 gap-1 rounded-full bg-moss/10 p-1">
-            {(['in', 'up'] as const).map((m) => <button key={m} type="button" role="tab" aria-selected={mode === m} onClick={() => { setMode(m); setErr('') }} className="rounded-full py-2 text-sm font-bold text-moss/70 transition aria-selected:bg-moss aria-selected:text-cream aria-selected:shadow-[0_3px_0_#1d3023]">{m === 'in' ? 'Sign in' : 'New player'}</button>)}
-          </div>
-          <form onSubmit={go} className="grid gap-3">
-            <div><label className={label} htmlFor="u">Player ID</label><input id="u" className={field} value={name} onChange={(e) => setName(e.target.value)} autoComplete="username" autoCapitalize="none" spellCheck={false} placeholder="e.g. sunny" maxLength={20} required /></div>
-            <div><label className={label} htmlFor="p">Password</label><input id="p" type="password" className={field} value={pw} onChange={(e) => setPw(e.target.value)} autoComplete={mode === 'up' ? 'new-password' : 'current-password'} minLength={mode === 'up' ? 6 : undefined} required /></div>
-            {!configured && <Err e="This build has no Supabase keys yet. Add them to .env.local and restart." />}
-            <Err e={err} />
-            <button className="cta mt-1 w-full" disabled={busy || !configured}>{busy ? 'One moment…' : mode === 'up' ? 'Create player' : 'Sign in'}</button>
-          </form>
-          <button className="chip w-full" onClick={onGuest}>Play as guest</button>
-        </Card>
+    <div className="grid gap-3">
+      <div role="tablist" className="grid grid-cols-2 gap-1 rounded-full bg-moss/10 p-1">
+        {(['in', 'up'] as const).map((m) => <button key={m} type="button" role="tab" aria-selected={mode === m} onClick={() => { setMode(m); setErr('') }} className="rounded-full py-2 text-sm font-bold text-moss/70 transition aria-selected:bg-moss aria-selected:text-cream aria-selected:shadow-[0_3px_0_#1d3023]">{m === 'in' ? 'Sign in' : 'New player'}</button>)}
+      </div>
+      <form onSubmit={go} className="grid gap-3">
+        <div><label className={label} htmlFor="u">Player ID</label><input id="u" className={field} value={name} onChange={(e) => setName(e.target.value)} autoComplete="username" autoCapitalize="none" spellCheck={false} placeholder="e.g. sunny" maxLength={20} required /></div>
+        <div><label className={label} htmlFor="p">Password</label><input id="p" type="password" className={field} value={pw} onChange={(e) => setPw(e.target.value)} autoComplete={mode === 'up' ? 'new-password' : 'current-password'} minLength={mode === 'up' ? 6 : undefined} required /></div>
+        {!configured && <Err e="This build has no Supabase keys yet. Add them to .env.local and restart." />}
+        <Err e={err} />
+        <button className="cta mt-1 w-full" disabled={busy || !configured}>{busy ? 'One moment…' : mode === 'up' ? 'Create player' : 'Sign in'}</button>
+      </form>
+    </div>
+  )
+}
+
+/** Real backend: one Continue with Google button. Offline dev build: the old local player-ID form. */
+export function Login({ onMe, onGuest, onPanel, notice = '' }: { onMe: (m: Me) => void; onGuest: () => void; onPanel: (p: Panel) => void; notice?: string }) {
+  const [err, setErr] = useState(notice); const [busy, setBusy] = useState(false)
+  const google = async () => { setErr(''); setBusy(true); try { await signInWithGoogle() } catch (x) { setErr((x as Error).message); setBusy(false) } } // on success the page leaves for Google
+  return (
+    <Screen tag="a calm world for two" onPanel={onPanel}>
+      <Card title={dummy ? undefined : 'Welcome'} sub={dummy ? undefined : 'One tap and you are in. No passwords.'}>
+        {dummy ? <>
+          <p className="rounded-2xl bg-[#eef5e4] px-4 py-2 text-xs text-moss/75">Offline build: accounts stay in this browser. The real game signs in with Google.</p>
+          <IdForm onMe={onMe} />
+        </> : <>
+          <button className="cta flex w-full items-center justify-center gap-3 !bg-white !text-moss" disabled={busy || !configured} onClick={google}><GoogleG />{busy ? 'Opening Google…' : 'Continue with Google'}</button>
+          {!configured && <Err e="This build has no Supabase keys yet. Add them to .env.local and restart." />}
+          <Err e={err} />
+          <details className="text-sm text-moss/70">
+            <summary className="cursor-pointer select-none text-center font-semibold underline underline-offset-4">I have an old player ID</summary>
+            <div className="mt-3"><IdForm onMe={onMe} /></div>
+          </details>
+        </>}
+        <button className="chip w-full" onClick={onGuest}>Play as guest</button>
+      </Card>
     </Screen>
+  )
+}
+
+/** First sign-in only: just a username. The Google name and picture are shown, never asked for. */
+export function UsernameSetup({ me, onMe, onPanel, onSignOut }: { me: Me; onMe: (m: Me) => void; onPanel: (p: Panel) => void; onSignOut: () => void }) {
+  const [name, setName] = useState(''); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false)
+  const clean = name.trim().toLowerCase(), ok = /^[a-z0-9_.-]{3,20}$/.test(clean)
+  const go = async (e: React.FormEvent) => {
+    e.preventDefault(); if (!ok) return setErr('Use 3 to 20 letters, numbers, dots, dashes or underscores.')
+    setErr(''); setBusy(true)
+    try { onMe(await api('profile/username', { name: clean })) } catch (x) { setErr((x as Error).message); setBusy(false) }
+  }
+  return (
+    <Screen tag="one last thing" onPanel={onPanel}>
+      <Card title="Pick a username" sub="This is the name your partner will see. You only do this once.">
+        <div className="flex items-center gap-3 rounded-2xl bg-[#eef5e4] px-3 py-2">
+          {me.user.avatar ? <img src={me.user.avatar} alt="" referrerPolicy="no-referrer" className="h-10 w-10 rounded-full" /> : <span className="grid h-10 w-10 place-items-center rounded-full bg-moss font-bold text-cream" aria-hidden>{me.user.display.slice(0, 1).toUpperCase()}</span>}
+          <span className="text-sm font-semibold text-moss">{me.user.display}</span>
+        </div>
+        <form onSubmit={go} className="grid gap-3">
+          <div><label className={label} htmlFor="un">Username</label><input id="un" className={field} value={name} onChange={(e) => { setName(e.target.value); setErr('') }} autoFocus autoCapitalize="none" autoComplete="off" spellCheck={false} placeholder="e.g. sunny.day" maxLength={20} /></div>
+          <Err e={err} />
+          <button className="cta w-full" disabled={busy || !ok}>{busy ? 'Saving…' : 'Continue'}</button>
+        </form>
+        <button className="text-sm font-semibold text-moss/70 underline underline-offset-4" onClick={onSignOut}>Use a different Google account</button>
+      </Card>
+    </Screen>
+  )
+}
+
+/** shown while the session and the previous world are being restored */
+export function Splash({ text }: { text: string }) {
+  return (
+    <div className={`gm absolute inset-0 z-40 grid place-items-center ${SCRIM}`} role="status" aria-live="polite">
+      <div className="grid justify-items-center gap-5 text-center text-white">
+        <h1 className="game-logo text-[4rem] font-bold leading-none tracking-tight">soothe</h1>
+        <span className="h-9 w-9 animate-spin rounded-full border-4 border-white/30 border-t-white" aria-hidden />
+        <p className="font-serif text-lg italic text-white/90">{text}</p>
+      </div>
+    </div>
   )
 }

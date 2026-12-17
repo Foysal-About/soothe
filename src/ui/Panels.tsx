@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { DEFAULTS, LOOK_RANGE, setSettings, useSettings, type Quality, type SkyKind } from '../settings'
+import { DEFAULTS, LOOK_RANGE, setSettings, useSettings, type Quality, type SkyKind, type Weather } from '../settings'
+import { api } from '../net/client'
+import type { Me } from '../net/state'
 import { canFullscreen, toggleFullscreen, useFullscreen } from './Landscape'
 
 /** A centred card over a dim backdrop. Esc or a tap outside closes it; the card scrolls if the screen is short. */
@@ -37,12 +39,28 @@ const QUALITY: { id: Quality; name: string; hint: string }[] = [
   { id: 'high', name: 'High', hint: 'Sharper picture and shadows.' },
 ]
 const SKIES: [SkyKind, string][] = [['day', 'Day'], ['sunset', 'Sunset'], ['night', 'Night']]
+const WEATHER: [Weather, string][] = [['clear', 'Clear'], ['rain', 'Rain'], ['snow', 'Snow'], ['mist', 'Mist']]
 const KEYS: [string, string][] = [
   ['Walk', 'W A S D or arrow keys'], ['Run', 'Hold Shift'], ['Look around', 'Move the mouse, or drag'], ['Zoom', 'Mouse wheel'],
   ['Wave', 'E'], ['Map', 'M'], ['Photo', 'P'], ['Menu', 'Esc'],
 ]
 
-export function SettingsPanel({ onClose }: { onClose: () => void }) {
+function UsernameEdit({ me, onMe }: { me: Me; onMe: (m: Me) => void }) {
+  const [name, setName] = useState(me.user.display), [msg, setMsg] = useState(''), [busy, setBusy] = useState(false)
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault(); setBusy(true); setMsg('')
+    try { onMe(await api('profile/username', { name })); setMsg('Saved.') } catch (x) { setMsg((x as Error).message) } finally { setBusy(false) }
+  }
+  return (
+    <form onSubmit={save} className="grid gap-1.5">
+      <label htmlFor="uname" className="text-sm font-semibold text-moss/80">Username</label>
+      <div className="flex gap-2"><input id="uname" value={name} maxLength={20} autoCapitalize="none" spellCheck={false} onChange={(e) => { setName(e.target.value); setMsg('') }} onKeyDown={(e) => e.stopPropagation()} className="min-w-0 flex-1 rounded-2xl border-[3px] border-moss/20 bg-white px-3 py-2 text-moss" /><button className="chip" disabled={busy || name.trim().toLowerCase() === me.user.display}>Save</button></div>
+      {msg && <p role="status" className="text-xs text-moss/70">{msg}</p>}
+    </form>
+  )
+}
+
+export function SettingsPanel({ onClose, me, onMe }: { onClose: () => void; me?: Me | null; onMe?: (m: Me) => void }) {
   const s = useSettings(), full = useFullscreen()
   return (
     <Modal title="Settings" onClose={onClose}>
@@ -54,12 +72,17 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
         <p className="text-xs text-moss/60">{QUALITY.find((q) => q.id === s.quality)!.hint}</p>
       </fieldset>
       <fieldset className="grid gap-2">
-        <legend className="mb-1 text-sm font-semibold text-moss/80">Sky</legend>
+        <legend className="mb-1 text-sm font-semibold text-moss/80">Sky and weather</legend>
         <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Sky">
           {SKIES.map(([id, name]) => <button key={id} role="radio" aria-checked={s.sky === id} aria-pressed={s.sky === id} className="chip" onClick={() => setSettings({ sky: id })}>{name}</button>)}
         </div>
-        <button className="chip" aria-pressed={s.rain} onClick={() => setSettings({ rain: !s.rain })}>{s.rain ? 'Gentle rain: on' : 'Gentle rain: off'}</button>
+        <div className="grid grid-cols-4 gap-2" role="radiogroup" aria-label="Weather">
+          {WEATHER.map(([id, name]) => <button key={id} role="radio" aria-checked={s.weather === id} aria-pressed={s.weather === id} className="chip" onClick={() => setSettings({ weather: id })}>{name}</button>)}
+        </div>
+        <button className="chip" role="switch" aria-checked={s.cycle} aria-pressed={s.cycle} onClick={() => setSettings({ cycle: !s.cycle })}>{s.cycle ? 'Day and night: flowing' : 'Day and night: still'}</button>
+        <p className="text-xs text-moss/60">When you play together, your sky and weather are shared. Flowing day and night takes about eight minutes and matches on both screens.</p>
       </fieldset>
+      {me && onMe && <UsernameEdit me={me} onMe={onMe} />}
       <Slider label="Music" value={s.music} onChange={(music) => setSettings({ music })} />
       <Slider label="Sounds (birds, water, sheep)" value={s.sound} onChange={(sound) => setSettings({ sound })} />
       <Slider label="Camera sensitivity" value={s.look} min={LOOK_RANGE[0]} max={LOOK_RANGE[1]} onChange={(look) => setSettings({ look })} />
@@ -100,8 +123,8 @@ export function AboutPanel({ onClose }: { onClose: () => void }) {
 }
 
 /** the in-game menu: a dark fade from the left, a big title and a plain list; arrows and Enter work, Esc resumes */
-export function PauseMenu({ coupled, code, onResume, onSettings, onCharacters, onHome }: { coupled: boolean; code?: string; onResume: () => void; onSettings: () => void; onCharacters: () => void; onHome: () => void }) {
-  const items = [{ label: 'Resume', run: onResume }, { label: 'Characters', run: onCharacters }, { label: 'Settings', run: onSettings }, { label: coupled ? 'Leave room' : 'Quit to homepage', run: onHome }]
+export function PauseMenu({ coupled, code, onResume, onSettings, onCharacters, onJournal, onHome }: { coupled: boolean; code?: string; onResume: () => void; onSettings: () => void; onCharacters: () => void; onJournal: () => void; onHome: () => void }) {
+  const items = [{ label: 'Resume', run: onResume }, { label: 'Journal', run: onJournal }, { label: 'Characters', run: onCharacters }, { label: 'Settings', run: onSettings }, { label: coupled ? 'Leave room' : 'Quit to homepage', run: onHome }]
   const [sel, setSel] = useState(0)
   useEffect(() => {
     const k = (e: KeyboardEvent) => {

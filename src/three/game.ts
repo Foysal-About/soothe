@@ -31,10 +31,14 @@ import { buildNature, loadNature } from './nature'
 import { OrbitCamera } from './camera'
 import { Input } from './input'
 import { Ambient } from './ambient'
-import { getSettings, onSettings } from '../settings'
+import { SKY_KINDS, WEATHERS, getSettings, onSettings, setSettings, type Settings } from '../settings'
 import { Atmosphere } from './atmosphere'
 import { Picnic } from './picnic'
 import { Hollow, HOLLOW_GATE } from './hollow'
+import { Activities, type ActView } from './activities'
+import { Wildlife } from './wildlife'
+import { Village, ZONES, zoneAt } from './village'
+import { getProgress, update as updateProgress } from '../progress'
 
 const FOG = 0.0034
 /** metres from x,z to the nearest open water (pond or river), roughly; far away reads as 40 */
@@ -69,6 +73,10 @@ export class Game {
   hollow!: Hollow
   paapie!: Paapie
   readonly ball = new Ball()
+  readonly village = new Village()
+  readonly wild = new Wildlife()
+  private zone: string | null = null; private zoneT = 0
+  readonly acts = new Activities((t) => this.ctl.ev.message?.(t))
   private nightK = 0; private throwing = false
   private aim = { on: false, x: 0, y: 0 }
   private aimRing!: THREE.Mesh; private aimDots!: THREE.Points; private aimPos!: THREE.BufferAttribute
@@ -155,10 +163,10 @@ export class Game {
     this.ambient = new Ambient(this.scene, mobile) // butterflies, falling leaves, pollen, hearts
     this.ctl.butterflies = this.ambient.butterflyPos
     this.atmo = new Atmosphere({ scene: this.scene, sun: this.sun, hemi: this.hemi, sky: this.sky, water: this.water, grass: this.veg.grassTint, fogBase: FOG, mood: (n) => { this.ambient.setMood(n); this.picnic.setNight(n); this.cottage?.setNight(n); this.nightK = n } }, mobile)
-    this.atmo.snap(getSettings().sky, getSettings().rain)
+    this.atmo.snap(getSettings().sky, getSettings().weather); this.skyKey = `${getSettings().sky}|${getSettings().weather}`
     // the camera stays out of the leaves, the trunks and the swing's tree (all fixed, so gathered once)
     this.hollow = new Hollow(q); this.scene.add(this.hollow.group)
-    this.cam = new OrbitCamera(this.camera, { canopies: [...this.veg.canopies, ...this.swing.canopySpheres()], trunks: [...this.veg.solids, ...this.hollow.solids, this.swing.solid] })
+    this.cam = new OrbitCamera(this.camera, { canopies: [...this.veg.canopies, ...this.swing.canopySpheres()], trunks: [...this.veg.solids, ...this.village.solids, ...this.hollow.solids, this.swing.solid] })
 
     this.ctl.yaw = this.ctl.faceYaw = 2.1
     const garden = buildGarden(q); this.scene.add(garden.group, ...this.benches.map((b) => b.group))
@@ -172,9 +180,10 @@ export class Game {
     }
      this.veg.flowerSpots.push(...this.cottage.spots)
     const tulips = buildTulipPatches(q, this.veg.solids); this.scene.add(tulips.group); this.veg.flowerSpots.push(...tulips.spots) // and the wild tulips
-    this.ctl.solids = [...this.veg.solids, ...this.hollow.solids, this.swing.solid, ...garden.solids, ...this.benches.flatMap((b) => b.solids), ...this.cottage.solids]; this.paapie.solids = this.ctl.solids; this.paapie.onHeart = (p) => this.ambient.spawnHeart(p); this.ctl.swing = this.swing; this.ctl.boat = this.boat; this.ctl.car = this.car; this.car.solids = this.ctl.solids; this.parkCar(); this.ctl.bike = this.bike; this.bike.solids = this.ctl.solids; this.parkBike(); this.ctl.bigTrees = this.veg.bigTrees
+    this.ctl.solids = [...this.veg.solids, ...this.village.solids, ...this.hollow.solids, this.swing.solid, ...garden.solids, ...this.benches.flatMap((b) => b.solids), ...this.cottage.solids]; this.paapie.solids = this.ctl.solids; this.paapie.onHeart = (p) => this.ambient.spawnHeart(p); this.ctl.swing = this.swing; this.ctl.boat = this.boat; this.ctl.car = this.car; this.car.solids = this.ctl.solids; this.parkCar(); this.ctl.bike = this.bike; this.bike.solids = this.ctl.solids; this.parkBike(); this.ctl.bigTrees = this.veg.bigTrees
     this.ctl.ev = { ...ev, step: (side, power, wet) => sound.step(wet ? 'water' : 'grass', side, power, 0), splash: (x, z) => { this.water.ripple(x, z, 1.8); setTimeout(() => this.water.ripple(x, z, 1.2), 160) }, ripple: (x, z, s) => { this.water.ripple(x, z, s); ev.ripple?.(x, z, s) }, heart: (p) => { this.spawnHeart(p); ev.heart?.(p) } }
 
+    this.scene.add(this.acts.group, this.wild.group, this.village.group); this.wild.onSeen = (s) => { if (!getProgress().seen.includes(s)) { updateProgress((p) => { p.seen.push(s); return p }); this.ctl.ev.message?.(`You spotted a ${s}. Added to the journal.`) } }; this.cottage.setTone(getProgress().home)
     this.boat.onWake = (x, z, s) => this.water.ripple(x, z, s)
     this.flock.onBaa = (x, z) => { // heard from the camera: quieter far away, panned left or right
       const c = this.camera.position, dx = x - c.x, dz = z - c.z, d = Math.hypot(dx, dz) || 1, yaw = this.cam.camYaw
@@ -183,7 +192,7 @@ export class Game {
 
     this.ctl.inCorridor = inRidge; this.ctl.noFly = (x, z) => inRidge(x, z)
     this.input = new Input(canvas, { rotate: (dx, dy) => { this.lastLook = performance.now(); this.cam.rotate(dx, dy) }, horn: () => this.horn(), zoom: (dy) => this.cam.zoom(dy), click: (e) => this.click(e), wave: () => this.interact(), fly: () => this.toggleFlight(), jump: () => this.jump(), hand: () => this.hand(), drag: () => this.adventure?.drag() })
-    this.unsub = onSettings(() => { const s = getSettings(); if (s.quality !== this.qual) this.applyQuality(); this.atmo.set(s.sky, s.rain) })
+    this.unsub = onSettings(() => { const s = getSettings(); if (s.quality !== this.qual) this.applyQuality(); this.atmo.set(s.sky, s.weather); this.shareSky(s) })
     this.ro.observe(canvas)
     this.applyQuality()
     this.raf = requestAnimationFrame(this.loop)
@@ -245,9 +254,17 @@ export class Game {
   /** put on a character: position, camera, seat and progress are untouched, only the body is swapped */
   equip(id: CharId) { this.charId = id; this.setRig(makeCharacter(id, defaultLook(charCard(id).role), makeRig)) }
   /** place the player instantly (used to restore the saved position) */
+  /** sky and weather are shared in a couple: a change made here is sent once, one that came from the partner (netSky) is not sent back */
+  skyKey = ''; netSky = ''
+  private shareSky(s: Settings) {
+    const key = `${s.sky}|${s.weather}`; if (key === this.skyKey) return
+    this.skyKey = key
+    if (key !== this.netSky) this.mp?.emit('weather', { x: WEATHERS.indexOf(s.weather), z: SKY_KINDS.indexOf(s.sky) })
+  }
   /** wings on or off (the F key and the wing button) */
   toggleFlight() {
     if (!this.input.active || this.rowing || this.ctl.inCar || this.ctl.onBike) return
+    this.adventure?.beforeFlight()
     this.ctl.toggleFlight()
   }
   /** the mountain's meshes, fetched the first time anyone gets near (the analytic land is already in the main bundle) */
@@ -257,6 +274,25 @@ export class Game {
   }
   /** to base camp, from the Mountain chip */
   /** to the jungle trailhead, from the Emerald Hollow chip */
+  actView(): ActView { return this.acts.view(this.ctl.pos, this.ctl.faceYaw, this.cottage.inside) }
+  fish() { if (!this.ctl.seat && !this.ctl.flying) this.acts.cast(this.ctl.pos, this.ctl.faceYaw) }
+  campfire() {
+    if (this.acts.view(this.ctl.pos, 0, false).fire) { this.acts.douse(); this.mp?.emit('fireout') }
+    else { const p = this.acts.light_fire(this.ctl.pos, this.ctl.faceYaw); if (p) this.mp?.emit('campfire', { x: p.x, z: p.z }) }
+  }
+  /** a treat or a brush: Paapie wiggles, hearts rise; counts toward a badge */
+  villagerNear() { const v = this.wild.near(this.ctl.pos); return v ? v.name : null }
+  talkVillager() { const v = this.wild.near(this.ctl.pos); if (!v) return; this.ctl.ev.message?.(this.wild.talk(v)); updateProgress((p) => { p.count.talk++; return p }) }
+  carePup(kind: 'treat' | 'groom') {
+    const p = this.paapie; if (this.pupNear() === false) return
+    this.ctl.petAt(p.pos.x, p.pos.z, () => { p.pet(kind === 'treat' ? 4 : 5); this.spawnHeart(p.headPos()); this.mp?.emit('pet'); updateProgress((s) => { s.count.pup++; return s }); this.ctl.ev.message?.(kind === 'treat' ? 'Paapie crunches the treat and wags all over.' : 'Brushed until soft. Paapie leans into it.') })
+  }
+  /** cottage light: warm, rose, cool, off */
+  homeLight(i?: number) { const n = i ?? (getProgress().home + 1) % 4; updateProgress((s) => { s.home = n; return s }); this.cottage.setTone(n); return n }
+  toast() { this.acts.toastMallow() }
+  tea() { this.acts.makeTea(this.cottage.inside) }
+  plant() { this.acts.plant(this.ctl.pos, this.ctl.faceYaw) }
+  waterFlowers() { this.acts.waterNearest(this.ctl.pos) }
   toHollow() { this.teleport(HOLLOW_GATE.x, HOLLOW_GATE.z, HOLLOW_GATE.yaw) }
   toMountain() { const c = Adventure.camp; this.teleport(c.x, c.z, c.yaw); this.loadRidge() }
   /** Space on foot: a jump (in flight Space climbs, in the car it is the handbrake) */
@@ -515,6 +551,11 @@ export class Game {
     this.swing.update(dt, t)
     const people = this.people; people.length = 0; people.push(this.ctl.pos); if (this.mp?.remote) people.push(this.mp.remote.pos)
     this.flock.update(Date.now() / 1000, dt, people)
+    this.wild.update(Date.now() / 1000, dt, people, this.nightK); this.village.setNight(this.nightK)
+    if ((this.zoneT -= dt) <= 0) { // entering a named place says its name once and writes it in the journal
+      this.zoneT = 0.5; const z = this.ctl.flying ? null : zoneAt(this.ctl.pos.x, this.ctl.pos.z)
+      if (z !== this.zone) { this.zone = z; const Z = z && ZONES.find((q) => q.name === z); if (Z) { this.ctl.ev.message?.(Z.note); if (!getProgress().places.includes(z)) updateProgress((p) => { p.places.push(z); return p }) } }
+    }
     { // the cottage (door, hearth, roof) and Paapie, who follows you both
       const inn = this.cottage.update(dt, this.ctl.pos.x, this.ctl.pos.z, this.camera.position)
       { const r = this.mp?.remote, cf = this.cottage.coffee, live = r && r.rig.root.visible
@@ -581,12 +622,24 @@ export class Game {
       if (k.visible && r && r.status === 'online' && this.ctl.posture === 'sit' && Math.hypot(this.ctl.pos.x - k.x, this.ctl.pos.z - k.z) < 1.8 && Math.hypot(r.pos.x - k.x, r.pos.z - k.z) < 1.8)
         this.ambient.spawnHeart(this.tmp.set((this.ctl.pos.x + r.pos.x) / 2, this.ctl.pos.y + 1.5, (this.ctl.pos.z + r.pos.z) / 2))
     }
-    if (getSettings().rain && (this.rainT -= dt) <= 0) { // raindrops on the pond and river near you
+    if (this.atmo.raining && (this.rainT -= dt) <= 0) { // raindrops on the pond and river near you
       this.rainT = 0.1; const a = Math.random() * 6.283, r = 2 + Math.random() * 11, x = this.ctl.pos.x + Math.cos(a) * r, z = this.ctl.pos.z + Math.sin(a) * r
       if (waterDepth(x, z) > 0.05) this.water.ripple(x, z, 0.35)
     }
     this.sky.update(t, dt, this.camera.position, windU.uWind.value)
     this.ambient.update(dt, t, this.ctl.pos, this.veg.flowerSpots, windU.uWind.value)
+    this.acts.update(dt, t, this.ctl.pos, this.ctl.faceYaw, this.nightK, this.cottage.inside)
+    if (this.ctl.seat || this.ctl.flying) this.acts.stopFishing()
+    this.autoSky()
+  }
+
+  private cycleT = 0
+  /** day cycle: the same wall-clock phase on both screens, so partners see the same sky without sending anything */
+  private autoSky() {
+    const s = getSettings(); if (!s.cycle || performance.now() - this.cycleT < 2000) return
+    this.cycleT = performance.now()
+    const sky = (['day', 'day', 'sunset', 'night'] as const)[Math.floor(Date.now() / 120000) % 4]
+    if (sky !== s.sky) setSettings({ sky })
   }
 
   dispose() {

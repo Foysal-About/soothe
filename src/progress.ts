@@ -1,0 +1,68 @@
+// Lightweight progression, saved in localStorage only: collectibles, fish, garden, memories. No currency, no timers.
+import { useSyncExternalStore } from 'react'
+
+export interface Plant { x: number; z: number; kind: number; water: number } // water: 0..3 watering stages
+export interface Note { t: number; text: string }
+export interface Progress {
+  found: number[]; fish: Record<string, number>; plants: Plant[]; notes: Note[]
+  count: { marshmallow: number; tea: number; fire: number; photo: number; pup: number; talk: number }
+  seen: string[] // species noticed
+  places: string[] // named places visited
+  home: number // cottage light tone 0..3
+}
+export const EMPTY: Progress = { found: [], fish: {}, plants: [], notes: [], count: { marshmallow: 0, tea: 0, fire: 0, photo: 0, pup: 0, talk: 0 }, seen: [], places: [], home: 0 }
+const KEY = 'soothe-progress'
+const num = (v: unknown, d = 0) => (typeof v === 'number' && isFinite(v) ? v : d)
+
+/** whitelist everything read from storage */
+export function cleanProgress(raw: unknown): Progress {
+  const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+  const arr = (v: unknown) => (Array.isArray(v) ? v : [])
+  const c = (o.count && typeof o.count === 'object' ? o.count : {}) as Record<string, unknown>
+  const fish: Record<string, number> = {}
+  if (o.fish && typeof o.fish === 'object') for (const [k, v] of Object.entries(o.fish).slice(0, 40)) fish[k.slice(0, 30)] = Math.max(0, Math.min(9999, num(v)))
+  return {
+    found: [...new Set(arr(o.found).filter((n): n is number => Number.isInteger(n) && n >= 0 && n < 200))],
+    fish,
+    plants: arr(o.plants).slice(0, 40).map((p: Record<string, unknown>) => ({ x: num(p?.x), z: num(p?.z), kind: Math.max(0, Math.min(4, Math.floor(num(p?.kind)))), water: Math.max(0, Math.min(3, Math.floor(num(p?.water)))) })),
+    notes: arr(o.notes).slice(-60).map((n: Record<string, unknown>) => ({ t: num(n?.t), text: String(n?.text ?? '').slice(0, 280) })).filter((n) => n.text),
+    count: { marshmallow: num(c.marshmallow), tea: num(c.tea), fire: num(c.fire), photo: num(c.photo), pup: num(c.pup), talk: num(c.talk) },
+    seen: [...new Set(arr(o.seen).filter((s): s is string => SPECIES.includes(s as string)))],
+    places: [...new Set(arr(o.places).filter((s): s is string => typeof s === 'string').map((s) => s.slice(0, 30)))].slice(0, 20),
+    home: Math.max(0, Math.min(3, Math.floor(num(o.home)))),
+  }
+}
+
+let cur: Progress = (() => { try { return cleanProgress(JSON.parse(localStorage.getItem(KEY) ?? 'null')) } catch { return cleanProgress(null) } })()
+const subs = new Set<() => void>()
+export const getProgress = () => cur
+export function update(f: (p: Progress) => Progress) {
+  cur = f(structuredClone(cur))
+  try { localStorage.setItem(KEY, JSON.stringify(cur)) } catch { /* private mode: still applies this visit */ }
+  subs.forEach((s) => s())
+}
+export const useProgress = () => useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f) } }, getProgress)
+
+export const SPECIES = ['rabbit', 'deer', 'duck']
+export const FISH_TOTAL = 9, COLLECT_TOTAL = 24
+export interface Badge { id: string; name: string; hint: string; done: (p: Progress) => boolean }
+const fishKinds = (p: Progress) => Object.keys(p.fish).length
+export const BADGES: Badge[] = [
+  { id: 'first-fish', name: 'First catch', hint: 'Catch a fish.', done: (p) => fishKinds(p) >= 1 },
+  { id: 'angler', name: 'Patient angler', hint: 'Catch 5 kinds of fish.', done: (p) => fishKinds(p) >= 5 },
+  { id: 'all-fish', name: 'The whole pond', hint: `Catch all ${FISH_TOTAL} kinds.`, done: (p) => fishKinds(p) >= FISH_TOTAL },
+  { id: 'star-6', name: 'Sharp eyes', hint: 'Find 6 star shells.', done: (p) => p.found.length >= 6 },
+  { id: 'star-all', name: 'Shell collector', hint: `Find all ${COLLECT_TOTAL} star shells.`, done: (p) => p.found.length >= COLLECT_TOTAL },
+  { id: 'camp', name: 'Fireside', hint: 'Light a campfire.', done: (p) => p.count.fire >= 1 },
+  { id: 'smore', name: 'Toasty', hint: 'Toast 3 marshmallows.', done: (p) => p.count.marshmallow >= 3 },
+  { id: 'tea', name: 'Tea time', hint: 'Brew a pot of tea.', done: (p) => p.count.tea >= 1 },
+  { id: 'garden', name: 'Green fingers', hint: 'Plant 5 flowers.', done: (p) => p.plants.length >= 5 },
+  { id: 'bloom', name: 'In full bloom', hint: 'Water a flower until it blooms.', done: (p) => p.plants.some((x) => x.water >= 3) },
+  { id: 'photo', name: 'Memory keeper', hint: 'Take 3 photos.', done: (p) => p.count.photo >= 3 },
+  { id: 'wild', name: 'Naturalist', hint: 'Spot a rabbit, a deer and a duck.', done: (p) => SPECIES.every((s) => p.seen.includes(s)) },
+  { id: 'chat', name: 'Friendly face', hint: 'Chat with 3 villagers.', done: (p) => p.count.talk >= 3 },
+  { id: 'isles', name: 'Island hopper', hint: 'Swim out to all 3 islands.', done: (p) => ['Heron Isle', 'Pebble Isle', 'Willow Isle'].every((n) => p.places.includes(n)) },
+  { id: 'village', name: 'Neighbour', hint: 'Visit Lindenbrook.', done: (p) => p.places.includes('Lindenbrook') },
+  { id: 'pup', name: 'Good friend', hint: 'Treat or brush Paapie 5 times.', done: (p) => p.count.pup >= 5 },
+  { id: 'note', name: 'Dear diary', hint: 'Write a memory.', done: (p) => p.notes.length >= 1 },
+]

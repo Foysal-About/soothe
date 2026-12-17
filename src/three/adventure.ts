@@ -61,6 +61,14 @@ export interface AdventureView { inRegion: boolean; place: string; chapter: numb
 
 type Act = { text: string; run: () => void } | null
 const near = (a: { x: number; z: number }, b: { x: number; z: number }, r: number) => (a.x - b.x) ** 2 + (a.z - b.z) ** 2 < r * r
+/** near, and not far above or below (one of you may be flying) */
+const close = (a: THREE.Vector3, b: THREE.Vector3, r: number) => near(a, b, r) && Math.abs(a.y - b.y) < r
+/** in the air the one pulled along flies at the leader's side, a hand between you (behind them, they would meet the trailing legs).
+ * Both screens use it: the towed one steers there, the leader draws them there. */
+export function towSpot(lead: { x: number; y: number; z: number }, yaw: number, slot: number, out: THREE.Vector3) {
+  const side = slot === 0 ? -0.8 : 0.8, fx = Math.sin(yaw), fz = Math.cos(yaw)
+  return out.set(lead.x - fx * 0.25 - fz * side, lead.y - 0.1, lead.z - fz * 0.25 + fx * side)
+}
 
 export class Adventure {
   /** chapters finished, 0..6; only ever grows (merged with the partner's) */
@@ -117,15 +125,20 @@ export class Adventure {
   }
 
   /** being pulled along by the partner right now */
-  private get dragged() { const r = this.r; return !!r && !!r.adv.dg && !this.free && near(r.pos, this.game.ctl.pos, 5) }
+  private get dragged() { const r = this.r; return !!r && !!r.adv.dg && !this.free && close(r.pos, this.game.ctl.pos, 5) }
+  /** I am pulling them through the air: my screen draws them at my side */
+  get towing() { const r = this.r, c = this.game.ctl; return this.dg && c.flying && !!r && r.flies && close(r.netPos, c.pos, 5 + c.speed) }
+  /** F while pulled along: let go of their hand first, then the wings do what they always do */
+  beforeFlight() { if (this.dragged) { this.free = true; this.game.mp?.onNote?.('You let go.') } }
+  private towAt = new THREE.Vector3()
   /** G: take their hand and pull them along, let go, or (when you are the one pulled) pull free */
   drag() {
     const r = this.r, c = this.game.ctl
     if (this.dg) { this.dg = false; this.game.mp?.onNote?.('You let go.'); return }
     if (this.dragged) { this.free = true; this.game.mp?.onNote?.('You pulled free.'); return }
     if (!r) { this.game.mp?.onNote?.(`${this.name} isn't here right now.`); return }
-    if (this.mode || c.seat || c.flying || r.adv.am) return
-    if (!near(r.pos, c.pos, 2.5)) { this.game.mp?.onNote?.(`Get closer to ${this.name} first.`); return }
+    if (this.mode || c.seat || r.adv.am) return
+    if (!close(r.pos, c.pos, 2.5)) { this.game.mp?.onNote?.(`Get closer to ${this.name} first.`); return }
     this.dg = true; this.hh = false; this.holding = false
     c.emote = { n: 'reach', t: 0, d: 1 }; c.emoteSeq++
     this.game.mp?.onNote?.(`You take ${this.name}'s hand. Off you go.`)
@@ -142,7 +155,17 @@ export class Adventure {
     else if (this.mode === MODE.boost && this.modeT > 1.6) { this.setMode(MODE.none); c.posture = 'stand' }
     // dragging: the puller lets go when apart or busy; the one pulled walks behind them, whatever they press
     if (r && !r.adv.dg) this.free = false
-    if (this.dg && (!r || this.mode || c.seat || c.flying || r.adv.am || !near(r.pos, c.pos, 5))) { this.dg = false; if (r) this.game.mp?.onNote?.(near(r.pos, c.pos, 5) ? 'You let go.' : `${this.name} slipped free.`) }
+    // (flying keeps the hand: they are taken up with you. Measured from where their screen says they are, with room for the lag at speed)
+    if (this.dg && (!r || this.mode || c.seat || r.adv.am || !close(r.netPos, c.pos, 5 + c.speed))) { this.dg = false; if (r) this.game.mp?.onNote?.(close(r.netPos, c.pos, 5 + c.speed) ? 'You let go.' : `${this.name} slipped free.`) }
+    // pulled along by someone flying: up you go, towed at their side; when they land (or are gone) you glide down too
+    const tow = this.dragged && !!r && r.flies && !this.mode && !c.seat && !c.held && !c.swimming
+    if (tow && !c.flying) c.liftOff()
+    if (tow && c.flyPhase === 'air') {
+      const s = towSpot(r.pos, r.yaw, this.game.mySlot, this.towAt)
+      c.tow = { x: s.x, y: s.y, z: s.z, yaw: r.yaw }
+      return { x: 0, y: 0, run: false, lift: 0 }
+    }
+    if (c.tow) { c.tow = null; if (c.flyPhase === 'air' && !this.free) c.flyPhase = 'landing' }
     if (this.dragged && r && !this.mode && !c.seat && !c.flying) {
       this.hh = false; this.holding = false
       const back = 0.85, side = this.game.mySlot === 0 ? -0.3 : 0.3, fx = Math.sin(r.yaw), fz = Math.cos(r.yaw)
@@ -203,8 +226,8 @@ export class Adventure {
     if (this.holding && r) {
       this.handAt.set((p.x + r.pos.x) / 2, Math.max(p.y, r.pos.y) + g.avatar.height * 0.47, (p.z + r.pos.z) / 2)
       frame.hand = { side: g.mySlot === 0 ? 'r' : 'l', at: this.handAt }
-    } else if (r && (this.dg || this.dragged)) { // one arm stretched between you
-      this.handAt.set((p.x + r.pos.x) / 2, Math.max(p.y, r.pos.y) + g.avatar.height * 0.5, (p.z + r.pos.z) / 2)
+    } else if (r && (this.dg || this.dragged)) { // one arm stretched between you (in the air, level between two bodies lying flat)
+      this.handAt.set((p.x + r.pos.x) / 2, (c.flying ? (p.y + r.pos.y) / 2 : Math.max(p.y, r.pos.y)) + g.avatar.height * 0.5, (p.z + r.pos.z) / 2)
       frame.hand = { side: g.mySlot === 0 ? 'r' : 'l', at: this.handAt }
     }
     this.act = this.findAct()
@@ -350,7 +373,7 @@ export class Adventure {
     else if (a.am === MODE.rope) { ropePose(a.aq, Math.cos(r.yaw) < 0 ? 1 : -1, t); f.grips = t.grips; f.hang = 1; f.phase = a.aq * ROPE_LEN * 2.4 }
     else if (a.am === MODE.pull) { f.hang = 0.4 }
     else if (a.am === MODE.anchor) { const q = ropeAt(near(r.pos, POST_A, 3) ? 0.03 : 0.97); t.grips[0].set(q.x + 0.08, q.y - 0.6, q.z); t.grips[1].set(q.x - 0.08, q.y - 0.75, q.z + (q.z > r.pos.z ? -0.35 : 0.35)); f.grips = t.grips }
-    if ((a.hh && this.holding) || (a.dg && this.dragged) || (this.dg && near(r.pos, this.game.ctl.pos, 5))) f.hand = { side: this.game.mySlot === 0 ? 'l' : 'r', at: this.handAt }
+    if ((a.hh && this.holding) || (a.dg && this.dragged) || (this.dg && close(r.pos, this.game.ctl.pos, 5))) f.hand = { side: this.game.mySlot === 0 ? 'l' : 'r', at: this.handAt }
   }
 
   /** the optional fields this screen adds to its state message */
@@ -378,7 +401,7 @@ export class Adventure {
     }
     const a = this.act, rr = this.r
     const hand = !rr || c.seat || this.mode ? null : this.holding ? 'Let go' : rr.adv.hh && near(rr.pos, p, 3) ? `Take ${this.name}'s hand` : this.hh ? 'Hand offered' : near(rr.pos, p, 6) ? 'Offer your hand' : null
-    const drag = !rr || c.seat || this.mode || c.flying ? null : this.dg ? 'Let go' : this.dragged ? 'Pull free' : near(rr.pos, p, 2.5) && !rr.adv.am ? `Drag ${this.name}` : null
+    const drag = !rr || c.seat || this.mode ? null : this.dg ? 'Let go' : this.dragged ? 'Pull free' : near(rr.pos, p, 2.5) && !rr.adv.am ? `Drag ${this.name}` : null
     let prompt = a ? { key: 'E', text: a.text } : null
     if (!prompt && this.mode === MODE.climb) prompt = { key: 'W', text: this.q < 0.05 ? 'Climb (S to step down)' : 'Climb' }
     else if (!prompt && this.mode === MODE.rope) prompt = { key: 'W', text: 'Hand over hand' }
