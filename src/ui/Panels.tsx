@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { DEFAULTS, LOOK_RANGE, setSettings, useSettings, type Quality, type SkyKind, type Weather } from '../settings'
+import { api } from '../net/client'
+import type { Me } from '../net/state'
 import { canFullscreen, toggleFullscreen, useFullscreen } from './Landscape'
 
 /** A centred card over a dim backdrop. Esc or a tap outside closes it; the card scrolls if the screen is short. */
@@ -43,7 +45,22 @@ const KEYS: [string, string][] = [
   ['Wave', 'E'], ['Map', 'M'], ['Photo', 'P'], ['Menu', 'Esc'],
 ]
 
-export function SettingsPanel({ onClose }: { onClose: () => void }) {
+function UsernameEdit({ me, onMe }: { me: Me; onMe: (m: Me) => void }) {
+  const [name, setName] = useState(me.user.display), [msg, setMsg] = useState(''), [busy, setBusy] = useState(false)
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault(); setBusy(true); setMsg('')
+    try { onMe(await api('profile/username', { name })); setMsg('Saved.') } catch (x) { setMsg((x as Error).message) } finally { setBusy(false) }
+  }
+  return (
+    <form onSubmit={save} className="grid gap-1.5">
+      <label htmlFor="uname" className="text-sm font-semibold text-moss/80">Username</label>
+      <div className="flex gap-2"><input id="uname" value={name} maxLength={20} autoCapitalize="none" spellCheck={false} onChange={(e) => { setName(e.target.value); setMsg('') }} onKeyDown={(e) => e.stopPropagation()} className="min-w-0 flex-1 rounded-2xl border-[3px] border-moss/20 bg-white px-3 py-2 text-moss" /><button className="chip" disabled={busy || name.trim().toLowerCase() === me.user.display}>Save</button></div>
+      {msg && <p role="status" className="text-xs text-moss/70">{msg}</p>}
+    </form>
+  )
+}
+
+export function SettingsPanel({ onClose, me, onMe }: { onClose: () => void; me?: Me | null; onMe?: (m: Me) => void }) {
   const s = useSettings(), full = useFullscreen()
   return (
     <Modal title="Settings" onClose={onClose}>
@@ -65,6 +82,7 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
         <button className="chip" role="switch" aria-checked={s.cycle} aria-pressed={s.cycle} onClick={() => setSettings({ cycle: !s.cycle })}>{s.cycle ? 'Day and night: flowing' : 'Day and night: still'}</button>
         <p className="text-xs text-moss/60">When you play together, your sky and weather are shared. Flowing day and night takes about eight minutes and matches on both screens.</p>
       </fieldset>
+      {me && onMe && <UsernameEdit me={me} onMe={onMe} />}
       <Slider label="Music" value={s.music} onChange={(music) => setSettings({ music })} />
       <Slider label="Sounds (birds, water, sheep)" value={s.sound} onChange={(sound) => setSettings({ sound })} />
       <Slider label="Camera sensitivity" value={s.look} min={LOOK_RANGE[0]} max={LOOK_RANGE[1]} onChange={(look) => setSettings({ look })} />

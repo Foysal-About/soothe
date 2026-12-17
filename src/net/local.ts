@@ -67,6 +67,12 @@ export async function localApi(path: string, b: Record<string, unknown> = {}): P
       d.session = email; break
     }
     case 'me': break
+    case 'profile/username': {
+      const n = String(b.name ?? '').trim().toLowerCase()
+      if (!/^[a-z0-9_.-]{3,20}$/.test(n)) throw new Error('Use 3 to 20 letters, numbers, dots, dashes or underscores.')
+      if (Object.values(d.users).some((u) => u !== me() && u.display.toLowerCase() === n)) throw new Error('That username is taken. Try another.')
+      me().display = n; break
+    }
     case 'world/create': {
       if (mine()) throw new Error('You already have a world.')
       if (Object.keys(d.worlds).length >= 1000) throw new Error('Could not make a code. Please try again.')
