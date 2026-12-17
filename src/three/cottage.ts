@@ -397,6 +397,9 @@ export class Cottage {
   /** world position of a point in the house's frame */
   world(lx: number, lz: number) { return cottageWorld(lx, lz) }
   /** warm up toward dusk: the windows and lanterns glow, the fire casts more light */
+  private tone = 0
+  /** home light tone: 0 warm, 1 rose, 2 cool, 3 off (the lamp and the fireplace glow stay, the lamp changes) */
+  setTone(i: number) { this.tone = i; this.lamp.color.set(['#ffb870', '#ff9bb8', '#9cc8ff', '#000000'][i] ?? '#ffb870') }
   setNight(n: number) { this.night = n }
 
   update(dt: number, px: number, pz: number, camPos: THREE.Vector3) {
@@ -414,7 +417,7 @@ export class Cottage {
     // the hearth
     const near = Math.max(0, 1 - Math.hypot(camPos.x - COTTAGE.x, camPos.z - COTTAGE.z) / 40)
     const flick = 0.82 + 0.18 * Math.sin(this.t * 11) * Math.sin(this.t * 7.3 + 1)
-    this.lamp.intensity = near > 0 ? (1.1 + this.night * 1.6) * (this.inside ? 1 : 0.3) : 0
+    this.lamp.intensity = this.tone === 3 ? 0 : near > 0 ? (1.1 + this.night * 1.6) * (this.inside ? 1 : 0.3) : 0
     this.fire.intensity = near > 0 ? (3.2 + this.night * 2.2) * flick * (this.inside ? 1 : 0.5) : 0
     this.flames.forEach((f, i) => { const k = 0.85 + 0.3 * Math.sin(this.t * (9 + i * 2.3) + i); f.scale.set(0.42 * k, 0.55 * (0.8 + 0.4 * Math.sin(this.t * (7 + i) + i * 2)), 1) })
     for (let i = 0; i < this.glows.length; i++) { const g = this.glows[i]; g.s.material.opacity = g.base * (0.55 + this.night * 0.9) * (0.94 + 0.06 * Math.sin(this.t * 3 + i)) }
