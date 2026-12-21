@@ -68,7 +68,11 @@ export class Input {
     if (k === 'g' && !e.repeat) this.h.drag?.()
     if (MOVE_KEYS.includes(k)) { e.preventDefault(); this.keys.add(k) } else if (k === 'e' && !e.repeat) this.h.wave(); else if (k === 'f' && !e.repeat) this.h.fly?.(); else if (k === 'h' && !e.repeat) this.h.horn?.()
   }
-  private ku = (e: KeyboardEvent) => { this.keys.delete((e.key ?? '').toLowerCase()) }
+  private ku = (e: KeyboardEvent) => {
+    const k = (e.key ?? '').toLowerCase(); this.keys.delete(k)
+    // some browsers click a focused button on Space's keyup: a chip clicked earlier (Just watch, Places) must not fire mid-jump
+    if (this.active && k === ' ' && !(e.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable]')) e.preventDefault()
+  }
   private blur = () => this.keys.clear()
   private plc = () => { this.locked = document.pointerLockElement === this.canvas; this.onLock?.(this.locked) }
   private wheel = (e: WheelEvent) => this.h.zoom(e.deltaY)

@@ -290,7 +290,7 @@ export default function App() {
         </aside>
       )}
 
-      <nav aria-label="Things to do" className={`nav-chips absolute inset-x-0 bottom-0 flex flex-wrap justify-end gap-2 pl-[148px] pr-3 transition-all duration-700 sm:justify-center sm:gap-2.5 sm:px-4 ${ui && !cr.on ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-6 opacity-0'}`} style={{ paddingBottom: 'max(1.1rem, env(safe-area-inset-bottom))' }}>
+      <nav aria-label="Things to do" className={`nav-chips absolute inset-x-0 bottom-0 flex flex-wrap justify-end gap-2 pl-[148px] pr-[5rem] transition-all duration-700 sm:justify-center sm:gap-2.5 sm:px-4 ${ui && !cr.on ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-6 opacity-0'}`} style={{ paddingBottom: 'max(1.1rem, env(safe-area-inset-bottom))' }}>
         <button className="chip" aria-expanded={places} onClick={() => { setPlaces(!places); setActOpen(false); setTogether(false) }}>Places</button>
         <button className="chip" aria-pressed={breathing} onClick={act(() => (mp() ? mp()!.breathe() : game.current?.ctl.breathe()))}>{breathing ? 'Stop breathing' : coupled ? 'Breathe together' : 'Breathe'}</button>
         {coupled && <button className="chip" aria-expanded={together} onClick={() => { setTogether(!together); setActOpen(false); setPlaces(false) }}>Together</button>}
@@ -301,7 +301,7 @@ export default function App() {
       <div className={`transition-opacity duration-700 ${ui ? 'opacity-100' : 'pointer-events-none opacity-0'}`}>
         <Joystick onMove={(x, y) => { if (game.current) { game.current.input.stick.x = x; game.current.input.stick.y = y } }} />
         {cr.on && cr.drv && <DrivePad kmh={cr.kmh} lights={cr.lights} onBrake={(v) => { if (game.current) game.current.input.lift = v }} onHorn={() => game.current?.horn()} onLights={() => game.current?.toggleLights()} />}
-        {!cr.on && <FlightPad flying={flying} onToggle={() => game.current?.toggleFlight()} onLift={(v) => { if (game.current) game.current.input.lift = v }} />}
+        {!cr.on && <FlightPad flying={flying} onToggle={() => game.current?.toggleFlight()} onLift={(v) => { if (game.current) game.current.input.lift = v }} onJump={pup.hold ? undefined : () => game.current?.jump()} />}
       </div>
 
       {coupled && ui && (
