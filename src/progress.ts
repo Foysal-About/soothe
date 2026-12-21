@@ -2,7 +2,8 @@
 import { useSyncExternalStore } from 'react'
 
 export interface Plant { x: number; z: number; kind: number; water: number } // water: 0..3 watering stages
-export interface Note { t: number; text: string }
+/** a journal entry: written by hand, or kept automatically for a shared moment (`img`: a small JPEG thumbnail of a photo) */
+export interface Note { t: number; text: string; img?: string }
 export interface Progress {
   found: number[]; fish: Record<string, number>; plants: Plant[]; notes: Note[]
   count: { marshmallow: number; tea: number; fire: number; photo: number; pup: number; talk: number }
@@ -25,12 +26,28 @@ export function cleanProgress(raw: unknown): Progress {
     found: [...new Set(arr(o.found).filter((n): n is number => Number.isInteger(n) && n >= 0 && n < 200))],
     fish,
     plants: arr(o.plants).slice(0, 40).map((p: Record<string, unknown>) => ({ x: num(p?.x), z: num(p?.z), kind: Math.max(0, Math.min(4, Math.floor(num(p?.kind)))), water: Math.max(0, Math.min(3, Math.floor(num(p?.water)))) })),
-    notes: arr(o.notes).slice(-60).map((n: Record<string, unknown>) => ({ t: num(n?.t), text: String(n?.text ?? '').slice(0, 280) })).filter((n) => n.text),
+    notes: arr(o.notes).slice(-60).map((n: Record<string, unknown>) => ({ t: num(n?.t), text: String(n?.text ?? '').slice(0, 280), ...(isThumb(n?.img) ? { img: n.img } : {}) })).filter((n) => n.text),
     count: { marshmallow: num(c.marshmallow), tea: num(c.tea), fire: num(c.fire), photo: num(c.photo), pup: num(c.pup), talk: num(c.talk) },
     seen: [...new Set(arr(o.seen).filter((s): s is string => SPECIES.includes(s as string)))],
     places: [...new Set(arr(o.places).filter((s): s is string => typeof s === 'string').map((s) => s.slice(0, 30)))].slice(0, 20),
     home: Math.max(0, Math.min(3, Math.floor(num(o.home)))),
   }
+}
+
+const isThumb = (v: unknown): v is string => typeof v === 'string' && v.startsWith('data:image/jpeg;base64,') && v.length < 80000
+const MAX_PHOTOS = 16 // thumbnails kept in the album; older entries keep their words and drop the picture
+
+/** Keep a moment in the journal. The same words within 10 minutes count once (a hug back and forth is one memory). */
+export function remember(text: string, img?: string) {
+  const now = Date.now()
+  if (!img && cur.notes.some((n) => n.text === text && now - n.t < 600_000)) return
+  update((s) => {
+    s.notes.push({ t: now, text: text.slice(0, 280), ...(img && isThumb(img) ? { img } : {}) })
+    let pics = 0
+    for (let i = s.notes.length - 1; i >= 0; i--) if (s.notes[i].img && ++pics > MAX_PHOTOS) delete s.notes[i].img
+    s.notes = s.notes.slice(-60)
+    return s
+  })
 }
 
 let cur: Progress = (() => { try { return cleanProgress(JSON.parse(localStorage.getItem(KEY) ?? 'null')) } catch { return cleanProgress(null) } })()

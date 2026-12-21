@@ -108,6 +108,14 @@ export function applyEmote(p: Pose, name: string, t: number, d: number) {
       p.smile = lerp(p.smile, 1, e); p.arc = lerp(p.arc, 0.8, e); p.mouth = lerp(p.mouth, 0.35, e); p.blush = lerp(p.blush, 0.8, e)
       break
     }
+    case 'sway': { // slow dance: arms around each other, weight rocking from foot to foot, cheek close
+      const q = ramp(t, d, 0.9), s = Math.sin(t * 1.8)
+      p.shL = lerp(p.shL, -62, q); p.shR = lerp(p.shR, -62, q); p.elL = lerp(p.elL, -52, q); p.elR = lerp(p.elR, -52, q)
+      p.torso += (5 + 1.5 * s) * q; p.head += (8 + 3 * Math.sin(t * 0.9)) * q; p.lift += 1.2 * q * Math.abs(s)
+      p.hipL = lerp(p.hipL, s > 0 ? -7 * s : 0, q); p.hipR = lerp(p.hipR, s < 0 ? 7 * s : 0, q); p.kneeL = lerp(p.kneeL, s > 0 ? 10 * s : 0, q); p.kneeR = lerp(p.kneeR, s < 0 ? -10 * s : 0, q)
+      p.smile = lerp(p.smile, 1, q); p.arc = lerp(p.arc, -1, q); p.blush = lerp(p.blush, 1, q)
+      break
+    }
     case 'hop':
       p.lift += 14 * Math.sin(Math.PI * Math.min(1, t / d)); p.shL = -40; p.shR = -40; p.smile = 1; p.mouth = 0.5
       break

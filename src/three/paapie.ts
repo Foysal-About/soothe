@@ -120,7 +120,7 @@ export class Paapie {
     const due = now - s.t > 1.5 || (now - s.t > 0.15 && (moved > 0.07 || this.act !== s.act || f !== s.f || Math.abs(angDiff(this.yaw, s.yaw)) > 0.1))
     if (!due) return null
     s.t = now; s.x = this.pos.x; s.z = this.pos.z; s.yaw = this.yaw; s.act = this.act; s.f = f
-    return { pt: 1, px: this.pos.x, pz: this.pos.z, py: this.yaw, pa: this.act, pf: f }
+    return { pt: 1, px: this.pos.x, pz: this.pos.z, py: Math.atan2(Math.sin(this.yaw), Math.cos(this.yaw)), /* wrapped: the wire clamps to ±10 */ pa: this.act, pf: f }
   }
 
   private setAct(a: number) { if (a !== this.act) { this.act = a; this.actT = 0 } }

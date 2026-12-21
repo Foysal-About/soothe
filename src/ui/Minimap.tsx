@@ -20,9 +20,11 @@ export function Minimap({ game, visible }: { game: () => Game | null; visible: b
 
   useEffect(() => {
     if (!visible) return
-    let raf = 0
-    const draw = () => {
+    let raf = 0, last = 0
+    const draw = (now: number) => {
       raf = requestAnimationFrame(draw)
+      if (now - last < 66) return // about 15 redraws a second is plenty for a map
+      last = now
       const g = game(); if (!g) return
       const v = g.mapView(), img = g.mapImage
       for (const [c, whole] of [[small.current, false], [big.current, true]] as const) {

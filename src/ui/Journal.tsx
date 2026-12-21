@@ -4,7 +4,7 @@ import { BADGES, COLLECT_TOTAL, FISH_TOTAL, update, useProgress } from '../progr
 import { FISH } from '../three/activities'
 import type { ActView } from '../three/activities'
 
-/** Journal: what you have found, badges, and short memories you write yourself. Saved on this device. */
+/** Journal: what you have found, badges, and memories: ones you write, shared moments kept on both screens, and photo thumbnails. Saved on this device. */
 export function JournalPanel({ onClose }: { onClose: () => void }) {
   const p = useProgress(), [tab, setTab] = useState<'found' | 'badges' | 'memories'>('found'), [text, setText] = useState('')
   const done = BADGES.filter((b) => b.done(p)).length
@@ -12,7 +12,7 @@ export function JournalPanel({ onClose }: { onClose: () => void }) {
   return (
     <Modal title="Journal" onClose={onClose}>
       <div className="flex gap-2" role="tablist">
-        {([['found', 'Found'], ['badges', `Badges ${done}/${BADGES.length}`], ['memories', 'Memories']] as const).map(([id, n]) => <button key={id} role="tab" aria-selected={tab === id} aria-pressed={tab === id} className="chip" onClick={() => setTab(id)}>{n}</button>)}
+        {([['found', 'Found'], ['badges', `Badges ${done}/${BADGES.length}`], ['memories', 'Album']] as const).map(([id, n]) => <button key={id} role="tab" aria-selected={tab === id} aria-pressed={tab === id} className="chip" onClick={() => setTab(id)}>{n}</button>)}
       </div>
       {tab === 'found' && <section className="grid gap-3 rounded-2xl bg-cream/95 p-4 text-sm text-moss">
         <p><b>Star shells</b> · {p.found.length}/{COLLECT_TOTAL}. Hidden across the countryside; the Activities panel tells you warm or cold.</p>
@@ -27,7 +27,7 @@ export function JournalPanel({ onClose }: { onClose: () => void }) {
       {tab === 'memories' && <section className="grid gap-2 rounded-2xl bg-cream/95 p-3 text-sm text-moss">
         <textarea value={text} maxLength={280} rows={2} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.stopPropagation()} placeholder="Something you want to remember…" className="w-full rounded-xl border border-moss/20 bg-white/70 p-2" />
         <button className="chip" onClick={add} disabled={!text.trim()}>Save memory</button>
-        <ul className="grid gap-1.5">{[...p.notes].reverse().map((n) => <li key={n.t} className="rounded-xl bg-white/60 px-3 py-1.5"><span className="block text-[11px] opacity-60">{new Date(n.t).toLocaleString()}</span>{n.text}</li>)}</ul>
+        <ul className="grid gap-1.5">{[...p.notes].reverse().map((n) => <li key={n.t} className="rounded-xl bg-white/60 px-3 py-1.5">{n.img && <img src={n.img} alt={n.text} loading="lazy" className="mb-1.5 w-full rounded-lg" />}<span className="block text-[11px] opacity-60">{new Date(n.t).toLocaleString()}</span>{n.text}</li>)}</ul>
       </section>}
     </Modal>
   )

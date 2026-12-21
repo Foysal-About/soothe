@@ -26,7 +26,7 @@ export interface NetState { x: number; y: number; z: number; yaw: number; sp: nu
   ch?: number }
 export interface Member { userId: string; display: string; role: Role | null; appearance: Look | null; status: Presence; state: NetState | null }
 /** username is null until a Google player has chosen one; the dummy backend and old accounts always have it */
-export interface Me { user: { id: string; name: string; display: string; username?: string | null; avatar?: string | null }; world: { id: string; code: string; members: Member[]; myRole: Role | null } | null }
+export interface Me { user: { id: string; name: string; display: string; username?: string | null; avatar?: string | null; /** the body they last chose, kept with the account (real backend) */ cid?: CharId | null }; world: { id: string; code: string; members: Member[]; myRole: Role | null } | null }
 
 export interface Welcome { t: 'welcome'; me: Member; partner: Member | null; code: string }
 export type ServerMsg =
@@ -39,8 +39,8 @@ export type ServerMsg =
 /* ---------------- shapes ---------------- */
 const num = (v: unknown, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : null)
 const POST = ['stand', 'crouch', 'sit', 'lie', 'perch']
-const EMOTES = ['wave', 'giggle', 'gaze', 'look', 'reach', 'doze', 'hug', 'kiss', 'offer', 'whistle', 'throw', 'dance', 'smooch']
-export const EVENTS = ['wave', 'heart', 'hug', 'breathe', 'sunset', 'push', 'kiss', 'flower', 'picnic', 'stars', 'fetch', 'pet', 'whistle', 'throw', 'ball', 'horn', 'boost', 'rope', 'photo', 'snooze', 'smooch', 'bell', 'drag', 'chain', 'coffee', 'weather', 'campfire', 'fireout']
+const EMOTES = ['wave', 'giggle', 'gaze', 'look', 'reach', 'doze', 'hug', 'kiss', 'offer', 'whistle', 'throw', 'dance', 'smooch', 'sway']
+export const EVENTS = ['wave', 'heart', 'hug', 'breathe', 'sunset', 'push', 'kiss', 'flower', 'picnic', 'stars', 'fetch', 'pet', 'whistle', 'throw', 'ball', 'horn', 'boost', 'rope', 'photo', 'snooze', 'smooch', 'bell', 'drag', 'chain', 'coffee', 'weather', 'campfire', 'fireout', 'slowdance', 'letgo']
 
 /** Anything arriving from the other browser is clamped and whitelisted before it touches the scene. */
 export function cleanState(s: unknown): NetState | null {

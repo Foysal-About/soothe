@@ -129,13 +129,13 @@ export class Adventure {
   /** I am pulling them through the air: my screen draws them at my side */
   get towing() { const r = this.r, c = this.game.ctl; return this.dg && c.flying && !!r && r.flies && close(r.netPos, c.pos, 5 + c.speed) }
   /** F while pulled along: let go of their hand first, then the wings do what they always do */
-  beforeFlight() { if (this.dragged) { this.free = true; this.game.mp?.onNote?.('You let go.') } }
+  beforeFlight() { if (this.dragged) { this.free = true; this.game.mp?.emit('letgo'); this.game.mp?.onNote?.('You let go.') } }
   private towAt = new THREE.Vector3()
   /** G: take their hand and pull them along, let go, or (when you are the one pulled) pull free */
   drag() {
     const r = this.r, c = this.game.ctl
     if (this.dg) { this.dg = false; this.game.mp?.onNote?.('You let go.'); return }
-    if (this.dragged) { this.free = true; this.game.mp?.onNote?.('You pulled free.'); return }
+    if (this.dragged) { this.free = true; this.game.mp?.emit('letgo'); this.game.mp?.onNote?.('You pulled free.'); return } // tell the puller, or their screen keeps drawing your hand in theirs
     if (!r) { this.game.mp?.onNote?.(`${this.name} isn't here right now.`); return }
     if (this.mode || c.seat || r.adv.am) return
     if (!close(r.pos, c.pos, 2.5)) { this.game.mp?.onNote?.(`Get closer to ${this.name} first.`); return }
@@ -160,6 +160,7 @@ export class Adventure {
     // pulled along by someone flying: up you go, towed at their side; when they land (or are gone) you glide down too
     const tow = this.dragged && !!r && r.flies && !this.mode && !c.seat && !c.held && !c.swimming
     if (tow && !c.flying) c.liftOff()
+    if (tow && c.flyPhase === 'landing') c.flyPhase = 'air' // a late packet dropped the tow for a moment: back up beside them, no yo-yo
     if (tow && c.flyPhase === 'air') {
       const s = towSpot(r.pos, r.yaw, this.game.mySlot, this.towAt)
       c.tow = { x: s.x, y: s.y, z: s.z, yaw: r.yaw }
@@ -364,6 +365,7 @@ export class Adventure {
       }
     } else if (n === 'rope') { this.ropeDown = true; this.game.mp?.onNote?.(`${this.name} lowered the rope. Climb it at the wall's left side.`) }
     else if (n === 'photo') this.onPhoto(true)
+    else if (n === 'letgo' && this.dg) { this.dg = false; this.game.mp?.onNote?.(`${this.name} pulled free.`) }
   }
 
   /** the partner's mountain pose: grips and hanging from what they send, the same maths as ours */

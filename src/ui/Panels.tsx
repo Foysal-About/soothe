@@ -39,7 +39,7 @@ const QUALITY: { id: Quality; name: string; hint: string }[] = [
   { id: 'high', name: 'High', hint: 'Sharper picture and shadows.' },
 ]
 const SKIES: [SkyKind, string][] = [['day', 'Day'], ['sunset', 'Sunset'], ['night', 'Night']]
-const WEATHER: [Weather, string][] = [['clear', 'Clear'], ['rain', 'Rain'], ['snow', 'Snow'], ['mist', 'Mist']]
+const WEATHER: [Weather, string][] = [['clear', 'Clear'], ['rain', 'Rain'], ['snow', 'Snow'], ['mist', 'Mist'], ['storm', 'Storm']]
 const KEYS: [string, string][] = [
   ['Walk', 'W A S D or arrow keys'], ['Run', 'Hold Shift'], ['Look around', 'Move the mouse, or drag'], ['Zoom', 'Mouse wheel'],
   ['Wave', 'E'], ['Map', 'M'], ['Photo', 'P'], ['Menu', 'Esc'],
@@ -76,7 +76,7 @@ export function SettingsPanel({ onClose, me, onMe }: { onClose: () => void; me?:
         <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Sky">
           {SKIES.map(([id, name]) => <button key={id} role="radio" aria-checked={s.sky === id} aria-pressed={s.sky === id} className="chip" onClick={() => setSettings({ sky: id })}>{name}</button>)}
         </div>
-        <div className="grid grid-cols-4 gap-2" role="radiogroup" aria-label="Weather">
+        <div className="grid grid-cols-5 gap-2" role="radiogroup" aria-label="Weather">
           {WEATHER.map(([id, name]) => <button key={id} role="radio" aria-checked={s.weather === id} aria-pressed={s.weather === id} className="chip" onClick={() => setSettings({ weather: id })}>{name}</button>)}
         </div>
         <button className="chip" role="switch" aria-checked={s.cycle} aria-pressed={s.cycle} onClick={() => setSettings({ cycle: !s.cycle })}>{s.cycle ? 'Day and night: flowing' : 'Day and night: still'}</button>

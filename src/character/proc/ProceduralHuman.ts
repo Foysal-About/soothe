@@ -87,7 +87,8 @@ export class ProceduralHuman implements Rig {
     const sway = wk ? wk.sway : 0, twist = wk ? wk.twist : 0, idle = f.idleBreath
     sk.body.position.set(-sway * 0.03 * w + this.shift * 0.012, hipY, 0)
     sk.body.rotation.set(sp ? sp.pitch * rad * sw : 0, 0, sway * 0.06 * w + f.turnLean + (sp ? sp.roll * sw : 0) + this.shift * 0.025)
-    sk.thigh.forEach((th, i) => { th.rotation.x = hips[i] * rad; sk.calf[i].rotation.x = knees[i] * rad; sk.foot[i].rotation.x = toe[i] * rad })
+    // set, not just .x: the aim overlays slerp whole quaternions, and a twist they leave behind must not freeze in as they fade
+    sk.thigh.forEach((th, i) => { th.rotation.set(hips[i] * rad, 0, 0); sk.calf[i].rotation.set(knees[i] * rad, 0, 0); sk.foot[i].rotation.set(toe[i] * rad, 0, 0) })
     // ---- torso, arms
     sk.torso.rotation.x = ((p.torso + w * (1.5 + 9 * f.run * f.run) + f.speedLean * 7 - ba * 4 + sq * 12) * (1 - sw)) * rad
     sk.torso.rotation.y = -twist * 0.14 * w + Math.sin(this.clock * 0.5) * 0.02 * (1 - w) * (post === 'stand' ? 1 : 0)
@@ -162,7 +163,7 @@ export class ProceduralHuman implements Rig {
     if (k > 0.003) switch (this.emoteN) {
       case 'wave':
         aim('upperarm_r', 'lowerarm_r', toWorld(0.55, 0.45, 0.35), k); aim('lowerarm_r', 'hand_r', toWorld(0.25 + 0.55 * Math.sin(t * 9), 1, 0.15), k); break
-      case 'hug': case 'smooch':
+      case 'hug': case 'smooch': case 'sway':
         aim('upperarm_l', 'lowerarm_l', toWorld(-0.55, 0.0, 0.8), k); aim('upperarm_r', 'lowerarm_r', toWorld(0.55, 0.0, 0.8), k)
         aim('lowerarm_l', 'hand_l', toWorld(0.7, 0.1, 0.7), k); aim('lowerarm_r', 'hand_r', toWorld(-0.7, 0.1, 0.7), k); break
       case 'kiss': { const th = clamp((t / ed - 0.5) / 0.22, 0, 1)

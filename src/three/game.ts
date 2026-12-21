@@ -181,7 +181,7 @@ export class Game {
      this.veg.flowerSpots.push(...this.cottage.spots)
     const tulips = buildTulipPatches(q, this.veg.solids); this.scene.add(tulips.group); this.veg.flowerSpots.push(...tulips.spots) // and the wild tulips
     this.ctl.solids = [...this.veg.solids, ...this.village.solids, ...this.hollow.solids, this.swing.solid, ...garden.solids, ...this.benches.flatMap((b) => b.solids), ...this.cottage.solids]; this.paapie.solids = this.ctl.solids; this.paapie.onHeart = (p) => this.ambient.spawnHeart(p); this.ctl.swing = this.swing; this.ctl.boat = this.boat; this.ctl.car = this.car; this.car.solids = this.ctl.solids; this.parkCar(); this.ctl.bike = this.bike; this.bike.solids = this.ctl.solids; this.parkBike(); this.ctl.bigTrees = this.veg.bigTrees
-    this.ctl.ev = { ...ev, step: (side, power, wet) => sound.step(wet ? 'water' : 'grass', side, power, 0), splash: (x, z) => { this.water.ripple(x, z, 1.8); setTimeout(() => this.water.ripple(x, z, 1.2), 160) }, ripple: (x, z, s) => { this.water.ripple(x, z, s); ev.ripple?.(x, z, s) }, heart: (p) => { this.spawnHeart(p); ev.heart?.(p) } }
+    this.ctl.ev = { ...ev, step: (side, power, wet) => { if (this.avatar.footfall === undefined) sound.step(wet ? 'water' : 'grass', side, power, 0) }, splash: (x, z) => { this.water.ripple(x, z, 1.8); setTimeout(() => this.water.ripple(x, z, 1.2), 160) }, ripple: (x, z, s) => { this.water.ripple(x, z, s); ev.ripple?.(x, z, s) }, heart: (p) => { this.spawnHeart(p); ev.heart?.(p) } }
 
     this.scene.add(this.acts.group, this.wild.group, this.village.group); this.wild.onSeen = (s) => { if (!getProgress().seen.includes(s)) { updateProgress((p) => { p.seen.push(s); return p }); this.ctl.ev.message?.(`You spotted a ${s}. Added to the journal.`) } }; this.cottage.setTone(getProgress().home)
     this.boat.onWake = (x, z, s) => this.water.ripple(x, z, s)
@@ -252,6 +252,7 @@ export class Game {
   /** which body the player has on (sent to the partner); Momo counts as null */
   charId: CharId | null = null
   /** put on a character: position, camera, seat and progress are untouched, only the body is swapped */
+  private lastFoot = -1
   equip(id: CharId) { this.charId = id; this.setRig(makeCharacter(id, defaultLook(charCard(id).role), makeRig)) }
   /** place the player instantly (used to restore the saved position) */
   /** sky and weather are shared in a couple: a change made here is sent once, one that came from the partner (netSky) is not sent back */
@@ -505,7 +506,7 @@ export class Game {
     this.input.flying = this.ctl.flying
     const inp = this.input.read()
     windU.uTime.value = t
-    windU.uWind.value = 0.55 + 0.35 * Math.sin(t * 0.17) + 0.15 * Math.sin(t * 0.53 + 2)
+    windU.uWind.value = 0.55 + 0.35 * Math.sin(t * 0.17) + 0.15 * Math.sin(t * 0.53 + 2) + this.atmo.storm * (0.7 + 0.3 * Math.sin(t * 0.9))
 
     // smooth camera angles, then drive the avatar relative to them
     this.cam.smooth(dt)
@@ -545,8 +546,10 @@ export class Game {
     if (inBoat && this.rowing && this.ctl.posture === 'perch') frame.grips = this.boat.grips // the rower's hands are on the oars
     this.avatar.root.rotation.order = 'YXZ'
     this.avatar.root.position.copy(this.ctl.pos); this.avatar.root.rotation.y = this.ctl.yaw; this.avatar.root.rotation.x = this.ctl.tilt
-    hipPivot(this.avatar.root, this.avatar.height * 0.52, this.ctl.flyW * this.ctl.tilt, this.ctl.yaw)
+    hipPivot(this.avatar.root, this.avatar.height * 0.52, this.ctl.flying || this.ctl.flyW > 0 ? this.ctl.tilt : 0, this.ctl.yaw) // the same tilt the root has, so the hips do not slide during take-off and landing
     this.avatar.apply(frame)
+    { const ff = this.avatar.footfall // a clip-driven body: the step sound comes from its own feet
+      if (ff !== undefined && ff !== this.lastFoot) { if (this.lastFoot >= 0 && frame.speed > 0.3 && this.ctl.posture === 'stand' && !this.ctl.swimming && !this.ctl.flying && !this.ctl.seat) sound.step(waterDepth(this.ctl.pos.x, this.ctl.pos.z) > 0.04 ? 'water' : 'grass', ff & 1, this.ctl.run, 0); this.lastFoot = ff } }
     this.swing.riders = (this.ctl.onSwing ? 1 : 0) + (this.mp?.remoteSeated ? 1 : 0)
     this.swing.update(dt, t)
     const people = this.people; people.length = 0; people.push(this.ctl.pos); if (this.mp?.remote) people.push(this.mp.remote.pos)

@@ -21,9 +21,9 @@ export const defaultChar = (role: Role): CharId => role
 export const charCard = (id: CharId) => CHARACTERS.find((c) => c.id === id)!
 
 const KEY = 'soothe-char'
-/** the saved choice (a single id, nothing else is stored) */
-export function savedChar(): CharId | null { try { const v = localStorage.getItem(KEY); return isCharId(v) ? v : null } catch { return null } }
-export function saveChar(id: CharId) { try { localStorage.setItem(KEY, id) } catch { /* private mode */ } }
+/** the saved choice on this device (a single id, nothing else is stored), kept per account so two players on one browser do not swap bodies */
+export function savedChar(uid?: string): CharId | null { try { const v = (uid && localStorage.getItem(`${KEY}:${uid}`)) || localStorage.getItem(KEY); return isCharId(v) ? v : null } catch { return null } }
+export function saveChar(id: CharId, uid?: string) { try { localStorage.setItem(uid ? `${KEY}:${uid}` : KEY, id) } catch { /* private mode */ } }
 
 /** build a body for a character. GLB characters need their assets loaded first (see loadAssets); procedural ones are ready at once. */
 export function makeCharacter(id: CharId, look: Look, makeGlb: (role: Role, look: Look) => Rig): Rig {

@@ -144,6 +144,19 @@ class Sound {
     if (this.rainG && this.ctx) this.rainG.gain.setTargetAtTime(level * 0.09, this.ctx.currentTime, 1.2)
   }
 
+  /** distant thunder: a low brown-noise rumble after `delay` seconds; `k` 0..1 is how stormy it is */
+  thunder(delay: number, k: number) {
+    const ctx = this.ctx; if (!ctx || !this.sfxBus || this.scene !== 'world') return
+    const len = Math.floor(ctx.sampleRate * 4.5), buf = ctx.createBuffer(1, len, ctx.sampleRate), d = buf.getChannelData(0)
+    let last = 0
+    for (let i = 0; i < len; i++) { last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02; d[i] = last * 3.5 }
+    const t0 = ctx.currentTime + delay, src = ctx.createBufferSource(); src.buffer = buf
+    const lo = ctx.createBiquadFilter(); lo.type = 'lowpass'; lo.frequency.setValueAtTime(420, t0); lo.frequency.exponentialRampToValueAtTime(90, t0 + 3.5)
+    const g = ctx.createGain(), peak = 0.5 * k
+    g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(peak, t0 + 0.12); g.gain.setTargetAtTime(peak * 0.55, t0 + 0.3, 0.4); g.gain.setTargetAtTime(0, t0 + 1.2, 0.9)
+    src.connect(lo); lo.connect(g); g.connect(this.sfxBus); src.start(t0); src.stop(t0 + 4.5)
+  }
+
   /** called a few times a second by the game: metres to the nearest open water */
   near(waterDist: number) {
     if (!this.water || !this.ctx) return
