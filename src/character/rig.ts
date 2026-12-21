@@ -18,6 +18,8 @@ export interface Rig {
   /** world position of the right hand (a ball is held there); not every body has one */
   handWorld?(out: THREE.Vector3): THREE.Vector3
   dispose?(): void
+  /** a body that plays its own walk clips counts its footfalls here (+1 per foot down), so step sounds follow the feet you see */
+  footfall?: number
 }
 
 /** One frame of motion for a rig: pose values, locomotion, swimming, gaze and the current emote. */

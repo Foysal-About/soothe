@@ -64,22 +64,23 @@ body {
 @keyframes bflap { from { transform: scaleY(1) } to { transform: scaleY(-.5) } }
 
 /* ---------- UI ---------- */
-.chip {
-  background: var(--color-cream);
+.chip { /* frosted and slim, so the world shows through the controls */
+  background: rgba(251,244,228,.74);
+  -webkit-backdrop-filter: blur(8px) saturate(1.2); backdrop-filter: blur(8px) saturate(1.2);
   color: var(--color-moss);
   border-radius: 999px;
-  padding: 0 1.1rem;
-  min-height: 48px;
+  padding: 0 1rem;
+  min-height: 42px;
   font-weight: 600;
-  font-size: .95rem;
-  box-shadow: 0 2px 0 rgba(47,74,54,.18), 0 8px 18px -8px rgba(47,74,54,.35);
+  font-size: .9rem;
+  box-shadow: 0 1px 0 rgba(47,74,54,.12), 0 6px 16px -10px rgba(47,74,54,.4);
   transition: transform .18s ease, background .2s;
   cursor: pointer;
 }
-.chip:hover { background: #fff8ea; }
+.chip:hover { background: rgba(255,248,234,.94); }
 .chip:active { transform: translateY(2px) scale(.98); }
 .chip[aria-pressed="true"] { background: var(--color-moss); color: var(--color-cream); }
-.chip:focus-visible, .cta:focus-visible { outline: 3px solid #2f4a36; outline-offset: 3px; }
+.chip:focus-visible, .cta:focus-visible, button:focus-visible { outline: 3px solid #2f4a36; outline-offset: 3px; box-shadow: 0 0 0 6px rgba(251,244,228,.85); } /* the cream halo keeps the ring visible at night */
 
 .cta {
   background: linear-gradient(to bottom, #4f8a56, #2f4a36); color: var(--color-cream);
@@ -92,7 +93,7 @@ body {
 .cta:active { transform: translateY(3px); box-shadow: 0 1px 0 #1d3023; }
 
 @media (prefers-reduced-motion: reduce) {
-  .cloud, .bird, .mote, .sway, .sway-s, .beam, .shimmer { animation: none !important; }
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
 
 .msg { animation: msgIn .9s cubic-bezier(.2,.8,.2,1) both, msgOut 1s ease-in 5.5s forwards; }
@@ -127,7 +128,7 @@ body {
 /* phones on their side: little height, so everything in the corners gets smaller and flatter */
 @media (max-height: 500px) {
   .chip { min-height: 34px; padding: 0 .75rem; font-size: .78rem; }
-  .nav-chips { padding-left: 11rem; padding-right: 6.5rem; gap: .4rem; justify-content: flex-start; }
+  .nav-chips { padding-left: 15.5rem; padding-right: 6.5rem; gap: .35rem; justify-content: flex-start; } /* clear of the stick and the wing button */
   .together { bottom: 5.2rem; width: min(31rem, 66vw); max-height: calc(100dvh - 12rem); grid-template-columns: repeat(3, 1fr); padding: .6rem; gap: .5rem; }
   .tile { min-height: 36px; font-size: .74rem; padding: 0 .5rem; }
 }
@@ -169,7 +170,7 @@ body {
 .gm .chip:hover, .gm .cta:hover:not(:disabled) { background: rgba(255,255,255,.16); }
 .gm .chip[aria-pressed="true"] { background: #fff; color: #0a0a0a; }
 .gm .chip:disabled { opacity: .45; }
-.gm .chip:focus-visible, .gm .cta:focus-visible { outline: 3px solid #f5c542; outline-offset: 2px; }
+.gm .chip:focus-visible, .gm .cta:focus-visible { outline: 3px solid #f5c542; outline-offset: 2px; box-shadow: none; }
 .gm input:not([type="range"]) { background: rgba(8,9,8,.82) !important; color: #fff !important; border: 2px solid rgba(255,255,255,.7) !important; border-radius: 12px !important; }
 .gm input:not([type="range"])::placeholder { color: rgba(255,255,255,.6); }
 .gm input:not([type="range"]):focus { border-color: #f5c542 !important; box-shadow: none !important; }
@@ -202,7 +203,6 @@ body {
 
 /* phones held sideways: little height, so everything gets tighter and the lists run in two columns */
 @media (max-height: 500px) {
-  .chip { min-height: 40px; padding: 0 .8rem; font-size: .8rem; }
   .gm .chip, .gm .cta { min-height: 40px; font-size: .9rem; }
   .gm .cta { min-height: 44px; }
   .gm .game-logo { font-size: 3.2rem; }

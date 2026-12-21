@@ -14,7 +14,7 @@ const sstep = (e0: number, e1: number, x: number) => { const t = clamp((x - e0) 
 const damp = (a: number, b: number, k: number, dt: number) => a + (b - a) * (1 - Math.exp(-k * dt))
 
 // metres travelled per clip cycle (measured from the root-motion version of each clip)
-const STRIDE = { walk: 1.3, jog: 5.0, sprint: 5.5, swim: 2.9, crouch: 1.5 }
+const STRIDE = { walk: 1.23, jog: 5.5, sprint: 5.5, swim: 2.9, crouch: 1.5 }
 // the clips apply() blends; anims.glb keeps the rest of the library for later use
 const USED_CLIPS = new Set(['Idle_Loop', 'Walk_Loop', 'Walk_Feminine', 'Jog_Fwd_Loop', 'Jog_Feminine', 'Sprint_Loop', 'Sitting_Idle_Loop', 'Crouch_Idle_Loop', 'Crouch_Fwd_Loop', 'Swim_Idle_Loop', 'Swim_Fwd_Loop', 'Jump_Start', 'Jump_Loop', 'Jump_Land'])
 const HAIR: Record<string, string> = {
@@ -42,6 +42,7 @@ export class SkinnedHuman implements Rig {
   private bones = new Map<string, THREE.Bone>()
   private rest = new Map<string, THREE.Quaternion>()
   private fingers: THREE.Bone[] = []
+  footfall = 0; private stepAcc = 0
   private cycle = 0                           // shared locomotion phase 0..1, so walk and jog blend foot-to-foot
   private tSit = 0; private tLie = 0; private tCrouch = 0
   private clock = 0
@@ -53,9 +54,10 @@ export class SkinnedHuman implements Rig {
   private tmpQ3 = new THREE.Quaternion(); private tmpQ4 = new THREE.Quaternion(); private tmpQ5 = new THREE.Quaternion(); private tmpV3 = new THREE.Vector3(); private tmpE = new THREE.Euler()
   private pelvisSit = 0.5
   private pelAvg = -1
+  private swT = 0; private crT = 0 // swim and crouch-walk clip time, advanced by their own rate
   private styled = false                      // gf.glb: finished outfit, hair and skirt/hair spring bones (no procedural clothes)
   private walkName = 'Walk_Loop'; private walkStride = STRIDE.walk
-  private jogName = 'Jog_Fwd_Loop'; private jogStride = STRIDE.jog; private blendLo = 2.6; private blendHi = 3.6
+  private jogName = 'Jog_Fwd_Loop'; private jogStride = STRIDE.jog; private blendLo = 3.3; private blendHi = 3.9 // the brisk walk (3.1 m/s) stays a walk; the run (4.3) is all jog
   private second: Secondary | null = null
   private eyes: THREE.Bone[] = []; private eyeSac = [0, 0]; private eyeNext = 1
   private owned: THREE.BufferGeometry[] = []  // geometry made for this body (clothes, rebound hair); the rest is shared with the cached model
@@ -95,8 +97,6 @@ export class SkinnedHuman implements Rig {
       this.dress(b)
     }
     if (!this.styled) this.addHair()
-    this.root.add(this.model)
-
     this.mixer = new THREE.AnimationMixer(this.model)
     const clips = { ...A.clips }; if (this.styled && this.femClip) clips.Walk_Feminine = this.femClip
     if (this.styled && this.femJog) clips.Jog_Feminine = this.femJog
@@ -109,6 +109,7 @@ export class SkinnedHuman implements Rig {
     this.model.updateMatrixWorld(true)
     const pe = this.bones.get('pelvis')!; this.pelvisSit = pe.getWorldPosition(new THREE.Vector3()).y
     this.acts.get('Sitting_Idle_Loop')!.setEffectiveWeight(0)
+    this.root.add(this.model) // only now: measured while parented to an already placed root, the seat height would include the terrain
     this.legLen = this.pelvisSit * 2 * this.scale
     this.ready = true
   }
@@ -118,13 +119,12 @@ export class SkinnedHuman implements Rig {
   private setupStyled(A: NonNullable<typeof assets>) {
     const src = A.clips.Walk_Formal_Loop
     const fem = this.role === 'gf'                     // the feminine walk and jog restyles are for her; he keeps the stock clips
-    if (!fem) { this.blendLo = 2.6; this.blendHi = 3.6 }
     if (fem && src) {
       try { const f = makeFeminineWalk(cloneSkinned(this.model), src); this.femClip = f.clip; this.walkName = 'Walk_Feminine'; this.walkStride = f.stride } catch (e) { console.warn('feminine walk failed', e) }
     }
     const jog = A.clips.Jog_Fwd_Loop
     if (fem && jog) {
-      try { const j = makeFeminineJog(cloneSkinned(this.model), jog); this.femJog = j.clip; this.jogName = 'Jog_Feminine'; this.jogStride = j.stride; this.blendLo = 2.6; this.blendHi = 3.6 } catch (e) { console.warn('feminine jog failed', e) }
+      try { const j = makeFeminineJog(cloneSkinned(this.model), jog); this.femJog = j.clip; this.jogName = 'Jog_Feminine'; this.jogStride = j.stride } catch (e) { console.warn('feminine jog failed', e) }
     }
     this.eyes = ['eye_l', 'eye_r'].map((n) => this.bones.get(n)).filter(Boolean) as THREE.Bone[]
     this.second = new Secondary(this.model, this.root)
@@ -261,8 +261,11 @@ export class SkinnedHuman implements Rig {
     const bLo = this.blendLo, bHi = this.blendHi, wWalk = sstep(0.06, 0.5, s) * (1 - sstep(bLo, bHi, s)), stW = this.walkStride
     const wJog = sstep(bLo, bHi, s) * (1 - sstep(5.2, 6.6, s))
     const wSpr = sstep(5.2, 6.6, s)
-    const rate = (wWalk * clamp(s / stW, 0.3, 1.9) + wJog * clamp(s / this.jogStride, 0.55, 1.2) + wSpr * (s / STRIDE.sprint)) / Math.max(1e-3, wWalk + wJog + wSpr)
+    // one cadence for the blend: ground speed over the weighted stride, so the planted foot moves with the ground (averaging per-clip rates slid the feet)
+    const sum = Math.max(1e-3, wWalk + wJog + wSpr), stride = (wWalk * stW + wJog * this.jogStride + wSpr * STRIDE.sprint) / sum
+    const rate = clamp(s / Math.max(0.3, stride), 0.3, 2.7)
     if (moving) this.cycle = (this.cycle + rev * rate * dt + 1) % 1
+    if (moving && land * (wWalk + wJog + wSpr) > 0.5) { this.stepAcc += rate * dt; this.footfall = Math.floor((this.stepAcc - 0.08) * 2) } // two feet down per cycle
     const idleT = this.clock
     const cl = (n: string) => this.acts.get(n)!.getClip().duration
 
@@ -275,7 +278,7 @@ export class SkinnedHuman implements Rig {
     const sitW = this.target('Sitting_Idle_Loop', seated, dt, 7)
     this.setClip('Sitting_Idle_Loop', sitW, this.clock)
     const crW = this.target('Crouch_Idle_Loop', this.tCrouch * (1 - sstep(0.05, 0.3, s)), dt, 8), crF = this.target('Crouch_Fwd_Loop', this.tCrouch * sstep(0.05, 0.3, s), dt, 8)
-    this.setClip('Crouch_Idle_Loop', crW, this.clock); this.setClip('Crouch_Fwd_Loop', crF, this.clock * clamp(s / STRIDE.crouch, 0.4, 1.5))
+    this.setClip('Crouch_Idle_Loop', crW, this.clock); this.crT += dt * clamp(s / STRIDE.crouch, 0.4, 1.5); this.setClip('Crouch_Fwd_Loop', crF, this.crT) // accumulated: clock × rate would scrub the clip when the rate changes
     // lying reuses the idle pose, rotated onto the ground below
     if (this.tLie > 0.01) this.setClip('Idle_Loop', Math.max(wI, this.tLie), idleT)
     const swI = this.target('Swim_Idle_Loop', swim * (1 - sstep(0.1, 0.6, s)), dt, 8), swF = this.target('Swim_Fwd_Loop', swim * sstep(0.1, 0.6, s), dt, 8)
@@ -284,15 +287,19 @@ export class SkinnedHuman implements Rig {
       this.setClip('Jump_Start', jw * st, 0.12 + (j?.t ?? 0)); this.setClip('Jump_Loop', jw * (1 - st) * (1 - ld), this.clock); this.setClip('Jump_Land', jw * ld, 0.32 - (j?.land ?? 0))
     }
     if (hang > 0.01) this.setClip('Idle_Loop', Math.max(wI, hang), idleT) // hanging: the idle body, arms and legs posed below
-    this.setClip('Swim_Idle_Loop', swI, this.clock); this.setClip('Swim_Fwd_Loop', swF, this.clock * clamp(s / STRIDE.swim, 0.5, 1.4) / cl('Swim_Fwd_Loop') * cl('Swim_Fwd_Loop'))
+    this.setClip('Swim_Idle_Loop', swI, this.clock); this.swT += dt * clamp(s / STRIDE.swim, 0.5, 1.4); this.setClip('Swim_Fwd_Loop', swF, this.swT)
 
+    // weights each ease at their own rate, so their sum can dip under 1 and three.js would mix in the bind pose (arms flare): normalise
+    let total = 0; this.acts.forEach((a) => { total += a.getEffectiveWeight() })
+    if (total > 1e-3 && total < 1) this.acts.forEach((a) => { const w = a.getEffectiveWeight(); if (w) a.setEffectiveWeight(w / total) })
     this.mixer.update(0)
     // a natural run: the clips bounce the hips far more than a person does, so keep only part of the vertical swing
     const pel = this.bones.get('pelvis')
     if (pel) {
-      this.pelAvg = this.pelAvg < 0 ? pel.position.y : this.pelAvg + (pel.position.y - this.pelAvg) * (1 - Math.exp(-dt * 2.5))
+      // the root bone is turned -90° about x, so the pelvis's local z is up (y is fore-aft)
+      this.pelAvg = this.pelAvg < 0 ? pel.position.z : this.pelAvg + (pel.position.z - this.pelAvg) * (1 - Math.exp(-dt * 2.5))
       const damp = 0.65 * land * (wJog + wSpr)
-      pel.position.y = this.pelAvg + (pel.position.y - this.pelAvg) * (1 - damp)
+      pel.position.z = this.pelAvg + (pel.position.z - this.pelAvg) * (1 - damp)
     }
     this.model.updateMatrixWorld(true)
     this.overlays(f, dt, post, seated)
@@ -341,7 +348,7 @@ export class SkinnedHuman implements Rig {
         aim('upperarm_r', 'lowerarm_r', toWorld(0.55, 0.45, 0.35), k)
         aim('lowerarm_r', 'hand_r', toWorld(0.25 + 0.55 * Math.sin(t * 9), 1, 0.15), k)
         break
-      case 'hug': case 'smooch':
+      case 'hug': case 'smooch': case 'sway':
         aim('upperarm_l', 'lowerarm_l', toWorld(-0.55, 0.0, 0.8), k); aim('upperarm_r', 'lowerarm_r', toWorld(0.55, 0.0, 0.8), k)
         aim('lowerarm_l', 'hand_l', toWorld(0.7, 0.1, 0.7), k); aim('lowerarm_r', 'hand_r', toWorld(-0.7, 0.1, 0.7), k)
         break

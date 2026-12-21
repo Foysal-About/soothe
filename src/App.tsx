@@ -12,7 +12,7 @@ import { CharacterPicker } from './ui/CharacterPicker'
 import { charCard, defaultChar, isCharId, saveChar, savedChar, type CharId } from './character/proc/registry'
 import { loadAssets } from './three/models'
 import { Multiplayer } from './three/multiplayer'
-import { Net, api, configured, dummy, hasSession, oauthError, onSignedOut, signOut } from './net/client'
+import { Net, api, configured, dummy, hasSession, oauthError, onSignedOut, rememberChar, signOut } from './net/client'
 import type { Me, Presence } from './net/state'
 import { LoopNet, devMe } from './net/loopback'
 import { localSaveState } from './net/local'
@@ -21,7 +21,7 @@ import type { AdventureView } from './three/adventure'
 import type { HollowView } from './three/hollow'
 import { JournalPanel, ActivityMenu } from './ui/Journal'
 import type { ActView } from './three/activities'
-import { update as bumpProgress } from './progress'
+import { update as bumpProgress, remember } from './progress'
 import { canFullscreen, toggleFullscreen, useFullscreen } from './ui/Landscape'
 import { Minimap } from './ui/Minimap'
 import { RotateCard, goLandscape, useAutoFullscreen } from './ui/Landscape'
@@ -29,12 +29,22 @@ import { RotateCard, goLandscape, useAutoFullscreen } from './ui/Landscape'
 type Act = [icon: string, label: string, fn: () => void, keepOpen?: boolean]
 /** the Together panel: gestures that stay open for repeats, moves and shared moments that close it */
 const TOGETHER = (sit: string, mp: () => Multiplayer | null | undefined): { title: string; items: Act[] }[] => [
-  { title: 'Show you care', items: [['👋', `Wave at ${sit}`, () => mp()?.wave(), true], ['💗', 'Send a heart', () => mp()?.heart(), true], ['🤗', 'Give a hug', () => mp()?.hug()], ['😘', 'Kiss', () => mp()?.smooch()], ['💋', 'Blow a kiss', () => mp()?.kiss(), true], ['💃', 'Dance', () => mp()?.dance(), true]] },
+  { title: 'Show you care', items: [['👋', `Wave at ${sit}`, () => mp()?.wave(), true], ['💗', 'Send a heart', () => mp()?.heart(), true], ['🤗', 'Give a hug', () => mp()?.hug()], ['😘', 'Kiss', () => mp()?.smooch()], ['💋', 'Blow a kiss', () => mp()?.kiss(), true], ['💃', 'Dance', () => mp()?.dance(), true], ['💞', 'Slow dance', () => mp()?.slowDance()]] },
   { title: 'Come closer', items: [['🤝', 'Hold hands', () => mp()?.hand()], ['🫳', 'Drag along', () => mp()?.drag()], ['🌷', 'Give a flower', () => mp()?.flower()], ['🚶', `Walk to ${sit}`, () => mp()?.goTo()], ['🪑', `Sit beside ${sit}`, () => mp()?.sitBeside()]] },
   { title: 'Share a moment', items: [['🧺', 'Have a picnic', () => mp()?.picnic()], ['🌅', 'Watch the sunset', () => mp()?.sunset()], ['✨', 'Look at the stars', () => mp()?.stargaze()]] },
 ]
 
 const PHASE: Record<string, string> = { in: 'Breathe in', hold: 'Hold gently', out: 'Breathe out' }
+
+/** a small JPEG of a photo for the journal album (about 10-20 KB) */
+async function thumb(blob: Blob) {
+  try {
+    const bmp = await createImageBitmap(blob), w = 320, h = Math.round((bmp.height / bmp.width) * w)
+    const c = document.createElement('canvas'); c.width = w; c.height = h
+    c.getContext('2d')!.drawImage(bmp, 0, 0, w, h); bmp.close()
+    return c.toDataURL('image/jpeg', 0.72)
+  } catch { return null }
+}
 
 export default function App() {
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -50,7 +60,7 @@ export default function App() {
   const dev = import.meta.env.DEV ? new URLSearchParams(location.search).get('dev') : null // ?dev=bf|gf: pretend couple over a BroadcastChannel, no backend
   const [me, setMe] = useState<Me | null>(() => (dev === 'bf' || dev === 'gf' ? devMe(dev, defaultLook) : null))
   const [booting, setBooting] = useState(configured && !dev)
-  const [notice] = useState(() => (configured && !dummy ? oauthError() : '')) // what went wrong on the way back from Google, if anything
+  const [notice, setNotice] = useState(() => (configured && !dummy ? oauthError() : '')) // what went wrong on the way back from Google, if anything
   const [autoOn, setAutoOn] = useState(!dev) // a returning player goes straight into the saved world, once per visit
   const [restoring, setRestoring] = useState(false)
   const [lost, setLost] = useState(false) // the world they had is gone
@@ -66,7 +76,7 @@ export default function App() {
   const [cr, setCr] = useState({ near: false, on: false, drv: false, pal: false, kmh: 0, lights: false }) // contextual car menu
   const [bn, setBn] = useState({ i: -1, on: false, pal: false, bed: false }) // contextual bench menu
   const [flying, setFlying] = useState(false)
-  const [av, setAv] = useState<ActView | null>(null); const [actOpen, setActOpen] = useState(false); const fs = useFullscreen()
+  const [av, setAv] = useState<ActView | null>(null); const [actOpen, setActOpen] = useState(false); const [places, setPlaces] = useState(false); const fs = useFullscreen()
   const [pup, setPup] = useState({ near: false, fire: false, busy: false, follow: false, hold: false, house: false }) // Paapie and the hearth
   const [panel, setPanel] = useState<Panel | 'pause' | 'leave' | 'journal' | null>(null)
   const [myChar, setMyChar] = useState<CharId | null>(() => savedChar()) // the body I chose; null = my role's own
@@ -130,8 +140,12 @@ export default function App() {
 
   useEffect(() => {
     if (!configured || dev) return
-    void onSignedOut(() => { setMe(null); setSolo(false) }) // the session ended elsewhere: back to the login
-    const boot = dummy ? api('me').then(setMe) : hasSession().then((yes) => (yes ? api('me').then(setMe) : undefined))
+    void onSignedOut(() => { goHomeRef.current(); setMe(null); setSolo(false) }) // the session ended elsewhere: stop the world, back to the login
+    const boot = dummy ? api('me').then(setMe) : hasSession().then((yes) => {
+      if (yes) return api('me').then(setMe)
+      // back from Google with a code but no session (opened in another browser, or the code was used): say so instead of a silent login screen
+      if (new URLSearchParams(location.search).has('code')) { history.replaceState(null, '', location.pathname); setNotice('Sign-in did not finish. Please try again.') }
+    })
     // an unreachable backend can stall auth for a long time; show the login anyway instead of an empty meadow
     const t = setTimeout(() => setBooting(false), 6000)
     boot.catch(() => setAutoOn(false)).finally(() => { clearTimeout(t); setBooting(false) })
@@ -141,8 +155,8 @@ export default function App() {
     const w = me.world!, mine = w.members.find((m) => m.userId === me.user.id)!, other = w.members.find((m) => m.userId !== me.user.id) ?? null
     g.mySlot = w.myRole === 'gf' ? 1 : 0
     const url = dev ? new URLSearchParams(location.search).get('char') : null
-    g.equip(isCharId(url) ? url : savedChar() ?? defaultChar(w.myRole!))
     const s = mine.state
+    g.equip(isCharId(url) ? url : me.user.cid ?? s?.cid ?? savedChar(me.user.id) ?? defaultChar(w.myRole!)) // the account's choice follows it to any device
     if (s) g.teleport(s.x, s.z, s.yaw, s.po === 'perch' ? 'stand' : s.po); else g.teleport(0, 0, 2.1)
     g.adventure.load(s, other?.state)
     const loop = dev || dummy, net = loop ? new LoopNet(mine, w.code, dev ? undefined : (st) => localSaveState(me.user.id, st)) : new Net(me), mp = new Multiplayer(g, net, dev ? null : other)
@@ -150,16 +164,18 @@ export default function App() {
     mp.onPartner = (m, st) => setPartner(m ? { name: m.display, status: st } : null)
     net.onStatus = (s, why) => { setLink(s); if (why === 'kicked') say('Soothe is open somewhere else, so this window has gone quiet.') }
     setPartner(other ? { name: other.display, status: loop ? 'offline' : other.status } : null)
-    g.mp = mp; setCoupled(true); try { localStorage.setItem('soothe-had-world', '1') } catch { /* private mode */ }
+    g.mp = mp; setCoupled(true); try { localStorage.setItem(`soothe-had-world:${me.user.id}`, '1') } catch { /* private mode */ }
   }
 
+  /** remember the body on this device and, when signed in, with the account */
+  const keepChar = (id: CharId, m: Me | null) => { saveChar(id, m?.user.id); if (m) rememberChar(id) }
   const begin = (m: Me | null, guest: CharId | 'momo' = 'momo') => {
     setStarted(true)
     const g = game.current!
     g.input.active = true
     sound.setScene('world')
     void goLandscape() // phones: fullscreen + sideways where the browser allows (Play is a tap, so it may)
-    if (m?.world?.myRole) { if (guest !== 'momo') { saveChar(guest); setMyChar(guest) } enter(g, m) } // the body picked on the home screen
+    if (m?.world?.myRole) { if (guest !== 'momo') { keepChar(guest, m); setMyChar(guest) } enter(g, m) } // the body picked on the home screen
     else if (guest !== 'momo') { // a guest can walk as either character (solo, no account)
       g.mySlot = charCard(guest).role === 'gf' ? 1 : 0
       if (charCard(guest).kind === 'proc') g.equip(guest)
@@ -170,7 +186,7 @@ export default function App() {
   useEffect(() => {
     if (!autoOn || started || !me || !ready || me.user.username === null) return
     setAutoOn(false)
-    if (!me.world) { if (localStorage.getItem('soothe-had-world')) { setLost(true); localStorage.removeItem('soothe-had-world') } return }
+    if (!me.world) { const k = `soothe-had-world:${me.user.id}`; if (localStorage.getItem(k)) { setLost(true); localStorage.removeItem(k) } return }
     if (!me.world.myRole) return // never picked a character: the home screen
     setRestoring(true)
     void loadAssets().catch((e) => console.warn('character models failed to load', e)).then(() => { if (game.current) begin(me) }).catch((e) => { console.warn('restore failed', e); say('Could not rejoin your world. Pick it up from the home screen.') }).finally(() => setRestoring(false))
@@ -182,7 +198,7 @@ export default function App() {
   const open = (p: typeof panel) => { setPanel(p); game.current?.input.hold(!!p) }
   const resume = () => open(null)
   /** wear a character: remembered for next time, and swapped at once when the world is running */
-  const equip = (id: CharId) => { saveChar(id); setMyChar(id); const g = game.current; if (state.current.started && g) { if (!g.mp) g.mySlot = charCard(id).role === 'gf' ? 1 : 0; g.equip(id) } }
+  const equip = (id: CharId) => { keepChar(id, me); setMyChar(id); const g = game.current; if (state.current.started && g) { if (!g.mp) g.mySlot = charCard(id).role === 'gf' ? 1 : 0; g.equip(id) } }
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && state.current.started && !panelRef.current && !document.pointerLockElement) open('pause') }
     addEventListener('keydown', k); return () => removeEventListener('keydown', k)
@@ -194,8 +210,10 @@ export default function App() {
     if (document.fullscreenElement) void document.exitFullscreen?.().catch(() => {})
     clearTimeout(timer.current)
     state.current.started = false; setAutoOn(false)
-    setStarted(false); setCoupled(false); setPartner(null); setTogether(false); setLink('connecting'); setQuiet(false); setMsg(null); setBreath(null); setPanel(null)
+    setStarted(false); setCoupled(false); setPartner(null); setTogether(false); setPlaces(false); setLink('connecting'); setQuiet(false); setMsg(null); setBreath(null); setPanel(null)
   }
+  const goHomeRef = useRef(goHome); goHomeRef.current = goHome
+
   const mp = () => game.current?.mp
   /** photo mode: hide the interface, save one frame to the downloads folder, bring the interface back */
   const photo = async () => {
@@ -209,7 +227,11 @@ export default function App() {
       document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000)
       setFlash(true); setTimeout(() => setFlash(false), 350)
     }
-    if (blob) bumpProgress((s) => { s.count.photo++; return s })
+    if (blob) {
+      bumpProgress((s) => { s.count.photo++; return s })
+      const m = game.current?.mp, who = m?.remote ? m.name : null
+      void thumb(blob).then((img) => remember(who ? `A photo with ${who}.` : 'A quiet photo.', img ?? undefined))
+    }
     setShot(false); say(blob ? 'Saved to your downloads.' : "That one didn't come out. Try again?")
   }
   const photoRef = useRef(photo); photoRef.current = photo
@@ -269,15 +291,10 @@ export default function App() {
       )}
 
       <nav aria-label="Things to do" className={`nav-chips absolute inset-x-0 bottom-0 flex flex-wrap justify-end gap-2 pl-[148px] pr-3 transition-all duration-700 sm:justify-center sm:gap-2.5 sm:px-4 ${ui && !cr.on ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-6 opacity-0'}`} style={{ paddingBottom: 'max(1.1rem, env(safe-area-inset-bottom))' }}>
-        <button className="chip" onClick={act(() => game.current?.ctl.pond())}>Sit by the pond</button>
-        <button className="chip" onClick={act(() => game.current?.ctl.treeRest())}>Rest under a tree</button>
-        <button className="chip" onClick={act(() => game.current?.ctl.hilltop())}>Climb a hill</button>
-        <button className="chip" aria-pressed={breathing} onClick={act(() => (mp() ? mp()!.breathe() : game.current?.ctl.breathe()))}>{breathing ? 'Stop breathing' : 'Breathe together'}</button>
-        <button className="chip" onClick={act(() => game.current?.boatBoard())}>Row on the river</button>
-        <button className="chip" onClick={act(() => game.current?.toMountain())}>Lumen Ridge</button>
-        <button className="chip" onClick={act(() => game.current?.toHollow())}>Emerald Hollow</button>
-        {coupled && <button className="chip" aria-pressed={together} aria-expanded={together} onClick={() => setTogether(!together)}>Together</button>}
-        <button className="chip" aria-pressed={actOpen} onClick={() => setActOpen(!actOpen)}>Activities</button>
+        <button className="chip" aria-expanded={places} onClick={() => { setPlaces(!places); setActOpen(false); setTogether(false) }}>Places</button>
+        <button className="chip" aria-pressed={breathing} onClick={act(() => (mp() ? mp()!.breathe() : game.current?.ctl.breathe()))}>{breathing ? 'Stop breathing' : coupled ? 'Breathe together' : 'Breathe'}</button>
+        {coupled && <button className="chip" aria-expanded={together} onClick={() => { setTogether(!together); setActOpen(false); setPlaces(false) }}>Together</button>}
+        <button className="chip" aria-expanded={actOpen} onClick={() => { setActOpen(!actOpen); setTogether(false); setPlaces(false) }}>Activities</button>
         <button className="chip" onClick={() => { game.current?.ctl.cancel(); setQuiet(true); setMsg(null) }}>Just watch</button>
       </nav>
 
@@ -378,6 +395,14 @@ export default function App() {
         </div>
       )}
 
+      {ui && places && (
+        <div className="absolute bottom-20 left-1/2 z-20 grid w-[min(20rem,calc(100vw-1.5rem))] -translate-x-1/2 grid-cols-2 gap-1.5 rounded-[22px] bg-cream/90 p-2.5 shadow-[0_14px_36px_-14px_rgba(47,74,54,.6)] backdrop-blur [@media(max-height:500px)]:bottom-14 [@media(max-height:500px)]:grid-cols-3 [@media(max-height:500px)]:w-[min(30rem,calc(100vw-1.5rem))]" role="group" aria-label="Places">
+          {([['🪷', 'Sit by the pond', () => game.current?.ctl.pond()], ['🌳', 'Rest under a tree', () => game.current?.ctl.treeRest()], ['⛰️', 'Climb a hill', () => game.current?.ctl.hilltop()],
+            ['🛶', 'Row on the river', () => game.current?.boatBoard()], ['🏔️', 'Lumen Ridge', () => game.current?.toMountain()], ['🌿', 'Emerald Hollow', () => game.current?.toHollow()]] as const).map(([icon, label, fn]) => (
+            <button key={label} className="tile" onClick={() => { setQuiet(false); setPlaces(false); fn() }}><span aria-hidden className="w-6 shrink-0 text-center text-lg leading-none">{icon}</span><span>{label}</span></button>
+          ))}
+        </div>
+      )}
       {ui && actOpen && av && game.current && <ActivityMenu v={av} g={game.current} pupNear={pup.near} folk={av.folk} inside={av.inside} onClose={() => setActOpen(false)} />}
       {ui && av && av.fish !== 'idle' && !actOpen && <div className="absolute left-1/2 top-[24%] -translate-x-1/2"><button className="chip" onClick={() => game.current?.fish()}>{av.fish === 'bite' ? '🎣 Reel in now!' : '🎣 Reel in'}</button></div>}
       {ui && av && av.fire && av.fireNear && !actOpen && <div className="absolute bottom-[34%] left-1/2 -translate-x-1/2"><button className="chip" disabled={av.toasting} onClick={() => game.current?.toast()}>🍡 {av.toasting ? 'Toasting…' : 'Toast a marshmallow'}</button></div>}

@@ -13,10 +13,15 @@ import { Picnic } from './picnic'
 import { SKY_KINDS, WEATHERS, getSettings, setSettings, type SkyKind, type Weather } from '../settings'
 import { sound } from '../audio/sound'
 import { towSpot } from './adventure'
+import { remember } from '../progress'
 
 const DELAY = 110 // ms: render the partner slightly in the past so there are always two samples to blend
 const MAX_EXTRAP = 250
-const WEATHER_NOTE: Record<Weather, string> = { clear: 'cleared the sky', rain: 'brought a gentle rain', snow: 'made it snow', mist: 'let the mist roll in' }
+const MOMENTS: Record<string, string> = {
+  hug: 'A warm hug with {n}.', smooch: 'A kiss with {n}.', slowdance: 'A slow dance with {n}.', stars: 'Looking up at the stars with {n}.',
+  sunset: 'Watching the sunset with {n}.', picnic: 'A picnic with {n}.', flower: 'A flower between you and {n}.', campfire: 'A campfire with {n}.',
+}
+const WEATHER_NOTE: Record<Weather, string> = { clear: 'cleared the sky', rain: 'brought a gentle rain', snow: 'made it snow', mist: 'let the mist roll in', storm: 'called up a thunderstorm' }
 const angDiff = (a: number, b: number) => Math.atan2(Math.sin(b - a), Math.cos(b - a))
 
 function labelSprite(text: string) {
@@ -34,6 +39,7 @@ function labelSprite(text: string) {
 /** The partner's body: network snapshots in, a smooth, animated character out. */
 export class RemotePlayer {
   rig!: Rig
+  private lastFoot = -1
   member: Member
   status: Presence
   pos = new THREE.Vector3(); yaw = 0
@@ -147,7 +153,7 @@ export class RemotePlayer {
         this.pos.set(a.x + (c.x - a.x) * k, a.y + (c.y - a.y) * k, a.z + (c.z - a.z) * k); this.yaw = a.yaw + angDiff(a.yaw, c.yaw) * k
         this.flNow = k < 0.5 ? a.fl : c.fl
       } else if (b.length > 1) {
-        const p = b[b.length - 2], d = Math.max(1, c.t - p.t), over = Math.min(MAX_EXTRAP, rt - c.t) / d
+        const p = b[b.length - 2], d = Math.max(1000 / 15, c.t - p.t), over = Math.min(MAX_EXTRAP, rt - c.t) / d // d never below the send interval: bunched packets would fling them forward
         this.pos.set(c.x + (c.x - p.x) * over, c.y + (c.y - p.y) * over, c.z + (c.z - p.z) * over); this.yaw = c.yaw; this.flNow = c.fl
       }
     }
@@ -196,7 +202,7 @@ export class RemotePlayer {
       const p0 = this.phase
       this.phase += gait(Math.min(sp, 6), this.rig.legLen, this.walkW * run).rate * dt
       const a = Math.floor(p0 / Math.PI), b = Math.floor(this.phase / Math.PI)
-      if (a !== b && this.walkW > 0.4 && this.status === 'online') { const d = Math.hypot(this.pos.x - this.game.ctl.pos.x, this.pos.z - this.game.ctl.pos.z); sound.step(depth > 0.04 ? 'water' : 'grass', Math.abs(b) & 1, run, d) }
+      if (a !== b && this.walkW > 0.4 && this.status === 'online' && this.rig.footfall === undefined) { const d = Math.hypot(this.pos.x - this.game.ctl.pos.x, this.pos.z - this.game.ctl.pos.z); sound.step(depth > 0.04 ? 'water' : 'grass', Math.abs(b) & 1, run, d) }
     }
     const yawRate = angDiff(this.prevYaw, this.yaw) / Math.max(dt, 1e-4); this.prevYaw = this.yaw
     this.turnLean += (THREE.MathUtils.clamp(-yawRate * 0.02, -0.12, 0.12) * Math.min(1, sp) - this.turnLean) * (1 - Math.exp(-dt * 8))
@@ -215,7 +221,7 @@ export class RemotePlayer {
     this.blink.update(dt)
 
     this.rig.root.rotation.order = 'YXZ'; this.rig.root.position.copy(this.pos); this.rig.root.rotation.y = this.yaw; this.rig.root.rotation.x = this.tilt
-    hipPivot(this.rig.root, this.rig.height * 0.52, this.flyW * this.tilt, this.yaw)
+    hipPivot(this.rig.root, this.rig.height * 0.52, this.flyW > 0 ? this.tilt : 0, this.yaw)
     const fr: AvatarFrame = {
       p: this.pose, walkW: this.walkW, phase: this.phase, run: this.walkW * run, speed: flying ? 0 : this.gs, swim: this.swimW, swimCycle: this.swimCycle, swimSpeed: this.swimSpeed, t: this.t, blink: this.blink.value,
       idleBreath: Math.sin(this.t * (this.breath > 0 ? 0.6 : 1.7)) * 0.5 + 0.5,
@@ -224,6 +230,8 @@ export class RemotePlayer {
     }
     this.game.adventure?.remoteFrame(this, fr)
     this.rig.apply(fr)
+    const ff = this.rig.footfall // a clip-driven body: steps follow its own feet
+    if (ff !== undefined && ff !== this.lastFoot) { if (this.lastFoot >= 0 && this.walkW > 0.4 && this.status === 'online') sound.step(waterDepth(this.pos.x, this.pos.z) > 0.04 ? 'water' : 'grass', ff & 1, this.tgt.run, Math.hypot(this.pos.x - this.game.ctl.pos.x, this.pos.z - this.game.ctl.pos.z)); this.lastFoot = ff }
     this.label.position.set(this.pos.x, this.rig.headWorld.y + 0.38, this.pos.z); this.label.visible = this.rig.root.visible
   }
 
@@ -238,21 +246,24 @@ export class Multiplayer {
   private sendAcc = 0; private lastKey = ''
 
   private game: Game; readonly net: NetLike
+  private origHeart: Game['ctl']['ev']['heart']
   constructor(game: Game, net: NetLike, partner: Member | null) {
     this.game = game; this.net = net
     if (partner) this.remote = new RemotePlayer(game, partner)
     net.onMsg = (m) => this.onMsg(m)
-    const ev = game.ctl.ev, orig = ev.heart // every heart you make, by tap, hug or button, floats up for them too
+    const ev = game.ctl.ev, orig = this.origHeart = ev.heart // every heart you make, by tap, hug or button, floats up for them too
     ev.heart = (p) => { orig?.(p); this.emit('heart') }
   }
 
+  /** answering a hug or a kiss must not pull you off a seat, out of the sky or off the wall */
+  private free() { const c = this.game.ctl; return !c.seat && !c.flying && !this.game.adventure?.mode }
   get status(): Presence { return this.remote?.status ?? 'offline' }
   get name() { return this.remote?.member.display ?? 'Your person' }
 
   onMsg(m: ServerMsg) {
     switch (m.t) {
-      case 'welcome': // (re)connected: resync everything about the partner
-        if (m.partner) { if (this.remote) { this.remote.setMember(m.partner); if (m.partner.state) this.remote.push(m.partner.state) } else this.remote = new RemotePlayer(this.game, m.partner); this.remote.setStatus(m.partner.status) }
+      case 'welcome': // (re)connected: resync everything about the partner (their saved spot only if they are not live: their own stream is fresher)
+        if (m.partner) { if (this.remote) { this.remote.setMember(m.partner); if (m.partner.state && m.partner.status !== 'online') this.remote.push(m.partner.state) } else this.remote = new RemotePlayer(this.game, m.partner); this.remote.setStatus(m.partner.status) }
         this.onPartner?.(this.remote?.member ?? null, this.status)
         this.lastKey = ''; break
       case 'presence':
@@ -261,7 +272,7 @@ export class Multiplayer {
         this.remote.setStatus(m.status)
         if (m.status === 'online' && m.state) this.remote.push(m.state)
         this.onPartner?.(this.remote.member, m.status)
-        if (m.status === 'online') this.onNote?.(`${this.name} is here`)
+        if (m.status === 'online') { this.onNote?.(`${this.name} is here`); this.lastKey = '' } // send at once so they see you straight away
         break
       case 'partner': if (this.remote) this.remote.setMember(m.partner); else this.remote = new RemotePlayer(this.game, m.partner); this.onPartner?.(m.partner, this.status); break
       case 's': this.remote?.push(m.s); if (m.s.pt) this.game.paapie.receive(m.s, performance.now() / 1000); break
@@ -270,13 +281,18 @@ export class Multiplayer {
   }
 
   private onEvent(n: string, d: { x?: number; z?: number }) {
+    this.moment(n)
     const r = this.remote; if (!r) return
     const hp = new THREE.Vector3(r.pos.x, r.rig.headWorld.y + 0.4, r.pos.z)
     if (n === 'heart') this.game.spawnHeart(hp)
     else if (n === 'wave') this.onNote?.(`${this.name} waves at you`)
-    else if (n === 'hug') { this.game.spawnHeart(hp); if (Math.hypot(this.game.ctl.pos.x - r.pos.x, this.game.ctl.pos.z - r.pos.z) < 7) this.game.ctl.hugBack(d.x ?? r.pos.x, d.z ?? r.pos.z); this.onNote?.(`${this.name} gave you a hug`) }
+    else if (n === 'hug') { this.game.spawnHeart(hp); if (Math.hypot(this.game.ctl.pos.x - r.pos.x, this.game.ctl.pos.z - r.pos.z) < 7 && this.free()) this.game.ctl.hugBack(d.x ?? r.pos.x, d.z ?? r.pos.z); this.onNote?.(`${this.name} gave you a hug`) }
+    else if (n === 'slowdance') {
+      if (Math.hypot(this.game.ctl.pos.x - r.pos.x, this.game.ctl.pos.z - r.pos.z) < 2.5 && this.free()) this.game.ctl.slowDanceBack(r.pos.x, r.pos.z)
+      this.onNote?.(`${this.name} is dancing with you`)
+    }
     else if (n === 'smooch') { // they leaned in for a kiss: turn to them and kiss back if close
-      if (Math.hypot(this.game.ctl.pos.x - r.pos.x, this.game.ctl.pos.z - r.pos.z) < 2.5) this.game.ctl.smoochBack(r.pos.x, r.pos.z)
+      if (Math.hypot(this.game.ctl.pos.x - r.pos.x, this.game.ctl.pos.z - r.pos.z) < 2.5 && this.free()) this.game.ctl.smoochBack(r.pos.x, r.pos.z)
       this.game.spawnHeart(hp); this.onNote?.(`${this.name} kissed you`)
     }
     else if (n === 'breathe') { this.game.ctl.startBreath(); this.onNote?.(`Breathing with ${this.name}`) }
@@ -299,7 +315,7 @@ export class Multiplayer {
       setTimeout(() => { this.game.flyFlower(from, this.ownHead()); this.game.ctl.delight() }, 800)
       this.onNote?.(`${this.name} gave you a flower`)
     }
-    else if (n === 'boost' || n === 'rope' || n === 'photo') this.game.adventure?.onEvent(n, d)
+    else if (n === 'boost' || n === 'rope' || n === 'photo' || n === 'letgo') this.game.adventure?.onEvent(n, d)
     else if (n === 'bell') { if (Math.hypot(this.game.ctl.pos.x - r.pos.x, this.game.ctl.pos.z - r.pos.z) < 40) sound.chime('bell') }
     else if (n === 'horn') { const far = Math.hypot(this.game.camera.position.x - r.pos.x, this.game.camera.position.z - r.pos.z); sound.horn(Math.max(0.15, 1 - far / 90)) }
     else if (n === 'snooze') this.game.paapie.snooze()
@@ -321,34 +337,45 @@ export class Multiplayer {
   sendNow() { this.lastKey = '' }
   /** the partner picked this sky: show it, and do not send it back to them */
   private skyFrom(sky: SkyKind, weather: Weather) { this.game.netSky = `${sky}|${weather}`; setSettings({ sky, weather }) }
-  emit(n: string, d: Record<string, number> = {}) { this.net.send({ t: 'e', n, d }) }
+  emit(n: string, d: Record<string, number> = {}) { this.net.send({ t: 'e', n, d }); this.moment(n) }
+  /** shared moments go into the journal on both screens: the sender's emit and the receiver's onEvent see the same event */
+  private moment(n: string) { const m = MOMENTS[n]; if (m && this.status === 'online') remember(m.replace('{n}', this.name)) }
 
   /** called every frame by the game */
   update(dt: number) {
     this.remote?.update(dt)
-    if (this.net.status !== 'online') return // never overwrite the saved position before the server has said hello
+    // never overwrite the saved position before the server has said hello, nor after another window took over; while reconnecting
+    // the position is still handed to Net, which keeps saving it over HTTP
+    if (this.net.status === 'connecting' || this.net.status === 'offline') return
     const c = this.game.ctl
     this.sendAcc += dt
     const sg = c.onSwing ? c.seat!.slot + 1 : 0, bt = c.inBoat ? c.seat!.slot + 1 : 0, b = this.game.boat, ct = c.inCar ? c.seat!.slot + 1 : 0, car = this.game.car, yt = c.onBike ? c.seat!.slot + 1 : 0
     const key = `${sg}|${bt}|${ct}|${yt}|${this.game.adventure?.mode ?? 0}|${this.game.adventure?.hh ? 1 : 0}|${this.game.adventure?.dg ? 1 : 0}|${this.game.adventure?.ac ?? 0}|${c.flying ? 1 : 0}|${c.posture}|${c.emote?.n ?? ''}|${c.emoteSeq}|${c.breathing ? 1 : 0}`
-    if (this.sendAcc >= 1 / 15 || key !== this.lastKey) { // 15 Hz, plus instantly on any posture/emote change
-      this.sendAcc = 0; this.lastKey = key
-      this.net.send({ t: 's', s: { x: c.pos.x, y: c.pos.y, z: c.pos.z, yaw: c.yaw, sp: c.speed, run: c.run, po: c.posture, em: c.emote?.n ?? null, ed: c.emote?.d ?? 0, ei: c.emoteSeq, br: c.breathing ? 1 : 0, sg, sa: sg ? c.swing!.angle : 0, sv: sg ? c.swing!.vel : 0, bt, bp: b.p, bv: b.v, bd: b.dir, bl: b.lat, fl: c.flying ? 1 : 0, ...(this.game.charId ? { cid: this.game.charId } : {}), ...this.carFields(ct, car), ...this.bikeFields(yt), ...(this.game.hollow.mask ? { jc: this.game.hollow.mask } : {}), ...this.game.adventure?.payload(), ...this.game.paapie.payload(performance.now() / 1000) } })
+    // 15 Hz while anything moves, 2 Hz while you stand still, 1 Hz with nobody to see it; instantly on any posture/emote change.
+    // (Supabase's free tier counts messages, and a couple resting by the pond needs almost none.)
+    const now = performance.now() / 1000, pup = this.game.paapie.payload(now), sent = this.sent
+    const moving = !!pup || !!c.seat || c.flying || Math.abs(c.pos.x - sent.x) + Math.abs(c.pos.y - sent.y) + Math.abs(c.pos.z - sent.z) > 0.01 || Math.abs(angDiff(c.yaw, sent.yaw)) > 0.01
+    const every = this.status !== 'online' ? 1 : moving ? 1 / 15 : 0.5
+    if (this.sendAcc >= every || key !== this.lastKey) {
+      this.sendAcc = 0; this.lastKey = key; sent.x = c.pos.x; sent.y = c.pos.y; sent.z = c.pos.z; sent.yaw = c.yaw
+      this.net.send({ t: 's', s: { x: c.pos.x, y: c.pos.y, z: c.pos.z, yaw: Math.atan2(Math.sin(c.yaw), Math.cos(c.yaw)), sp: c.speed, run: c.run, po: c.posture, em: c.emote?.n ?? null, ed: c.emote?.d ?? 0, ei: c.emoteSeq, br: c.breathing ? 1 : 0, sg, sa: sg ? c.swing!.angle : 0, sv: sg ? c.swing!.vel : 0, bt, bp: b.p, bv: b.v, bd: b.dir, bl: b.lat, fl: c.flying ? 1 : 0, ...(this.game.charId ? { cid: this.game.charId } : {}), ...this.carFields(ct, car), ...this.bikeFields(yt), ...(this.game.hollow.mask ? { jc: this.game.hollow.mask } : {}), ...this.game.adventure?.payload(), ...pup } })
     }
   }
 
-  private carTick = 0
+  /** a parked car or bike is repeated once a second, so a partner who just arrived sees where it is */
+  private tick(k: 'carAt' | 'bikeAt') { const t = performance.now(); if (t - this[k] < 1000) return false; this[k] = t; return true }
+  private carAt = 0; private sent = { x: 0, y: 0, z: 0, yaw: 0 }
   /** the tandem, like the car: only from whoever runs it, every message while pedalling, once a second parked */
-  private bikeTick = 0
+  private bikeAt = 0
   private bikeFields(yt: number) {
     const k = this.game.bike
-    if (this.game.bikeOwner !== 'me' || !(this.game.pedaling || this.bikeTick++ % 15 === 0)) return yt ? { yt } : {}
+    if (this.game.bikeOwner !== 'me' || !(this.game.pedaling || this.tick('bikeAt'))) return yt ? { yt } : {}
     return { ...(yt ? { yt } : {}), yx: k.x, yz: k.z, yw: k.yaw, yv: k.v, ys: k.steer }
   }
   /** the car goes out only from whoever runs it: every message while it is being driven, once a second while it is parked */
   private carFields(ct: number, car: Game['car']) {
     if (this.game.carOwner !== 'me') return ct ? { ct } : {}
-    if (!(this.game.driving || this.carTick++ % 15 === 0)) return ct ? { ct } : {}
+    if (!(this.game.driving || this.tick('carAt'))) return ct ? { ct } : {}
     return { ct, cx: car.x, cz: car.z, cw: car.yaw, cv: car.v, cs: car.steer, cb: car.brake > 0.5 ? 1 : 0 }
   }
 
@@ -356,6 +383,12 @@ export class Multiplayer {
   private partnerPos() { const r = this.remote; return r ? r.pos : null }
   wave() { this.game.ctl.wave(); this.emit('wave') }
   dance() { this.game.ctl.dance() }
+  /** walk up and slow dance together; their screen turns them toward you and joins in when they are close */
+  slowDance() {
+    const p = this.partnerPos(); if (!p) return
+    if (this.status !== 'online') { this.onNote?.(`${this.name} isn't here right now. Maybe a little dance on your own?`); return this.dance() }
+    this.game.ctl.slowDanceTo(p.x, p.z, () => this.emit('slowdance', { x: this.game.ctl.pos.x, z: this.game.ctl.pos.z }))
+  }
   heart() { this.game.ctl.sendHeart() }
   hug() {
     const p = this.partnerPos(); if (!p) return
@@ -376,7 +409,16 @@ export class Multiplayer {
   breathe() { const c = this.game.ctl; const was = c.breathing; c.breathe(); if (!was) this.emit('breathe') }
   /** the sky is local, so the event only asks the other screen to pick the same one */
   sunset() { setSettings({ sky: 'sunset' }); this.game.ctl.sunset(SUN_YAW); this.emit('sunset') }
-  stargaze() { setSettings({ sky: 'night' }); this.game.ctl.stargaze(); this.game.lookUp(); this.emit('stars') }
+  /** night sky, then lie back; when they are near, lie down at their side (your own side by seat) so you look up together */
+  stargaze() {
+    setSettings({ sky: 'night' }); this.emit('stars')
+    const r = this.remote, c = this.game.ctl
+    if (r && r.status === 'online' && Math.hypot(r.pos.x - c.pos.x, r.pos.z - c.pos.z) < 25 && !c.seat) {
+      const side = this.game.mySlot ? 1 : -1, x = r.pos.x + Math.cos(r.yaw) * 0.85 * side, z = r.pos.z - Math.sin(r.yaw) * 0.85 * side
+      if (waterDepth(x, z) <= 0) { c.lieAt(x, z, r.yaw, 'So many of them. Take your time.'); this.game.lookUp(); return }
+    }
+    c.stargaze(); this.game.lookUp()
+  }
   private ownHead() { const c = this.game.ctl; return new THREE.Vector3(c.pos.x, c.pos.y + 2, c.pos.z) }
   kiss() {
     const r = this.remote, near = r && r.status === 'online' && Math.hypot(r.pos.x - this.game.ctl.pos.x, r.pos.z - this.game.ctl.pos.z) < 14
@@ -398,5 +440,5 @@ export class Multiplayer {
     const s = pk.seat(g.mySlot); c.picnicAt(s.x, s.z, s.yaw)
   }
 
-  dispose() { this.remote?.dispose(); this.net.close() }
+  dispose() { this.game.ctl.ev.heart = this.origHeart; this.net.onMsg = undefined; this.net.onStatus = undefined; this.remote?.dispose(); this.net.close() }
 }

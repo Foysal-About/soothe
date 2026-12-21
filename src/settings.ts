@@ -4,8 +4,8 @@ import { useSyncExternalStore } from 'react'
 export type Quality = 'auto' | 'low' | 'high'
 export type SkyKind = 'day' | 'sunset' | 'night'
 export const SKY_KINDS: SkyKind[] = ['day', 'sunset', 'night']
-export type Weather = 'clear' | 'rain' | 'snow' | 'mist'
-export const WEATHERS: Weather[] = ['clear', 'rain', 'snow', 'mist']
+export type Weather = 'clear' | 'rain' | 'snow' | 'mist' | 'storm'
+export const WEATHERS: Weather[] = ['clear', 'rain', 'snow', 'mist', 'storm'] // index is the wire value of the `weather` event: append only
 export interface Settings { quality: Quality; music: number; sound: number; look: number; sky: SkyKind; weather: Weather; cycle: boolean }
 
 export const DEFAULTS: Settings = { quality: 'auto', music: 1, sound: 1, look: 1, sky: 'day', weather: 'clear', cycle: false }

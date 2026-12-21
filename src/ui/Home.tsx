@@ -24,13 +24,13 @@ export function Home({ me, onMe, ready, error, onPlay, onAccount, onPanel }: Pro
   const w = me?.world ?? null
   const partner = w?.members.find((m) => m.userId !== me!.user.id) ?? null
   // a signed-in player picks any body; its card's role is the seat it takes (Him and Pip: bf, Her and Prom: gf), Momo walks alone outside the room
-  const [pick, setPick] = useState<'momo' | CharId>(() => { const r = w?.myRole ?? (partner?.role === 'bf' ? 'gf' : 'bf'), s = savedChar(); return s && charCard(s).role === r ? s : r })
+  const [pick, setPick] = useState<'momo' | CharId>(() => { const r = w?.myRole ?? (partner?.role === 'bf' ? 'gf' : 'bf'), s = me?.user.cid ?? savedChar(me?.user.id); return s && charCard(s).role === r ? s : r })
   const role: Role | 'momo' = pick === 'momo' ? 'momo' : charCard(pick).role
   const [code, setCode] = useState(''); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false); const [copied, setCopied] = useState(false)
   const [gc, setGc] = useState<'momo' | CharId>('momo')
 
   // notice the partner joining or taking a role while this screen is open
-  useEffect(() => { if (!me) return; const id = setInterval(() => api('me').then(onMe).catch(() => {}), 3000); return () => clearInterval(id) }, [me?.user.id, onMe]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!me) return; let last = JSON.stringify(me); const id = setInterval(() => api('me').then((m) => { const j = JSON.stringify(m); if (j !== last) { last = j; onMe(m) } }).catch(() => {}), 3000); return () => clearInterval(id) }, [me?.user.id, onMe]) // eslint-disable-line react-hooks/exhaustive-deps
   // the partner took my character (or holds it in the room I just joined): move to the free one
   useEffect(() => { if (partner?.role && partner.role === role) setPick(role === 'bf' ? 'gf' : 'bf') }, [partner?.role, role])
 
@@ -38,7 +38,7 @@ export function Home({ me, onMe, ready, error, onPlay, onAccount, onPanel }: Pro
   const play = () => run(async () => {
     if (!me) return onPlay(null, gc)
     if (role === 'momo') return onPlay(null, 'momo') // Momo walks alone, outside the room
-    let m = me
+    let m = await api('me').catch(() => me) // fresh: the saved spot may have moved since this screen opened
     if (!m.world) m = await api('world/create', {})
     if (m.world!.myRole !== role) m = await api('world/role', { role, appearance: defaultLook(role) })
     onMe(m); onPlay(m, pick)

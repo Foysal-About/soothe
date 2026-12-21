@@ -5,6 +5,7 @@ import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js'
 import type { Look, Role } from '../character/rig'
 import { localApi, localSignOut } from './local'
 import { cleanEvent, cleanState, type Me, type NetState, type Presence, type ServerMsg } from './state'
+import { isCharId, type CharId } from '../character/charIds'
 
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const anon = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
@@ -30,11 +31,15 @@ async function toMe(): Promise<Me> {
   const [{ data, error }, prof] = await Promise.all([sb.rpc('my_world'), sb.rpc('my_profile')])
   if (error) throw new Error(error.message)
   const w = data as RawWorld | null
-  // before migration 0006 there is no profile function: every account then counts as named
+  // before migration 0006 there is no profile function: every account then counts as named. Any other failure is a real error,
+  // or a network blip would let a new Google player skip choosing a username.
+  const missing = prof.error && (prof.error.code === 'PGRST202' || /my_profile/.test(prof.error.message))
+  if (prof.error && !missing) throw new Error(prof.error.message)
   const pr = prof.error ? null : prof.data as { username: string | null; display: string; avatar_url: string | null }
+  const cid = user.user_metadata?.cid
   const display = pr?.username || pr?.display || (user.user_metadata?.display as string) || (user.email ?? 'Friend').split('@')[0]
   return {
-    user: { id: user.id, name: user.email ?? '', display, username: pr ? pr.username : display, avatar: pr?.avatar_url ?? null },
+    user: { id: user.id, name: user.email ?? '', display, username: pr ? pr.username : display, avatar: pr?.avatar_url ?? null, cid: isCharId(cid) ? cid : null },
     world: w && { id: w.id, code: w.code, myRole: w.my_role, members: w.members.map((m) => ({
       userId: m.user_id, display: m.display, role: m.role, appearance: m.appearance, status: 'offline' as Presence, state: cleanState(m.last_state),
     })) },
@@ -98,6 +103,8 @@ export function oauthError(): string {
   history.replaceState(null, '', location.pathname)
   return code === 'access_denied' || /denied|cancel/i.test(desc) ? 'Sign-in was cancelled. Whenever you are ready.' : `Google sign-in did not work${desc ? `: ${desc.replace(/\+/g, ' ')}` : '.'} Please try again.`
 }
+/** keep the chosen body with the account (auth user metadata, no table), so another device starts as the same character */
+export function rememberChar(cid: CharId) { if (!dummy && configured) void supa().then((sb) => sb.auth.updateUser({ data: { cid } })).catch(() => {}) }
 /** tell the app when the session ends elsewhere (expired, signed out in another tab) */
 export async function onSignedOut(f: () => void) { if (!dummy) (await supa()).auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') f() }) }
 export const signOut = async () => { if (dummy) return localSignOut(); await (await supa()).auth.signOut() }
@@ -120,27 +127,34 @@ export class Net {
   private partnerHere = false; private partnerShown: Presence = 'offline'
   private grace = 0; private saveTimer = 0
   private latest: NetState | null = null; private dirty = false; private closed = false
+  private tab = Math.random().toString(36).slice(2); private at = 0 // this window, and when it joined: a newer window of the same account wins
 
   constructor(me: Me) {
     this.me = me
     const w = me.world!
     this.partnerId = w.members.find((m) => m.userId !== me.user.id)?.userId ?? null
-    void supa().then((sb) => { if (!this.closed) this.open(sb, w.id) })
+    void supa().then((sb) => { if (!this.closed) void this.open(sb, w.id) })
     this.saveTimer = window.setInterval(() => void this.flush(), SAVE_MS)
     addEventListener('pagehide', this.onHide); document.addEventListener('visibilitychange', this.onHide)
   }
 
-  private open(sb: SupabaseClient, worldId: string) {
+  private async open(sb: SupabaseClient, worldId: string) {
     const me = this.me
     this.sb = sb
-    this.ch = sb.channel(`world:${worldId}`, { config: { private: true, broadcast: { self: false }, presence: { key: me.user.id } } })
+    // a channel with this topic may still be leaving (Home, then Play again): supabase-js would hand it back already subscribed
+    for (const c of sb.getChannels()) if (c.topic === `realtime:world:${worldId}`) await sb.removeChannel(c)
+    if (this.closed) return
+    const ch: RealtimeChannel = this.ch = sb.channel(`world:${worldId}`, { config: { private: true, broadcast: { self: false }, presence: { key: me.user.id } } })
       .on('broadcast', { event: 's' }, ({ payload }) => { const s = cleanState(payload); if (s) this.onMsg?.({ t: 's', s }) })
       .on('broadcast', { event: 'e' }, ({ payload }) => { const e = cleanEvent(payload); if (e) this.onMsg?.(e) })
       .on('presence', { event: 'sync' }, () => void this.sync())
       .subscribe((st) => {
         if (this.closed) return
+        if (this.closed || this.ch !== ch) return
         if (st === 'SUBSCRIBED') void this.joined()
         else if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT' || st === 'CLOSED') this.set(this.status === 'connecting' ? 'connecting' : 'reconnecting')
+        // errors and timeouts rejoin by themselves; a closed channel (say the token expired while the tab slept) never does, so open a new one
+        if (st === 'CLOSED') setTimeout(() => { if (!this.closed && this.ch === ch) void this.open(sb, worldId) }, 2000)
       })
   }
 
@@ -149,7 +163,8 @@ export class Net {
 
   // joined, sync and send only run once the channel is open (after SUBSCRIBED), so this.ch is set there
   private async joined() {
-    await this.ch!.track({ at: Date.now() })
+    this.at = Date.now()
+    await this.ch!.track({ at: this.at, tab: this.tab })
     let fresh = this.me
     try { fresh = await toMe(); this.me = fresh } catch { /* keep what we had */ }
     const w = fresh.world!
@@ -163,6 +178,9 @@ export class Net {
 
   private async sync() {
     if (this.closed) return
+    // the same account opened in a newer window or device: that one takes over, this one goes quiet (no sending, no saving)
+    const mine = (this.ch!.presenceState()[this.me.user.id] ?? []) as unknown as { at?: number; tab?: string }[]
+    if (this.at && mine.some((p) => p.tab && p.tab !== this.tab && (p.at ?? 0) > this.at)) { this.set('offline', 'kicked'); this.close(false); return }
     const here = !!this.partnerId && this.partnerId in this.ch!.presenceState()
     if (!this.partnerId || (here && !this.me.world!.members.find((m) => m.userId === this.partnerId)?.role)) { // partner just arrived or chose a role: refresh who they are
       try { this.me = await toMe(); const p = this.me.world!.members.find((m) => m.userId !== this.me.user.id); if (p) { this.partnerId = p.userId; this.onMsg?.({ t: 'partner', partner: { ...p, status: here ? 'online' : 'offline' } }) } } catch { /* next sync retries */ }
@@ -178,8 +196,10 @@ export class Net {
   }
 
   send(m: { t: string; s?: NetState; n?: string; d?: unknown }) {
+    if (this.closed) return
+    if (m.t === 's' && m.s) { this.latest = m.s; this.dirty = true } // saved over HTTP every few seconds, even while the channel is down
     const ch = this.ch; if (this.status !== 'online' || !ch) return
-    if (m.t === 's' && m.s) { this.latest = m.s; this.dirty = true; void ch.send({ type: 'broadcast', event: 's', payload: m.s }) }
+    if (m.t === 's' && m.s) void ch.send({ type: 'broadcast', event: 's', payload: m.s })
     else if (m.t === 'e') void ch.send({ type: 'broadcast', event: 'e', payload: { n: m.n, d: m.d } })
   }
 
@@ -191,10 +211,12 @@ export class Net {
     await this.sb?.rpc('save_state', { p_state: { x: s.x, y: s.y, z: s.z, yaw: s.yaw, po: s.po, kb: s.kb ?? 0 } })
   }
 
-  close() {
-    this.closed = true
+  /** save once more (unless another window took over) and leave the channel */
+  close(save = true) {
+    if (save) void this.flush()
+    this.closed = true; this.status = 'offline'
     clearInterval(this.saveTimer); clearTimeout(this.grace)
     removeEventListener('pagehide', this.onHide); document.removeEventListener('visibilitychange', this.onHide)
-    void this.flush().finally(() => { if (this.ch) void this.sb?.removeChannel(this.ch) })
+    if (this.ch) void this.sb?.removeChannel(this.ch)
   }
 }

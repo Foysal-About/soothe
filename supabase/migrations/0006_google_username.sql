@@ -13,7 +13,9 @@ alter table public.profiles add constraint profiles_username_shape check (userna
 update public.profiles p set username = lower(p.display)
 from auth.users u
 where u.id = p.id and p.username is null and u.email like '%@%players.soothe.app' and lower(p.display) ~ '^[a-z0-9_.-]{3,20}$'
-  and not exists (select 1 from public.profiles q where q.username = lower(p.display));
+  and not exists (select 1 from public.profiles q where q.username = lower(p.display))
+  -- two old accounts with one name (prom@players and prom@free.players): neither is picked, both choose on the username screen
+  and (select count(*) from public.profiles q where lower(q.display) = lower(p.display)) = 1;
 
 -- a Google sign-up brings its name and picture; the username is chosen later, once
 create or replace function public.handle_new_user() returns trigger
