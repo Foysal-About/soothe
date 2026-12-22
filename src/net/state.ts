@@ -7,6 +7,8 @@ export type Presence = 'connecting' | 'online' | 'reconnecting' | 'offline'
 export interface NetState { x: number; y: number; z: number; yaw: number; sp: number; run: number; po: 'stand' | 'crouch' | 'sit' | 'lie' | 'perch'; em: string | null; ed: number; ei: number; br: number; sg: number; sa: number; sv: number; bt: number; bp: number; bv: number; bd: number
   /** Paapie, sent only by whichever screen runs it, and only when it changed: present, x, z, yaw, activity, following */
   pt?: number; px?: number; pz?: number; py?: number; pa?: number; pf?: number
+  /** the hollow's night ghost, from the screen that runs it: state (0 hidden, 1 wander, 2 chase, 3 boo), x, z, the slot it is after */
+  gs?: number; gx?: number; gz?: number; gt?: number
   /** flying (1) or on the ground (0); the altitude rides in `y`, so older builds simply see a body in the air */
   fl?: number
   /** which body they play (bf, gf, cb, cg); absent = the one their role starts with */
@@ -19,6 +21,8 @@ export interface NetState { x: number; y: number; z: number; yaw: number; sp: nu
   yt?: number; yx?: number; yz?: number; yw?: number; yv?: number; ys?: number
   /** Heart Peak (retired, ignored): kept so older saved states still pass */
   kb?: number; ke?: number
+  /** sky (SKY_KINDS index), weather (WEATHERS index), day cycle on, and the sky change counter: the higher counter wins */
+  sk?: number; wx?: number; cy?: number; sn?: number
   /** when it was saved (seconds since 1970): set by the server or the dummy backend, so the newer of two saved states wins */
   at?: number
   /** Lumen Ridge: what I am doing on the mountain (0 none, 1 climb, 2 rope, 3 holding the rope, 4 giving a boost, 5 pull-up), how far along the wall or rope, offering a hand,
@@ -61,6 +65,8 @@ export function cleanState(s: unknown): NetState | null {
     ...(typeof o.yx === 'number' && typeof o.yz === 'number' ? { yx: num(o.yx, -460, 460) ?? 0, yz: num(o.yz, -460, 460) ?? 0, yw: num(o.yw, -1e4, 1e4) ?? 0, yv: num(o.yv, -10, 10) ?? 0, ys: num(o.ys, -1, 1) ?? 0 } : {}),
     ...(typeof o.jc === 'number' ? { jc: Math.floor(num(o.jc, 0, 0x7fff) ?? 0) } : {}),
     ...(typeof o.ac === 'number' ? { am: Math.floor(num(o.am, 0, 5) ?? 0), aq: num(o.aq, 0, 8) ?? 0, hh: o.hh ? 1 : 0, ...(o.dg ? { dg: 1 } : {}), ac: Math.floor(num(o.ac, 0, 6) ?? 0), ...(o.rd ? { rd: 1 } : {}) } : {}),
+    ...(typeof o.gs === 'number' ? { gs: Math.floor(num(o.gs, 0, 3) ?? 0), gx: num(o.gx, -460, 460) ?? 0, gz: num(o.gz, -460, 460) ?? 0, gt: o.gt === 1 ? 1 : 0 } : {}),
+    ...(typeof o.sn === 'number' ? { sn: Math.floor(num(o.sn, 0, 1e9) ?? 0), sk: Math.floor(num(o.sk, 0, 7) ?? 0), wx: Math.floor(num(o.wx, 0, 15) ?? 0), cy: o.cy === 1 ? 1 : 0 } : {}),
     ...(typeof o.at === 'number' ? { at: num(o.at, 0, 1e11) ?? 0 } : {}),
     ...(typeof o.kb === 'number' ? { kb: Math.floor(num(o.kb, 0, 4095) ?? 0), ke: Math.floor(num(o.ke, 0, 1e6) ?? 0) } : {}),
     ...(typeof o.cx === 'number' && typeof o.cz === 'number' ? { cx: num(o.cx, -460, 460) ?? 0, cz: num(o.cz, -460, 460) ?? 0, cw: num(o.cw, -1e4, 1e4) ?? 0, cv: num(o.cv, -40, 40) ?? 0, cs: num(o.cs, -1, 1) ?? 0, cb: o.cb ? 1 : 0 } : {}),

@@ -291,7 +291,7 @@ export class Multiplayer {
         if (m.status === 'online') { this.onNote?.(`${this.name} is here`); this.lastKey = '' } // send at once so they see you straight away
         break
       case 'partner': if (this.remote) this.remote.setMember(m.partner); else this.remote = new RemotePlayer(this.game, m.partner); this.onPartner?.(m.partner, this.status); break
-      case 's': this.remote?.push(m.s); if (m.s.pt) this.game.paapie.receive(m.s, performance.now() / 1000); break
+      case 's': this.remote?.push(m.s); this.takeSky(m.s); this.game.ghost.receive(m.s); if (m.s.pt) this.game.paapie.receive(m.s, performance.now() / 1000); break
       case 'e': this.onEvent(m.n, m.d); break
     }
   }
@@ -359,7 +359,15 @@ export class Multiplayer {
   get remoteInBoat() { return !!this.remote?.inBoat }
   sendNow() { this.lastKey = '' }
   /** the partner picked this sky: show it, and do not send it back to them */
-  private skyFrom(sky: SkyKind, weather: Weather) { this.game.netSky = `${sky}|${weather}`; setSettings({ sky, weather }) }
+  private skyFrom(sky: SkyKind, weather: Weather, cycle = getSettings().cycle) { this.game.netSky = `${sky}|${weather}|${cycle}`; setSettings({ sky, weather, cycle }) }
+  /** the partner's sky rides in every state message: take it when their change is newer (a tie goes to bf), so a late join or a dropped event still matches */
+  private takeSky(s: NetState) {
+    const g = this.game; if (s.sn === undefined || s.sn < g.skySeq || (s.sn === g.skySeq && g.mySlot === 0)) return
+    g.skySeq = s.sn
+    const sky = SKY_KINDS[s.sk ?? 0] ?? 'day', weather = WEATHERS[s.wx ?? 0] ?? 'clear', cycle = s.cy === 1, cur = getSettings()
+    if (cur.sky !== sky || cur.weather !== weather || cur.cycle !== cycle) this.skyFrom(sky, weather, cycle)
+  }
+  private skyFields() { const s = getSettings(); return { sk: SKY_KINDS.indexOf(s.sky), wx: WEATHERS.indexOf(s.weather), cy: s.cycle ? 1 : 0, sn: this.game.skySeq } }
   emit(n: string, d: Record<string, number> = {}) { this.net.send({ t: 'e', n, d }); this.moment(n) }
   /** shared moments go into the journal on both screens: the sender's emit and the receiver's onEvent see the same event */
   private moment(n: string) { const m = MOMENTS[n]; if (m && this.status === 'online') remember(m.replace('{n}', this.name)) }
@@ -373,15 +381,15 @@ export class Multiplayer {
     const c = this.game.ctl
     this.sendAcc += dt
     const sg = c.onSwing ? c.seat!.slot + 1 : 0, bt = c.inBoat ? c.seat!.slot + 1 : 0, b = this.game.boat, ct = c.inCar ? c.seat!.slot + 1 : 0, car = this.game.car, yt = c.onBike ? c.seat!.slot + 1 : 0
-    const key = `${sg}|${bt}|${ct}|${yt}|${this.game.adventure?.mode ?? 0}|${this.game.adventure?.hh ? 1 : 0}|${this.game.adventure?.dg ? 1 : 0}|${this.game.adventure?.ac ?? 0}|${c.flying ? 1 : 0}|${c.posture}|${c.emote?.n ?? ''}|${c.emoteSeq}|${c.breathing ? 1 : 0}|${this.game.tether.on ? 1 : 0}|${this.game.tether.hopping ? 1 : 0}`
+    const key = `${sg}|${bt}|${ct}|${yt}|${this.game.adventure?.mode ?? 0}|${this.game.adventure?.hh ? 1 : 0}|${this.game.adventure?.dg ? 1 : 0}|${this.game.adventure?.ac ?? 0}|${c.flying ? 1 : 0}|${c.posture}|${c.emote?.n ?? ''}|${c.emoteSeq}|${c.breathing ? 1 : 0}|${this.game.tether.on ? 1 : 0}|${this.game.tether.hopping ? 1 : 0}|${this.game.skySeq}|${this.game.ghost.state}${this.game.ghost.target}`
     // 15 Hz while anything moves, 2 Hz while you stand still, 1 Hz with nobody to see it; instantly on any posture/emote change.
     // (Supabase's free tier counts messages, and a couple resting by the pond needs almost none.)
-    const now = performance.now() / 1000, pup = this.game.paapie.payload(now), sent = this.sent
-    const moving = !!pup || !!c.seat || c.flying || this.game.tether.on || Math.abs(c.pos.x - sent.x) + Math.abs(c.pos.y - sent.y) + Math.abs(c.pos.z - sent.z) > 0.01 || Math.abs(angDiff(c.yaw, sent.yaw)) > 0.01
+    const now = performance.now() / 1000, pup = this.game.paapie.payload(now), boo = this.game.ghost.payload(now), sent = this.sent
+    const moving = !!pup || !!boo || !!c.seat || c.flying || this.game.tether.on || Math.abs(c.pos.x - sent.x) + Math.abs(c.pos.y - sent.y) + Math.abs(c.pos.z - sent.z) > 0.01 || Math.abs(angDiff(c.yaw, sent.yaw)) > 0.01
     const every = this.status !== 'online' ? 1 : moving ? 1 / 15 : 0.5
     if (this.sendAcc >= every || key !== this.lastKey) {
       this.sendAcc = 0; this.lastKey = key; sent.x = c.pos.x; sent.y = c.pos.y; sent.z = c.pos.z; sent.yaw = c.yaw
-      this.net.send({ t: 's', s: { x: c.pos.x, y: c.pos.y, z: c.pos.z, yaw: Math.atan2(Math.sin(c.yaw), Math.cos(c.yaw)), sp: c.speed, run: c.run, po: c.posture, em: c.emote?.n ?? null, ed: c.emote?.d ?? 0, ei: c.emoteSeq, br: c.breathing ? 1 : 0, sg, sa: sg ? c.swing!.angle : 0, sv: sg ? c.swing!.vel : 0, bt, bp: b.p, bv: b.v, bd: b.dir, bl: b.lat, fl: c.flying || this.game.tether.hopping ? 1 : 0, ch: this.game.tether.on ? 1 : 0, ...(this.game.charId ? { cid: this.game.charId } : {}), ...this.carFields(ct, car), ...this.bikeFields(yt), ...(this.game.hollow.mask ? { jc: this.game.hollow.mask } : {}), ...this.game.adventure?.payload(), ...pup } })
+      this.net.send({ t: 's', s: { x: c.pos.x, y: c.pos.y, z: c.pos.z, yaw: Math.atan2(Math.sin(c.yaw), Math.cos(c.yaw)), sp: c.speed, run: c.run, po: c.posture, em: c.emote?.n ?? null, ed: c.emote?.d ?? 0, ei: c.emoteSeq, br: c.breathing ? 1 : 0, sg, sa: sg ? c.swing!.angle : 0, sv: sg ? c.swing!.vel : 0, bt, bp: b.p, bv: b.v, bd: b.dir, bl: b.lat, fl: c.flying || this.game.tether.hopping ? 1 : 0, ch: this.game.tether.on ? 1 : 0, ...(this.game.charId ? { cid: this.game.charId } : {}), ...this.carFields(ct, car), ...this.bikeFields(yt), ...(this.game.hollow.mask ? { jc: this.game.hollow.mask } : {}), ...this.game.adventure?.payload(), ...this.skyFields(), ...pup, ...boo } })
     }
   }
 

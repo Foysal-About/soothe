@@ -272,6 +272,20 @@ LAKES.push({ x: POOL.x, z: POOL.z, r: 11, ph: 1.3, level: hBase(POOL.x, POOL.z) 
 addBridge(POOL.x, POOL.z, Math.PI / 2, 34, 2.4, 'foot', 1.2)
 addWalk([[128, 4], [140, -2], [152, -8], [164, -4], [172, 6], [178, 20], [184, 30], [188, 32], [205, 32], [222, 32], [230, 26], [236, 14], [236, 0], [230, -12], [224, -22], [218, -28]])
 export const HOLLOW_TRAIL = WALKS[WALKS.length - 1]
+/** the deep trail: on from the first trail's end, south past the old ruins, up the east side and round the giant tree back to the pool */
+addWalk([[218, -28], [212, -50], [204, -76], [214, -104], [236, -118], [258, -98], [266, -62], [270, -24], [268, 14], [262, 52], [250, 86], [232, 112], [208, 120], [188, 100], [178, 74], [182, 50], [188, 32]])
+export const DEEP_TRAIL = WALKS[WALKS.length - 1]
+/** the jungle reaches across the whole east side: a wide arc between the old meadow and the edge of the world (the first hollow
+ *  inside it), about four times the first hollow's area. 0 outside, 1 deep in. Flower fields stay open as clearings. */
+export const JUNGLE = { r0: 142, r1: 292, a: 0.08, half: 0.74, box: { x0: 110, x1: 300, z0: -190, z1: 200 } }
+export function jungleK(x: number, z: number) {
+  if (x < JUNGLE.box.x0 || x > JUNGLE.box.x1 || z < JUNGLE.box.z0 || z > JUNGLE.box.z1) return 0
+  const r = Math.hypot(x, z), wob = fbm(x * 0.02 + 7, z * 0.02 + 3, 2) - 0.5
+  const da = Math.abs(Math.atan2(z, x) - JUNGLE.a) + wob * 0.12
+  const arc = smoothstep(JUNGLE.r0 - 4, JUNGLE.r0 + 12, r + wob * 14) * (1 - smoothstep(JUNGLE.r1 - 14, JUNGLE.r1, r + wob * 14)) * (1 - smoothstep(JUNGLE.half - 0.12, JUNGLE.half, da))
+  const first = 1 - smoothstep(HOLLOW.r * 0.5, HOLLOW.r * 1.05, Math.hypot(x - HOLLOW.x, z - HOLLOW.z))
+  return Math.max(arc, first) * (1 - fieldK(x, z))
+}
 const cellGrid = (polys: P2[][], reach: number, cell: number) => {
   const g = new Map<number, [number, number][]>()
   polys.forEach((pl, pi) => { for (let i = 0; i < pl.length - 1; i++) {
@@ -349,7 +363,7 @@ export function buildTerrain(seg: number) {
     if (wd > -1e5) { tmp.lerp(sand, 0.85 * (1 - smoothstep(wd + 0.04, wd + 0.3, y))); if (y < wd) tmp.lerp(mud, 0.8) }
     const pd = Math.min(pathDist(x, z), walkDist(x, z))
     tmp.lerp(path, (1 - smoothstep(0.9, 2.1, pd)) * 0.9)
-    const hk = 1 - smoothstep(HOLLOW.r * 0.5, HOLLOW.r * 1.05, Math.hypot(x - HOLLOW.x, z - HOLLOW.z))
+    const hk = jungleK(x, z)
     if (hk > 0) { tmp.lerp(jungle, hk * 0.62); tmp.lerp(dirt, (1 - smoothstep(0.8, 2.3, pd)) * Math.min(1, hk * 3)) } // deep jungle floor, a red-brown trail
     const mt = smoothstep(30, 62, y) + smoothstep(0.7, 1.3, sl)
     tmp.lerp(rock, Math.min(0.85, mt * 0.7)).lerp(peak, smoothstep(70, 110, y))

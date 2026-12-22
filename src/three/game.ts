@@ -8,7 +8,8 @@ import type { Multiplayer } from './multiplayer'
 import { Controller, type Events } from './controller'
 import { POSTURES } from '../character/pose'
 import { HORIZON, SUN_DIR, ZENITH, buildSky } from './sky'
-import { LAKES, POND, ROADS, RIVER_W, WORLD, buildTerrain, height, riverAt, waterDepth, waterLevel } from './terrain'
+import { LAKES, POND, ROADS, RIVER_W, WORLD, buildTerrain, height, jungleK, riverAt, waterDepth, waterLevel } from './terrain'
+import { Ghost } from './ghost'
 import { buildVegetation, windU, type Quality, type Solid } from './vegetation'
 import { buildWater } from './water'
 import { Swing } from './swing'
@@ -72,6 +73,9 @@ export class Game {
   readonly flock = new Flock()
   readonly picnic = new Picnic()
   hollow!: Hollow
+  /** the hollow's night ghost (one screen runs it, like Paapie) */
+  readonly ghost = new Ghost()
+  private shakeT = 0
   paapie!: Paapie
   readonly ball = new Ball()
   readonly village = new Village()
@@ -166,7 +170,14 @@ export class Game {
     this.atmo = new Atmosphere({ scene: this.scene, sun: this.sun, hemi: this.hemi, sky: this.sky, water: this.water, grass: this.veg.grassTint, fogBase: FOG, mood: (n) => { this.ambient.setMood(n); this.picnic.setNight(n); this.cottage?.setNight(n); this.nightK = n } }, mobile)
     this.atmo.snap(getSettings().sky, getSettings().weather); this.skyKey = `${getSettings().sky}|${getSettings().weather}`
     // the camera stays out of the leaves, the trunks and the swing's tree (all fixed, so gathered once)
-    this.hollow = new Hollow(q); this.scene.add(this.hollow.group)
+    this.hollow = new Hollow(q); this.scene.add(this.hollow.group); this.ghost.attach(this.scene)
+    { const say = (s: string) => { if (jungleK(this.ctl.pos.x, this.ctl.pos.z) > 0.2) this.ctl.ev.message?.(s) }, who = () => this.mp?.name ?? 'your person'
+      this.ghost.ev = {
+        appear: () => say('Something pale drifts between the trees…'),
+        chase: (slot) => say(slot === this.mySlot ? 'The ghost has seen you. Run!' : `The ghost is after ${who()}. Run!`),
+        boo: (slot) => { if (this.ghost.pos.distanceTo(this.ctl.pos) < 30) sound.boo(); if (slot === this.mySlot) this.scared(); else say(`Boo! The ghost caught ${who()}.`) },
+        lost: () => say('It lost you. Phew.'),
+      } }
     this.cam = new OrbitCamera(this.camera, { canopies: [...this.veg.canopies, ...this.swing.canopySpheres()], trunks: [...this.veg.solids, ...this.village.solids, ...this.hollow.solids, this.swing.solid] })
 
     this.ctl.yaw = this.ctl.faceYaw = 2.1
@@ -258,10 +269,12 @@ export class Game {
   /** place the player instantly (used to restore the saved position) */
   /** sky and weather are shared in a couple: a change made here is sent once, one that came from the partner (netSky) is not sent back */
   skyKey = ''; netSky = ''
+  /** counts sky changes (a Lamport clock: a change taken from the partner adopts theirs), so the newest choice wins on both screens */
+  skySeq = 0
   private shareSky(s: Settings) {
-    const key = `${s.sky}|${s.weather}`; if (key === this.skyKey) return
+    const key = `${s.sky}|${s.weather}|${s.cycle}`; if (key === this.skyKey) return
     this.skyKey = key
-    if (key !== this.netSky) this.mp?.emit('weather', { x: WEATHERS.indexOf(s.weather), z: SKY_KINDS.indexOf(s.sky) })
+    if (key !== this.netSky) { this.skySeq++; this.mp?.emit('weather', { x: WEATHERS.indexOf(s.weather), z: SKY_KINDS.indexOf(s.sky) }) }
   }
   /** wings on or off (the F key and the wing button) */
   toggleFlight() {
@@ -275,6 +288,14 @@ export class Game {
     import('./ridgeScene').then((m) => { if (!this.disposed) { const sc = m.buildRidgeScene(this); this.scene.add(sc.group); this.adventure.scene = sc } }).catch((e) => { this.ridgeLoading = false; console.warn('mountain failed to load', e) })
   }
   /** to base camp, from the Mountain chip */
+  /** the ghost reached me: a jolt, a startled hop away from it */
+  private scared() {
+    const c = this.ctl; this.shakeT = 0.7
+    c.ev.message?.('Boo! It got you. The ghost giggles and fades away.')
+    if (c.seat || c.flying || c.held) return
+    const dx = c.pos.x - this.ghost.pos.x, dz = c.pos.z - this.ghost.pos.z, d = Math.hypot(dx, dz) || 1
+    c.jump(); c.nudge((dx / d) * 1.2, (dz / d) * 1.2); this.mp?.sendNow()
+  }
   /** to the jungle trailhead, from the Emerald Hollow chip */
   actView(): ActView { return this.acts.view(this.ctl.pos, this.ctl.faceYaw, this.cottage.inside) }
   fish() { if (!this.ctl.seat && !this.ctl.flying) this.acts.cast(this.ctl.pos, this.ctl.faceYaw) }
@@ -635,6 +656,7 @@ export class Game {
     this.cam.indoor = this.cottage.inside && !this.ctl.flyW ? 1 : 0
     this.cam.jumping = this.ctl.air && !this.ctl.flying
     this.cam.update(dt, this.ctl.pos, this.ctl.posture, this.avatar.height, this.ctl.flyW)
+    if (this.shakeT > 0) { this.shakeT -= dt; const a = this.shakeT * 0.3; this.camera.position.x += (Math.random() - 0.5) * a; this.camera.position.y += (Math.random() - 0.5) * a; this.camera.position.z += (Math.random() - 0.5) * a }
 
     // sun + shadows follow the player
     this.sun.target.position.copy(this.ctl.pos); this.sun.position.copy(this.ctl.pos).addScaledVector(SUN_DIR, 70)
@@ -645,6 +667,11 @@ export class Game {
     this.water.update(t)
     this.hollow.update(dt, t, this.ctl.pos, this.mp?.remote && this.mp.remote.status === 'online' ? this.mp.remote.pos : null, this.mySlot, (s) => this.mp?.onNote?.(s), (p) => this.ambient.spawnHeart(p))
     this.atmo.setShade(this.hollow.k)
+    this.hollow.night = this.nightK
+    { const r = this.mp?.remote, other = r && r.live ? r.pos : null
+      this.ghost.setAuthority(!other || this.mySlot === 0) // the same screen as Paapie's brain
+      this.ghost.update(dt, { me: this.ctl.pos, mySlot: this.mySlot, other, otherSlot: 1 - this.mySlot, night: this.nightK }, this.camera.position)
+      sound.ghost(this.ghost.visible ? Math.max(0, 1 - this.ghost.pos.distanceTo(this.ctl.pos) / 32) : 0) }
     this.atmo.update(dt, this.camera.position)
     if ((this.coupleT -= dt) <= 0) { // a quiet heart now and then while you share the blanket
       this.coupleT = 9; const r = this.mp?.remote, k = this.picnic

@@ -157,6 +157,33 @@ class Sound {
     src.connect(lo); lo.connect(g); g.connect(this.sfxBus); src.start(t0); src.stop(t0 + 4.5)
   }
 
+  /** the hollow's ghost: an airy, wavering hum while it is about; k 0..1 (near and visible) */
+  private ghostG: GainNode | null = null
+  ghost(k: number) {
+    const ctx = this.ctx; if (!ctx || !this.sfxBus) return
+    if (!this.ghostG) {
+      if (k < 0.01) return
+      const g = this.ghostG = ctx.createGain(); g.gain.value = 0; g.connect(this.sfxBus)
+      const vib = ctx.createOscillator(); vib.frequency.value = 4.6; const vg = ctx.createGain(); vg.gain.value = 7; vib.connect(vg); vib.start()
+      for (const f of [196, 207.7, 293.7]) { const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = f; vg.connect(o.frequency); const og = ctx.createGain(); og.gain.value = f > 250 ? 0.25 : 0.5; o.connect(og); og.connect(g); o.start() }
+      const nb = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate), d = nb.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1
+      const ns = ctx.createBufferSource(); ns.buffer = nb; ns.loop = true; const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 900; bp.Q.value = 1.5
+      const ng = ctx.createGain(); ng.gain.value = 0.35; ns.connect(bp); bp.connect(ng); ng.connect(g); ns.start()
+    }
+    this.ghostG.gain.setTargetAtTime(this.scene === 'world' ? k * 0.045 : 0, ctx.currentTime, 0.5)
+  }
+  /** "Boo!": a wavering glide down with a breathy burst */
+  boo(vol = 1) {
+    const ctx = this.ctx; if (!ctx || this.scene !== 'world') return
+    const t0 = ctx.currentTime, dur = 1.1
+    const o = ctx.createOscillator(); o.type = 'triangle'; o.frequency.setValueAtTime(520, t0); o.frequency.exponentialRampToValueAtTime(170, t0 + dur)
+    const vib = ctx.createOscillator(); vib.frequency.value = 9; const vg = ctx.createGain(); vg.gain.value = 22; vib.connect(vg); vg.connect(o.frequency)
+    const lo = ctx.createBiquadFilter(); lo.type = 'lowpass'; lo.frequency.value = 1400
+    const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.2 * vol, t0 + 0.06); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur)
+    o.connect(lo); lo.connect(g); g.connect(this.sfxBus); o.start(t0); vib.start(t0); o.stop(t0 + dur + 0.05); vib.stop(t0 + dur + 0.05)
+    this.thump(0.6 * vol)
+  }
+
   /** called a few times a second by the game: metres to the nearest open water */
   near(waterDist: number) {
     if (!this.water || !this.ctx) return

@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { ellipsoid, merge, rng, tintGeo } from '../character/proc/shapes'
-import { HOLLOW, HOLLOW_TRAIL, POOL, anyPathDist, height, slope, waterDepth } from './terrain'
+import { DEEP_TRAIL, HOLLOW, HOLLOW_TRAIL, JUNGLE, POOL, anyPathDist, height, jungleK, roadDist, slope, waterDepth } from './terrain'
+import { inKeepClearAll } from './landmarks'
 import type { Quality, Solid } from './vegetation'
 
 /**
@@ -8,21 +9,27 @@ import type { Quality, Solid } from './vegetation'
  * bushes close in on a red-brown dirt trail; light shafts, drifting motes, a mossy cliff with a small waterfall over a pool
  * you cross by footbridge. Cooperative tasks: find the glowing orchids, find the hidden idols, cross the bridge together, and
  * stand on both stone plates at once. All progress is one bitmask (`mask`, sent as `jc`, merged with OR), so both screens agree.
+ * The jungle now spans the whole east side (`jungleK`): a deep trail runs on past old ruins and round a giant tree, mushrooms glow
+ * and fireflies come out at night. Plants are instanced per 40 m cell, so only nearby cells in view are drawn.
  */
 const ORCH = 0xff, IDOL = 0x700, BR0 = 1 << 11, BR1 = 1 << 12, PLATES = 1 << 13, FINALE = 1 << 14
 const N_ORCH = 8, N_IDOL = 3
 const sm = (a: number, b: number, x: number) => { const t = THREE.MathUtils.clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t) }
 const T = HOLLOW_TRAIL, nT = T.length
-const at = (i: number) => T[Math.max(0, Math.min(nT - 1, Math.round(i)))]
+const at = (i: number, t = T) => t[Math.max(0, Math.min(t.length - 1, Math.round(i)))]
 const dry = (x: number, z: number) => waterDepth(x, z) < 0.05 && slope(x, z) < 0.7
 /** a point beside the trail (off metres to the left), and the trail's direction there */
-function beside(i: number, off: number) {
-  const a = at(i - 2), b = at(i + 2), dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz) || 1, p = at(i)
+function beside(i: number, off: number, t = T) {
+  const a = at(i - 2, t), b = at(i + 2, t), dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz) || 1, p = at(i, t)
   return { x: p[0] - (dz / l) * off, z: p[1] + (dx / l) * off, dx: dx / l, dz: dz / l }
 }
 const END = at(nT - 1), DIR = beside(nT - 1, 0)
 export const SHRINE = { x: END[0] + DIR.dx * 5.5, z: END[1] + DIR.dz * 5.5, yaw: Math.atan2(DIR.dx, DIR.dz) }
 const PLATE = [-1, 1].map((s) => ({ x: SHRINE.x - DIR.dz * 5.5 * s, z: SHRINE.z + DIR.dx * 5.5 * s }))
+const nD = DEEP_TRAIL.length
+/** the old ruins beside the deep trail's southern bend, and the giant tree by its northern one */
+export const RUINS = (() => { const b = beside(Math.round(nD * 0.27), -15, DEEP_TRAIL); return { x: b.x, z: b.z, yaw: Math.atan2(b.dx, b.dz) } })()
+export const GIANT = (() => { const b = beside(Math.round(nD * 0.76), 13, DEEP_TRAIL); return { x: b.x, z: b.z } })()
 export const HOLLOW_GATE = { x: T[0][0], z: T[0][1], yaw: Math.atan2(T[3][0] - T[0][0], T[3][1] - T[0][1]) }
 
 interface Pick { id: number; x: number; z: number; y: number; g: THREE.Group; kind: 'orchid' | 'idol' }
@@ -92,6 +99,60 @@ export class Hollow {
   private bloomK = 0
   private holdT = 0; private soloA = -99; private soloB = -99
   private noteT = 0
+  /** 0 by day, 1 at night (set by the game): mushrooms glow, fireflies come out, the light shafts go */
+  night = 0
+  private cells: { m: THREE.InstancedMesh; x: number; z: number; far: number }[] = []
+  private shroomMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, emissive: '#3fe0c8', emissiveIntensity: 0.3 })
+  private flies!: THREE.Points
+  private fireBase!: Float32Array
+  private ruinGlow: THREE.Sprite[] = []
+
+  /** instance one geometry over many spots, one InstancedMesh per 40 m cell (culled by the camera and by distance in update) */
+  private chunked(geo: THREE.BufferGeometry, mat: THREE.Material, pts: { x: number; z: number; m: THREE.Matrix4 }[], far: number, shadow: boolean) {
+    const by = new Map<string, typeof pts>()
+    for (const p of pts) { const k = `${Math.floor(p.x / 40)},${Math.floor(p.z / 40)}`; let l = by.get(k); if (!l) by.set(k, (l = [])); l.push(p) }
+    for (const [k, l] of by) {
+      const im = new THREE.InstancedMesh(geo, mat, l.length); l.forEach((p, i) => im.setMatrixAt(i, p.m))
+      im.castShadow = shadow; im.receiveShadow = true; im.computeBoundingSphere()
+      const [cx, cz] = k.split(',').map(Number); this.cells.push({ m: im, x: cx * 40 + 20, z: cz * 40 + 20, far }); this.group.add(im)
+    }
+  }
+
+  /** a ring of broken pillars on a stepped platform, a fallen arch and a great stone face, half swallowed by the jungle */
+  private buildRuins(g: THREE.Group, R: () => number) {
+    const stone = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 1 }), parts: THREE.BufferGeometry[] = []
+    const y0 = height(RUINS.x, RUINS.z), add = (geo: THREE.BufferGeometry, x: number, y: number, z: number, ry = 0, rx = 0, rz = 0) => { geo.rotateX(rx); geo.rotateZ(rz); geo.rotateY(ry); geo.translate(x, y, z); parts.push(col(geo, '#5f5a4c', '#8f8a74')) }
+    for (let i = 0; i < 3; i++) add(new THREE.BoxGeometry(14 - i * 3.4, 0.45, 14 - i * 3.4), 0, 0.2 + i * 0.45, 0)
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * 6.283, h = i % 3 === 0 ? 1.2 + R() : 3 + R() * 2.6, x = Math.cos(a) * 8.6, z = Math.sin(a) * 8.6
+      add(new THREE.CylinderGeometry(0.55, 0.65, h, 8), x, h / 2 - 0.1, z); add(new THREE.BoxGeometry(1.5, 0.35, 1.5), x, 0.1, z)
+      this.solids.push({ ...this.toWorld(x, z), r: 0.75 })
+    }
+    add(new THREE.BoxGeometry(0.9, 4.4, 0.9), -2.6, 3.3, -5); add(new THREE.BoxGeometry(0.9, 4.4, 0.9), 2.6, 3.3, -5); add(new THREE.BoxGeometry(6.6, 0.9, 1.1), 0, 5.8, -5) // the arch at the top step
+    add(new THREE.BoxGeometry(6, 0.9, 1.1), 6.5, 0.45, 9.5, 0.9, 0, 0.12) // a fallen lintel
+    for (let i = 0; i < 7; i++) add(new THREE.DodecahedronGeometry(0.5 + R() * 0.6, 0), (R() - 0.5) * 20, 0.3, (R() - 0.5) * 20, R() * 6, R(), R())
+    const face = new THREE.Group(), fm = new THREE.MeshStandardMaterial({ color: '#7a7563', flatShading: true, roughness: 1 })
+    const head = new THREE.Mesh(new THREE.BoxGeometry(2.4, 3, 2), fm); head.position.y = 1.5; face.add(head)
+    for (const sx of [-0.55, 0.55]) { const e = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.22, 0.1), new THREE.MeshBasicMaterial({ color: '#1a1712' })); e.position.set(sx, 2.0, 1.01); face.add(e)
+      const gl = new THREE.Sprite(additive(glowTex, '#8ff0ff', 0)); gl.scale.set(1.2, 1.2, 1); gl.position.set(sx, 2.0, 1.15); face.add(gl); this.ruinGlow.push(gl) }
+    const mouth = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.25, 0.1), new THREE.MeshBasicMaterial({ color: '#1a1712' })); mouth.position.set(0, 0.95, 1.01); face.add(mouth)
+    face.position.set(0, 1.35, -1.5); face.castShadow = true
+    const grp = new THREE.Group(); grp.position.set(RUINS.x, y0 - 0.15, RUINS.z); grp.rotation.y = RUINS.yaw
+    const m = new THREE.Mesh(merge(parts), stone); m.castShadow = m.receiveShadow = true; grp.add(m, face); g.add(grp)
+    this.solids.push({ ...this.toWorld(0, -1.5), r: 1.6 }, { ...this.toWorld(-2.6, -5), r: 0.6 }, { ...this.toWorld(2.6, -5), r: 0.6 })
+  }
+  private toWorld(lx: number, lz: number) { const c = Math.cos(RUINS.yaw), s = Math.sin(RUINS.yaw); return { x: RUINS.x + lx * c + lz * s, z: RUINS.z - lx * s + lz * c } }
+
+  /** one ancient tree, far bigger than the rest: buttress roots you can walk between, a canopy like a roof, curtains of vines */
+  private buildGiant(g: THREE.Group, R: () => number) {
+    const parts: THREE.BufferGeometry[] = [], y0 = height(GIANT.x, GIANT.z)
+    const trunk = new THREE.CylinderGeometry(1.5, 2.4, 24, 12, 4); trunk.translate(0, 12, 0); parts.push(col(trunk, '#3e2c20', '#6a4a35'))
+    for (let i = 0; i < 7; i++) { const a = (i / 7) * 6.283 + R() * 0.3, root = new THREE.BoxGeometry(0.45, 3.4, 4.2); root.translate(0, 1.4, 2.6); root.rotateX(-0.25); root.rotateY(a); parts.push(col(root, '#4a3426', '#5a3f2e')) }
+    for (let i = 0; i < 9; i++) { const a = R() * 6.283, d = i ? 4 + R() * 6 : 0, c = new THREE.IcosahedronGeometry(1, 1); c.scale(5 + R() * 3, 3 + R() * 1.5, 5 + R() * 3); c.translate(Math.cos(a) * d, 23 + R() * 4, Math.sin(a) * d); parts.push(col(c, GREENS[i % 3], GREENS[3])) }
+    for (let i = 0; i < 26; i++) { const a = R() * 6.283, d = 3 + R() * 8, len = 5 + R() * 11, v = new THREE.CylinderGeometry(0.04, 0.06, len, 4); v.translate(Math.cos(a) * d, 21 - len / 2, Math.sin(a) * d); parts.push(col(v, '#2e6b34', '#4c8a3c')) }
+    const m = new THREE.Mesh(merge(parts), new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.95 })); m.position.set(GIANT.x, y0 - 0.3, GIANT.z); m.castShadow = m.receiveShadow = true; g.add(m)
+    this.solids.push({ x: GIANT.x, z: GIANT.z, r: 2.6 })
+  }
 
   constructor(q: Quality) {
     const R = rng(2024), g = this.group
@@ -99,50 +160,59 @@ export class Hollow {
     const leafMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide })
     // ---- where things may stand: not on the trail, in water, on steep ground, or on the shrine and items
     const items = this.layout()
-    const free = (x: number, z: number, trail: number) => anyPathDist(x, z) > trail && waterDepth(x, z) < 0.02 && Math.hypot(x - POOL.x, z - POOL.z) > 15 && slope(x, z) < 0.55
+    const free = (x: number, z: number, trail: number) => jungleK(x, z) > 0.45 && anyPathDist(x, z) > trail && roadDist(x, z) > 6 && waterDepth(x, z) < 0.02 && Math.hypot(x - POOL.x, z - POOL.z) > 15 && slope(x, z) < 0.55
       && Math.hypot(x - SHRINE.x, z - SHRINE.z) > 8.5 && !items.some((p) => Math.hypot(p.x - x, p.z - z) < 2.4) && Math.hypot(x - POOL.x, z - (POOL.z + 18)) > 9
-    const spots = (n: number, trail: number, rmin = 0) => {
+      && Math.hypot(x - RUINS.x, z - RUINS.z) > 13 && Math.hypot(x - GIANT.x, z - GIANT.z) > 7 && !inKeepClearAll(x, z)
+    const B = JUNGLE.box
+    const spots = (n: number, trail: number) => {
       const out: { x: number; z: number }[] = []
-      for (let tries = 0; out.length < n && tries < n * 14; tries++) {
-        const a = R() * 6.283, rr = HOLLOW.r * (rmin + (1.02 - rmin) * Math.sqrt(R())), x = HOLLOW.x + Math.cos(a) * rr, z = HOLLOW.z + Math.sin(a) * rr
+      for (let tries = 0; out.length < n && tries < n * 18; tries++) {
+        const x = B.x0 + R() * (B.x1 - B.x0), z = B.z0 + R() * (B.z1 - B.z0)
         if (free(x, z, trail)) out.push({ x, z })
       }
       return out
     }
     // ---- trees: three variants, sized to fill the canopy
-    const nTree = Math.round(210 * Math.max(0.5, q.trees))
+    // the jungle is four times the first hollow, at the same density: four times the plants, each kind instanced per 40 m cell
+    const nTree = Math.round(840 * Math.max(0.5, q.trees))
     const per = Math.ceil(nTree / 3), m4 = new THREE.Matrix4(), qt = new THREE.Quaternion(), sc = new THREE.Vector3(), pos = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0)
     for (let v = 0; v < 3; v++) {
-      const sp = spots(per, 3.3), im = new THREE.InstancedMesh(treeGeo(31 + v * 17), treeMat, sp.length); im.castShadow = true; im.receiveShadow = true
-      sp.forEach((p, i) => {
+      const geo = treeGeo(31 + v * 17)
+      this.chunked(geo, treeMat, spots(per, 3.3).map((p) => {
         const s = 0.85 + R() * 0.85 + (R() < 0.12 ? 0.7 : 0); pos.set(p.x, height(p.x, p.z) - 0.1, p.z); qt.setFromAxisAngle(up, R() * 6.283); sc.set(s, s * (0.9 + R() * 0.3), s)
-        im.setMatrixAt(i, m4.compose(pos, qt, sc)); this.solids.push({ x: p.x, z: p.z, r: 0.5 * s })
-      })
-      im.frustumCulled = false; g.add(im)
+        this.solids.push({ x: p.x, z: p.z, r: 0.5 * s }); return { x: p.x, z: p.z, m: m4.compose(pos, qt, sc).clone() }
+      }), 190, true)
     }
-    // ---- the understory: ferns, broad-leaf plants, bushes
-    const under = (geo: THREE.BufferGeometry, mat: THREE.Material, n: number, lo: number, hi: number, trail: number, shadow = false) => {
-      const sp = spots(n, trail), im = new THREE.InstancedMesh(geo, mat, sp.length); im.receiveShadow = true; im.castShadow = shadow
-      sp.forEach((p, i) => { const s = lo + R() * (hi - lo); pos.set(p.x, height(p.x, p.z) - 0.02, p.z); qt.setFromAxisAngle(up, R() * 6.283); sc.set(s, s, s); im.setMatrixAt(i, m4.compose(pos, qt, sc)) })
-      im.frustumCulled = false; g.add(im)
+    // ---- the understory: ferns, broad-leaf plants, bushes (drawn nearer than the trees)
+    const under = (geo: THREE.BufferGeometry, mat: THREE.Material, n: number, lo: number, hi: number, trail: number, far: number, shadow = false) => {
+      this.chunked(geo, mat, spots(n, trail).map((p) => { const s = lo + R() * (hi - lo); pos.set(p.x, height(p.x, p.z) - 0.02, p.z); qt.setFromAxisAngle(up, R() * 6.283); sc.set(s, s, s); return { x: p.x, z: p.z, m: m4.compose(pos, qt, sc).clone() } }), far, shadow)
     }
-    under(plantGeo(8, 0.13, 0.8, 0.6, 5), leafMat, Math.round(520 * q.trees), 0.8, 1.5, 1.6)
-    under(plantGeo(6, 0.32, 1.3, 0.95, 9), leafMat, Math.round(110 * q.trees), 0.9, 1.6, 2.2, true)
-    under(bushGeo(), treeMat, Math.round(260 * q.trees), 0.9, 1.9, 1.9, true)
+    under(plantGeo(8, 0.13, 0.8, 0.6, 5), leafMat, Math.round(2080 * q.trees), 0.8, 1.5, 1.6, 60)
+    under(plantGeo(6, 0.32, 1.3, 0.95, 9), leafMat, Math.round(440 * q.trees), 0.9, 1.6, 2.2, 85, true)
+    under(bushGeo(), treeMat, Math.round(1040 * q.trees), 0.9, 1.9, 1.9, 85, true)
+    // ---- glowing mushrooms: a soft teal glow on the jungle floor that brightens at night
+    this.chunked(mushroomGeo(), this.shroomMat, spots(Math.round(260 * Math.max(0.5, q.trees)), 1.2).map((p) => { const s = 0.7 + R() * 0.8; pos.set(p.x, height(p.x, p.z) - 0.02, p.z); qt.setFromAxisAngle(up, R() * 6.283); sc.set(s, s, s); return { x: p.x, z: p.z, m: m4.compose(pos, qt, sc).clone() } }), 60, false)
 
     // ---- light shafts through the canopy, drifting motes
     const beamMat = new THREE.MeshBasicMaterial({ map: beamTex, transparent: true, opacity: 0.2, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false })
-    for (let i = 0; i < 7; i++) {
-      const b = beside(6 + i * (nT - 12) / 7, (i % 2 ? -1 : 1) * (4 + R() * 3)), geo = new THREE.PlaneGeometry(3.2 + R() * 2, 17)
+    for (let i = 0; i < 19; i++) {
+      const b = i < 7 ? beside(6 + i * (nT - 12) / 7, (i % 2 ? -1 : 1) * (4 + R() * 3)) : beside(4 + (i - 7) * (nD - 8) / 12, (i % 2 ? -1 : 1) * (4 + R() * 3), DEEP_TRAIL), geo = new THREE.PlaneGeometry(3.2 + R() * 2, 17)
       for (const ry of [0, Math.PI / 2]) {
         const m = new THREE.Mesh(geo, beamMat.clone()); m.position.set(b.x, height(b.x, b.z) + 8, b.z); m.rotation.set(0.0, ry + 0.4, 0.28); m.renderOrder = 3; m.userData.ph = R() * 6; g.add(m); this.beams.push(m)
       }
     }
     const mp = new Float32Array(150 * 3)
-    for (let i = 0; i < 150; i++) { const a = R() * 6.283, rr = Math.sqrt(R()) * 52; mp[i * 3] = HOLLOW.x + Math.cos(a) * rr; mp[i * 3 + 1] = 0.6 + R() * 7; mp[i * 3 + 2] = HOLLOW.z + Math.sin(a) * rr }
+    for (let i = 0; i < 150; i++) { const a = R() * 6.283, rr = Math.sqrt(R()) * 40; mp[i * 3] = Math.cos(a) * rr; mp[i * 3 + 1] = 0.6 + R() * 7; mp[i * 3 + 2] = Math.sin(a) * rr } // around you: the group follows the player
     const mg = new THREE.BufferGeometry(); mg.setAttribute('position', new THREE.BufferAttribute(mp, 3))
     this.motes = new THREE.Points(mg, new THREE.PointsMaterial({ map: glowTex, color: '#ffe9a8', size: 0.55, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }))
     this.motes.frustumCulled = false; g.add(this.motes)
+    const fp = new Float32Array(220 * 3)
+    for (let i = 0; i < 220; i++) { const a = R() * 6.283, rr = 3 + Math.sqrt(R()) * 34; fp[i * 3] = Math.cos(a) * rr; fp[i * 3 + 1] = 0.4 + R() * 3.2; fp[i * 3 + 2] = Math.sin(a) * rr }
+    const fg = new THREE.BufferGeometry(); fg.setAttribute('position', new THREE.BufferAttribute(fp, 3)); this.fireBase = fp.slice()
+    this.flies = new THREE.Points(fg, new THREE.PointsMaterial({ map: glowTex, color: '#d8ff7a', size: 0.4, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }))
+    this.flies.frustumCulled = false; g.add(this.flies)
+    this.buildRuins(g, R)
+    this.buildGiant(g, R)
 
     this.buildCliff(g, R)
     this.buildShrine(g)
@@ -216,13 +286,19 @@ export class Hollow {
   /** per frame: the mood, picking things up, the plates, the bridge */
   update(dt: number, t: number, me: THREE.Vector3, partner: THREE.Vector3 | null, slot: number, say: (s: string) => void, heart: (p: THREE.Vector3) => void) {
     const dc = Math.hypot(me.x - HOLLOW.x, me.z - HOLLOW.z)
-    const kt = 1 - sm(HOLLOW.r * 0.55, HOLLOW.r * 1.05, dc)
+    const kt = jungleK(me.x, me.z)
     this.k += (kt - this.k) * (1 - Math.exp(-dt * 1.5))
-    const k = this.k
+    const k = this.k, nk = this.night
+    for (const c of this.cells) c.m.visible = Math.hypot(me.x - c.x, me.z - c.z) < c.far
+    this.shroomMat.emissiveIntensity = 0.3 + 1.6 * nk
+    for (const gl of this.ruinGlow) (gl.material as THREE.SpriteMaterial).opacity = nk * (0.55 + 0.35 * Math.sin(t * 1.3))
+    this.motes.position.set(me.x, height(me.x, me.z), me.z); this.flies.position.copy(this.motes.position)
+    const fm = this.flies.material as THREE.PointsMaterial; fm.opacity = k * nk; this.flies.visible = fm.opacity > 0.02
+    if (this.flies.visible) { const p = this.flies.geometry.attributes.position as THREE.BufferAttribute, b = this.fireBase; for (let i = 0; i < p.count; i++) p.setXYZ(i, b[i * 3] + Math.sin(t * 0.5 + i) * 1.2, b[i * 3 + 1] + Math.sin(t * 0.9 + i * 1.7) * 0.5, b[i * 3 + 2] + Math.cos(t * 0.4 + i * 0.7) * 1.2); p.needsUpdate = true; fm.size = 0.3 + 0.15 * Math.sin(t * 3) }
     this.fall.uniforms.uT.value = t
-    const mm = this.motes.material as THREE.PointsMaterial; mm.opacity = 0.75 * k; this.motes.visible = k > 0.02
+    const mm = this.motes.material as THREE.PointsMaterial; mm.opacity = 0.75 * k * (1 - nk); this.motes.visible = k > 0.02
     if (this.motes.visible) { const p = this.motes.geometry.attributes.position as THREE.BufferAttribute; for (let i = 0; i < p.count; i += 1) { p.setY(i, 0.6 + ((p.getY(i) - 0.6 + dt * (0.06 + (i % 5) * 0.03)) % 7.4)); p.setX(i, p.getX(i) + Math.sin(t * 0.4 + i) * dt * 0.15) } p.needsUpdate = true }
-    for (const b of this.beams) (b.material as THREE.MeshBasicMaterial).opacity = (0.1 + 0.1 * Math.sin(t * 0.5 + b.userData.ph)) * k
+    for (const b of this.beams) (b.material as THREE.MeshBasicMaterial).opacity = (0.1 + 0.1 * Math.sin(t * 0.5 + b.userData.ph)) * k * (1 - nk)
     for (const p of this.picks) { // a soft pulse; idols only glow when you are close
       if (!p.g.visible) continue
       const d = Math.hypot(me.x - p.x, me.z - p.z), glow = p.g.userData.glow as THREE.Sprite | undefined
@@ -268,13 +344,23 @@ export class Hollow {
       { label: solo ? 'Step on both stones' : 'Both stones at once', n: pl, of: 1, done: pl === 1 },
     ]
     const next = lines.find((l) => !l.done)
-    const hint = this.done ? 'The great flower is open at the shrine.' : !next ? 'Everything is done. Visit the shrine.'
+    const hint = this.night > 0.6 ? 'Night in the hollow. Something pale drifts between the trees. If it comes for you, run!' : this.done ? 'The great flower is open at the shrine.' : !next ? 'Everything is done. Visit the shrine.'
       : next.label.startsWith('Glowing') ? 'Pink lights glow just off the trail.' : next.label.startsWith('Hidden') ? 'Deep in the trees, something golden waits. Wander off the trail.'
       : next.label.includes('bridge') ? 'The trail crosses a still pool.' : solo ? 'At the shrine, step on one stone and then the other.' : 'At the shrine, one of you on each stone.'
-    return { inRegion: dc < HOLLOW.r + 14, lines, done: this.done, hint, partner: solo ? null : this.mask & BR0 && this.mask & BR1 ? null : partnerName }
+    void dc
+    return { inRegion: jungleK(me.x, me.z) > 0.3, lines, done: this.done, hint, partner: solo ? null : this.mask & BR0 && this.mask & BR1 ? null : partnerName }
   }
 }
 
+function mushroomGeo() {
+  const r = rng(77), parts: THREE.BufferGeometry[] = []
+  for (let i = 0; i < 5; i++) {
+    const a = r() * 6.283, d = i ? 0.15 + r() * 0.3 : 0, h = 0.12 + r() * 0.22, s = 0.07 + r() * 0.09
+    const stem = new THREE.CylinderGeometry(s * 0.35, s * 0.45, h, 5, 1, true); stem.translate(Math.cos(a) * d, h / 2, Math.sin(a) * d); parts.push(tintGeo(stem, () => new THREE.Color('#e9e4d0')))
+    const cap = new THREE.SphereGeometry(s, 7, 3, 0, 6.283, 0, Math.PI / 2); cap.scale(1, 0.7, 1); cap.translate(Math.cos(a) * d, h, Math.sin(a) * d); parts.push(tintGeo(cap, () => new THREE.Color('#7fe8d8')))
+  }
+  return merge(parts)
+}
 function orchid() {
   const g = new THREE.Group(), pm = new THREE.MeshStandardMaterial({ color: '#ff9bd6', emissive: '#ff4fb0', emissiveIntensity: 0.8, roughness: 0.5, side: THREE.DoubleSide })
   const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.03, 0.7, 5), new THREE.MeshStandardMaterial({ color: '#3d8a3c' })); stem.position.y = 0.35; g.add(stem)
