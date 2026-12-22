@@ -70,7 +70,11 @@ test('browser can not touch tables directly', async () => {
 
 test('state is clamped, persisted, and visible to the partner only', async () => {
   await rpc(A, 'save_state', { x: 12.5, y: 0.2, z: -30, yaw: 1.2, po: 'sit' })
-  assert.deepEqual((await rpc(B, 'my_world')).members.find((m) => m.role === 'bf').last_state, { x: 12.5, y: 0.2, z: -30, yaw: 1.2, po: 'sit', kb: 0, ke: 0 })
+  const { at, ...kept } = (await rpc(B, 'my_world')).members.find((m) => m.role === 'bf').last_state
+  assert.deepEqual(kept, { x: 12.5, y: 0.2, z: -30, yaw: 1.2, po: 'sit', kb: 0, ke: 0 }); assert.ok(at > 1.7e9, 'saved time')
+  await rpc(A, 'save_state', { x: 1, y: 0, z: 2, yaw: 0, po: 'perch', ct: 1, cx: 999, cz: -3.5, cw: 2, yt: 7, bp: 40, bd: -1, ch: 1, fl: 'yes', jc: 1e9, sg: '2; drop' })
+  const { at: _t, ...sc } = (await rpc(A, 'my_world')).members.find((m) => m.role === 'bf').last_state
+  assert.deepEqual(sc, { x: 1, y: 0, z: 2, yaw: 0, po: 'perch', kb: 0, ke: 0, ct: 1, cx: 460, cz: -3.5, cw: 2, yt: 2, bp: 40, bd: -1, ch: 1, jc: 32767 }, 'scene kept, clamped, junk dropped')
   await rpc(A, 'save_state', { x: 99999, y: 0, z: 0, yaw: 0, po: 'fly' })
   const s = (await rpc(A, 'my_world')).members.find((m) => m.role === 'bf').last_state
   assert.equal(s.x, 400); assert.equal(s.po, 'stand')

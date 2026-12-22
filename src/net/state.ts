@@ -19,6 +19,8 @@ export interface NetState { x: number; y: number; z: number; yaw: number; sp: nu
   yt?: number; yx?: number; yz?: number; yw?: number; yv?: number; ys?: number
   /** Heart Peak (retired, ignored): kept so older saved states still pass */
   kb?: number; ke?: number
+  /** when it was saved (seconds since 1970): set by the server or the dummy backend, so the newer of two saved states wins */
+  at?: number
   /** Lumen Ridge: what I am doing on the mountain (0 none, 1 climb, 2 rope, 3 holding the rope, 4 giving a boost, 5 pull-up), how far along the wall or rope, offering a hand,
    *  chapters finished (0..6) and whether the wall's rope is down */
   am?: number; aq?: number; hh?: number; dg?: number; ac?: number; rd?: number; jc?: number
@@ -59,6 +61,7 @@ export function cleanState(s: unknown): NetState | null {
     ...(typeof o.yx === 'number' && typeof o.yz === 'number' ? { yx: num(o.yx, -460, 460) ?? 0, yz: num(o.yz, -460, 460) ?? 0, yw: num(o.yw, -1e4, 1e4) ?? 0, yv: num(o.yv, -10, 10) ?? 0, ys: num(o.ys, -1, 1) ?? 0 } : {}),
     ...(typeof o.jc === 'number' ? { jc: Math.floor(num(o.jc, 0, 0x7fff) ?? 0) } : {}),
     ...(typeof o.ac === 'number' ? { am: Math.floor(num(o.am, 0, 5) ?? 0), aq: num(o.aq, 0, 8) ?? 0, hh: o.hh ? 1 : 0, ...(o.dg ? { dg: 1 } : {}), ac: Math.floor(num(o.ac, 0, 6) ?? 0), ...(o.rd ? { rd: 1 } : {}) } : {}),
+    ...(typeof o.at === 'number' ? { at: num(o.at, 0, 1e11) ?? 0 } : {}),
     ...(typeof o.kb === 'number' ? { kb: Math.floor(num(o.kb, 0, 4095) ?? 0), ke: Math.floor(num(o.ke, 0, 1e6) ?? 0) } : {}),
     ...(typeof o.cx === 'number' && typeof o.cz === 'number' ? { cx: num(o.cx, -460, 460) ?? 0, cz: num(o.cz, -460, 460) ?? 0, cw: num(o.cw, -1e4, 1e4) ?? 0, cv: num(o.cv, -40, 40) ?? 0, cs: num(o.cs, -1, 1) ?? 0, cb: o.cb ? 1 : 0 } : {}),
   }

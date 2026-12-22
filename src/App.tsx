@@ -167,7 +167,7 @@ export default function App() {
     mp.onPartner = (m, st) => setPartner(m ? { name: m.display, status: st } : null)
     net.onStatus = (s, why) => { setLink(s); if (why === 'kicked') say('Soothe is open somewhere else, so this window has gone quiet.') }
     setPartner(other ? { name: other.display, status: loop ? 'offline' : other.status } : null)
-    g.mp = mp; setCoupled(true); try { localStorage.setItem(`soothe-had-world:${me.user.id}`, '1') } catch { /* private mode */ }
+    g.mp = mp; g.restore(dev ? null : s, dev ? null : other?.state ?? null); setCoupled(true); try { localStorage.setItem(`soothe-had-world:${me.user.id}`, '1') } catch { /* private mode */ }
   }
 
   /** remember the body on this device and, when signed in, with the account */

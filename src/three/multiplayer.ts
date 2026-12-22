@@ -50,6 +50,9 @@ export class RemotePlayer {
   /** flying at the moment being drawn: the flag travels with the buffered positions, so wings and legs change at the right height */
   private flNow = 0
   get flyFlag() { return this.flNow }
+  private heard = 0
+  /** online and their game is running: a hidden tab keeps its presence but stops sending (online sends at least 2 Hz) */
+  get live() { return this.status === 'online' && performance.now() - this.heard < 2500 }
   get flies() { return this.flNow === 1 && this.status === 'online' }
   private towK = 0; private towV = new THREE.Vector3()
   private pose: Pose = clone(POSTURES.stand); private vel = zeroPose(); private target: Pose = clone(POSTURES.stand)
@@ -61,7 +64,7 @@ export class RemotePlayer {
   /** what they are doing on the mountain (see adventure.ts) */
   adv = { am: 0, aq: 0, hh: 0, dg: 0, ac: 0, rd: 0 }
   /** their screen is closed and the chain took them along: this screen seats their body beside me */
-  ghostSeat: { ride: Ride; slot: number } | null = null
+  ghostSeat: { ride: Ride; slot: number; chain?: boolean } | null = null
   /** their end of the chain is locked */
   ch = 0
   get speed() { return this.gs }
@@ -120,7 +123,7 @@ export class RemotePlayer {
   }
 
   push(s: NetState) {
-    const now = performance.now()
+    const now = performance.now(); this.heard = now
     const prev = this.buf[this.buf.length - 1]
     if (!prev || Math.hypot(prev.x - s.x, prev.z - s.z) > 25) { this.snap(s) } // teleport-sized jump: don't slide across the meadow
     else this.buf.push({ t: now, x: s.x, y: s.y, z: s.z, yaw: s.yaw, fl: s.fl ?? 0 })
@@ -181,7 +184,7 @@ export class RemotePlayer {
     const myBench = ctl.inBoat ? ctl.seat : null
     if (inBoat && (!myBench || this.tgt.bt - 1 < myBench.slot)) boat.follow(this.tgt.bp, this.tgt.bv, this.tgt.bd, dt, this.tgt.bl)
     const car = this.game.car, inCar = this.carSeat > 0, bike = this.game.bike, onBike = this.bikeSeat > 0
-    const gs = this.status !== 'online' ? this.ghostSeat : null
+    const gs = !this.live ? this.ghostSeat : null
     const flying = this.flNow === 1 && !seated && !inBoat && !inCar && !onBike && !this.perched && !gs // also while away: the chain may carry their body through the air
     const sitting0 = onBike || inCar || seated || inBoat || !!gs
     if (onBike) { bike.rootPos(this.bikeSeat - 1, this.rig.legLen / 2, this.tmpV); this.pos.copy(this.tmpV); this.yaw = bike.yaw; this.tilt = bike.angle }
@@ -382,20 +385,16 @@ export class Multiplayer {
     }
   }
 
-  /** a parked car or bike is repeated once a second, so a partner who just arrived sees where it is */
-  private tick(k: 'carAt' | 'bikeAt') { const t = performance.now(); if (t - this[k] < 1000) return false; this[k] = t; return true }
-  private carAt = 0; private sent = { x: 0, y: 0, z: 0, yaw: 0 }
-  /** the tandem, like the car: only from whoever runs it, every message while pedalling, once a second parked */
-  private bikeAt = 0
+  private sent = { x: 0, y: 0, z: 0, yaw: 0 }
+  /** the tandem, like the car: only from whoever runs it, in every message (parked too, so a partner who just arrived sees it and the saved state keeps it) */
   private bikeFields(yt: number) {
     const k = this.game.bike
-    if (this.game.bikeOwner !== 'me' || !(this.game.pedaling || this.tick('bikeAt'))) return yt ? { yt } : {}
+    if (this.game.bikeOwner !== 'me') return yt ? { yt } : {}
     return { ...(yt ? { yt } : {}), yx: k.x, yz: k.z, yw: k.yaw, yv: k.v, ys: k.steer }
   }
-  /** the car goes out only from whoever runs it: every message while it is being driven, once a second while it is parked */
+  /** the car goes out only from whoever runs it, in every message (parked too: the saved state keeps where it is) */
   private carFields(ct: number, car: Game['car']) {
     if (this.game.carOwner !== 'me') return ct ? { ct } : {}
-    if (!(this.game.driving || this.tick('carAt'))) return ct ? { ct } : {}
     return { ct, cx: car.x, cz: car.z, cw: car.yaw, cv: car.v, cs: car.steer, cb: car.brake > 0.5 ? 1 : 0 }
   }
 
@@ -428,7 +427,7 @@ export class Multiplayer {
   pullClose() {
     if (!this.remote?.rig.root.visible) { this.onNote?.(`${this.name} isn't here right now.`); return }
     const c = this.game.ctl
-    if (this.status !== 'online') { if (!c.seat && c.posture === 'stand') { c.emote = { n: 'reach', t: 0, d: 1.4 }; c.emoteSeq++ } this.game.tether.pullAway(); this.onNote?.(`Pulling ${this.name} close…`); return }
+    if (!this.remote.live) { if (!c.seat && c.posture === 'stand') { c.emote = { n: 'reach', t: 0, d: 1.4 }; c.emoteSeq++ } this.game.tether.pullAway(); this.onNote?.(`Pulling ${this.name} close…`); return }
     if (!c.seat && c.posture === 'stand') { c.emote = { n: 'reach', t: 0, d: 1.4 }; c.emoteSeq++ }
     this.emit('drag', { x: c.pos.x, z: c.pos.z }); this.game.tether.called(); this.onNote?.(`Pulling ${this.name} close…`)
   }

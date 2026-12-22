@@ -208,7 +208,7 @@ export class Net {
     if (!this.dirty || !this.latest) return
     this.dirty = false
     const s = this.latest
-    await this.sb?.rpc('save_state', { p_state: { x: s.x, y: s.y, z: s.z, yaw: s.yaw, po: s.po, kb: s.kb ?? 0 } })
+    await this.sb?.rpc('save_state', { p_state: { x: s.x, y: s.y, z: s.z, yaw: s.yaw, po: s.po, kb: s.kb ?? 0, sg: s.sg, bt: s.bt, bp: s.bp, bd: s.bd, ct: s.ct, cx: s.cx, cz: s.cz, cw: s.cw, yt: s.yt, yx: s.yx, yz: s.yz, yw: s.yw, ch: s.ch, fl: s.fl, jc: s.jc } }) // before 0007 runs the server keeps only the position
   }
 
   /** save once more (unless another window took over) and leave the channel */

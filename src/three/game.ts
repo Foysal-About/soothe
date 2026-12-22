@@ -12,7 +12,8 @@ import { LAKES, POND, ROADS, RIVER_W, WORLD, buildTerrain, height, riverAt, wate
 import { buildVegetation, windU, type Quality, type Solid } from './vegetation'
 import { buildWater } from './water'
 import { Swing } from './swing'
-import { Boat } from './boat'
+import { Boat, type Ride } from './boat'
+import type { NetState } from '../net/state'
 import { Car, carEnvironment } from './car'
 import { Bike } from './bike'
 import { buildWorldProps } from './world'
@@ -307,6 +308,30 @@ export class Game {
     const c = this.ctl; c.endFlight(); c.cancel()
     c.pos.set(x, height(x, z), z); c.yaw = c.faceYaw = yaw; c.posture = posture; Object.assign(c.pose, POSTURES[posture])
     this.cam.snap(x, c.pos.y, z, yaw)
+  }
+  /** back where we left off (after teleport and once `mp` exists): the car, tandem and boat where they were, me in my seat,
+   *  the partner's body in theirs while they are away, the chain, flight and the jungle's progress. Positions come from the newer save. */
+  restore(s: NetState | null, o: NetState | null) {
+    const newest = (ok: (v: NetState) => boolean) => [s, o].filter((v): v is NetState => !!v && ok(v)).sort((a, b) => (b.at ?? 0) - (a.at ?? 0))[0]
+    const cs = newest((v) => v.cx !== undefined); if (cs) { this.car.place(cs.cx!, cs.cz!, cs.cw ?? 0); this.carOwner = cs === s ? 'me' : 'remote' }
+    const bs = newest((v) => v.yx !== undefined); if (bs) { this.bike.place(bs.yx!, bs.yz!, bs.yw ?? 0); this.bikeOwner = bs === s ? 'me' : 'remote' }
+    const bt = newest((v) => v.bt > 0); if (bt) { this.boat.p = bt.bp; this.boat.dir = bt.bd; this.boat.v = 0 }
+    this.hollow.merge((s?.jc ?? 0) | (o?.jc ?? 0))
+    const seatOf = (v: NetState): Ride | null => v.ct ? this.car : v.yt ? this.bike : v.bt ? this.boat : v.sg ? this.swing
+      : v.po === 'perch' ? this.benches.find((b) => b.distTo(v.x, v.z) < 1.5) ?? null : null
+    const r = this.mp?.remote
+    if (r && o) { const ride = seatOf(o); if (ride) r.ghostSeat = { ride, slot: o.ct ? o.ct - 1 : o.yt ? o.yt - 1 : o.bt ? o.bt - 1 : o.sg ? o.sg - 1 : 1 - this.mySlot } }
+    if (!s) return
+    if (s.ch && r) this.tether.on = true
+    const c = this.ctl, ride = seatOf(s), slot = s.ct ? s.ct - 1 : s.yt ? s.yt - 1 : s.bt ? s.bt - 1 : s.sg ? s.sg - 1 : this.mySlot
+    if (ride) {
+      const p = ride.standPoint(slot, this.tmp); this.teleport(p.x, p.z, ride.yaw)
+      if (ride === this.car) { if (slot === 0) this.carOwner = 'me'; c.boardCar(slot) }
+      else if (ride === this.bike) { if (slot === 0) this.bikeOwner = 'me'; c.boardBike(slot) }
+      else if (ride === this.boat) c.boardBoat(slot)
+      else if (ride === this.swing) c.mountSwing(slot)
+      else c.sitBench(ride as Bench, slot)
+    } else if (s.fl && s.y - height(s.x, s.z) > 2) { c.liftOff(); c.pos.y = s.y }
   }
   ripple(x: number, z: number, s = 1) { this.water.ripple(x, z, s) }
   /** photo mode: draw one frame and read it back straight away (the canvas does not keep its picture between frames) */

@@ -28,7 +28,7 @@ async function hash(pw: string, saltHex: string) {
 }
 /** where each player last was, one key per player (two tabs writing one shared blob would overwrite each other) */
 const STATE = (userId: string) => `soothe-state-${userId}`
-export const localSaveState = (userId: string, s: NetState) => { try { localStorage.setItem(STATE(userId), JSON.stringify(s)) } catch { /* private mode */ } }
+export const localSaveState = (userId: string, s: NetState) => { try { localStorage.setItem(STATE(userId), JSON.stringify({ ...s, at: Date.now() / 1000 })) } catch { /* private mode */ } }
 const savedState = (userId: string) => { try { return cleanState(JSON.parse(localStorage.getItem(STATE(userId)) || 'null')) } catch { return null } }
 
 const uid = () => (crypto.randomUUID?.() ?? String(Math.random()).slice(2))
