@@ -9,6 +9,8 @@ export interface NetState { x: number; y: number; z: number; yaw: number; sp: nu
   pt?: number; px?: number; pz?: number; py?: number; pa?: number; pf?: number
   /** the hollow's night ghost, from the screen that runs it: state (0 hidden, 1 wander, 2 chase, 3 boo), x, z, the slot it is after */
   gs?: number; gx?: number; gz?: number; gt?: number
+  /** Nightfall (only while in a run, `hs: 0` once after leaving): seed, difficulty, objective bits, supplies taken, my condition (1 light, 2 hiding, 4 hurt, 8 frozen, 16 in the jeep, 32 safe at the exit), ending */
+  hs?: number; hd?: number; hm?: number; hi?: number; hp?: number; he?: number
   /** flying (1) or on the ground (0); the altitude rides in `y`, so older builds simply see a body in the air */
   fl?: number
   /** which body they play (bf, gf, cb, cg); absent = the one their role starts with */
@@ -46,7 +48,9 @@ export type ServerMsg =
 const num = (v: unknown, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : null)
 const POST = ['stand', 'crouch', 'sit', 'lie', 'perch']
 const EMOTES = ['wave', 'giggle', 'gaze', 'look', 'reach', 'doze', 'hug', 'kiss', 'offer', 'whistle', 'throw', 'dance', 'smooch', 'sway']
-export const EVENTS = ['wave', 'heart', 'hug', 'breathe', 'sunset', 'push', 'kiss', 'flower', 'picnic', 'stars', 'fetch', 'pet', 'whistle', 'throw', 'ball', 'horn', 'boost', 'rope', 'photo', 'snooze', 'smooch', 'bell', 'drag', 'chain', 'coffee', 'weather', 'campfire', 'fireout', 'slowdance', 'letgo']
+export const EVENTS = ['wave', 'heart', 'hug', 'breathe', 'sunset', 'push', 'kiss', 'flower', 'picnic', 'stars', 'fetch', 'pet', 'whistle', 'throw', 'ball', 'horn', 'boost', 'rope', 'photo', 'snooze', 'smooch', 'bell', 'drag', 'chain', 'coffee', 'weather', 'campfire', 'fireout', 'slowdance', 'letgo',
+  // Nightfall (append only)
+  'hstart', 'hquit', 'hdoor', 'hfire', 'hlever', 'hflare', 'hdecoy', 'hend', 'hping', 'htree', 'hslam', 'hfake', 'hforce']
 
 /** Anything arriving from the other browser is clamped and whitelisted before it touches the scene. */
 export function cleanState(s: unknown): NetState | null {
@@ -65,7 +69,8 @@ export function cleanState(s: unknown): NetState | null {
     ...(typeof o.yx === 'number' && typeof o.yz === 'number' ? { yx: num(o.yx, -460, 460) ?? 0, yz: num(o.yz, -460, 460) ?? 0, yw: num(o.yw, -1e4, 1e4) ?? 0, yv: num(o.yv, -10, 10) ?? 0, ys: num(o.ys, -1, 1) ?? 0 } : {}),
     ...(typeof o.jc === 'number' ? { jc: Math.floor(num(o.jc, 0, 0x7fff) ?? 0) } : {}),
     ...(typeof o.ac === 'number' ? { am: Math.floor(num(o.am, 0, 5) ?? 0), aq: num(o.aq, 0, 8) ?? 0, hh: o.hh ? 1 : 0, ...(o.dg ? { dg: 1 } : {}), ac: Math.floor(num(o.ac, 0, 6) ?? 0), ...(o.rd ? { rd: 1 } : {}) } : {}),
-    ...(typeof o.gs === 'number' ? { gs: Math.floor(num(o.gs, 0, 3) ?? 0), gx: num(o.gx, -460, 460) ?? 0, gz: num(o.gz, -460, 460) ?? 0, gt: o.gt === 1 ? 1 : 0 } : {}),
+    ...(typeof o.hs === 'number' ? { hs: Math.floor(num(o.hs, 0, 399) ?? 0), hd: Math.floor(num(o.hd, 0, 2) ?? 0), hm: Math.floor(num(o.hm, 0, 0xfffffff) ?? 0), hi: Math.floor(num(o.hi, 0, 0xffff) ?? 0), hp: Math.floor(num(o.hp, 0, 63) ?? 0), he: Math.floor(num(o.he, 0, 5) ?? 0) } : {}),
+    ...(typeof o.gs === 'number' ? { gs: Math.floor(num(o.gs, 0, 7) ?? 0), gx: num(o.gx, -460, 460) ?? 0, gz: num(o.gz, -460, 460) ?? 0, gt: o.gt === 1 ? 1 : 0 } : {}),
     ...(typeof o.sn === 'number' ? { sn: Math.floor(num(o.sn, 0, 1e9) ?? 0), sk: Math.floor(num(o.sk, 0, 7) ?? 0), wx: Math.floor(num(o.wx, 0, 15) ?? 0), cy: o.cy === 1 ? 1 : 0 } : {}),
     ...(typeof o.at === 'number' ? { at: num(o.at, 0, 1e11) ?? 0 } : {}),
     ...(typeof o.kb === 'number' ? { kb: Math.floor(num(o.kb, 0, 4095) ?? 0), ke: Math.floor(num(o.ke, 0, 1e6) ?? 0) } : {}),

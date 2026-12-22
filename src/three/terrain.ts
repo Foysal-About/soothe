@@ -224,11 +224,14 @@ export interface Bridge { x: number; z: number; yaw: number; len: number; w: num
 export const BRIDGES: Bridge[] = []
 const BR_RAMP = 0.5
 /** deck height at x,z if a bridge is overhead there, else -Infinity. Deck = straight line between the banks plus a gentle arch. */
+/** Nightfall breaks one bridge: its middle (t 0.4..0.6) is not walkable while `b` is set (null = every bridge whole) */
+export const BROKEN: { b: Bridge | null } = { b: null }
 export function deckAt(x: number, z: number) {
   for (const b of BRIDGES) {
     const dx = x - b.ax, dz = z - b.az, ux = (b.bx - b.ax) / b.len, uz = (b.bz - b.az) / b.len
     const t = (dx * ux + dz * uz) / b.len, lat = Math.abs(-dx * uz + dz * ux)
     if (t < 0 || t > 1 || lat > b.w / 2 + BR_RAMP) continue
+    if (b === BROKEN.b && t > 0.4 && t < 0.6) continue
     const y = b.ya + (b.yb - b.ya) * t + b.rise * Math.pow(Math.sin(Math.PI * t), 0.8)
     return lat > b.w / 2 ? y - (lat - b.w / 2) / BR_RAMP * 0.35 : y
   }

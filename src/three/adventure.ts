@@ -87,7 +87,7 @@ export class Adventure {
   private free = false // being dragged, I pulled free: ignore their pull until they let go
   private line = false; private dir = 1; private modeT = 0; private from = new THREE.Vector3()
   private zone: Zone = 'valley'; private lastZone: Zone = 'valley'; private wetT = 0; private heldOnce = false; private offerT = 0
-  private holding = false; private wasIn = false; private bal = 0
+  holding = false; private wasIn = false; private bal = 0
   private me = { pos: new THREE.Vector3(), grips: [new THREE.Vector3(), new THREE.Vector3()] as [THREE.Vector3, THREE.Vector3] }
   private them = { pos: new THREE.Vector3(), grips: [new THREE.Vector3(), new THREE.Vector3()] as [THREE.Vector3, THREE.Vector3] }
   private handAt = new THREE.Vector3(); private grips: [THREE.Vector3, THREE.Vector3] | null = null

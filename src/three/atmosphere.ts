@@ -18,7 +18,7 @@ const LOOKS: Record<SkyKind, Look> = {
   night: { horizon: '#1d2a4a', mid: '#131d3c', zenith: '#050a1c', fog: '#18223e', fogK: 1.2, sun: '#a9bcff', sunI: 0.7, dir: [-0.4, 0.5, 0.6], glow: '#cfdcff', band: '#1a2a5c', hemiSky: '#5568a8', hemiGround: '#243044', hemiI: 0.75, grass: [0.34, 0.44, 0.6], tone: '#3b4a78', stars: 1, water: 0.5 },
 }
 const FLASH = new THREE.Color('#dfe6ff')
-const RAIN_GREY = new THREE.Color('#8a96a2'), MIST_GREY = new THREE.Color('#c9d3da'), JUNGLE_FOG = new THREE.Color('#2f5a40')
+const RAIN_GREY = new THREE.Color('#8a96a2'), MIST_GREY = new THREE.Color('#c9d3da'), JUNGLE_FOG = new THREE.Color('#2f5a40'), DREAD_FOG = new THREE.Color('#06090b')
 const mix = (a: number, b: number, k: number) => a + (b - a) * k
 const hash = (n: number) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x) }
 
@@ -64,6 +64,9 @@ export class Atmosphere {
   /** 0..1: deep under a jungle canopy (dimmer, greener, thicker air) */
   private shade = 0
   setShade(k: number) { if (Math.abs(k - this.shade) > 0.004) { this.shade = k; this.apply() } }
+  /** Nightfall: 0 normal, 1 near-black, thick fog, the moon nearly gone */
+  private dread = 0
+  setDread(k: number) { if (Math.abs(k - this.dread) > 0.004) { this.dread = k; this.apply() } }
   update(dt: number, cam: THREE.Vector3) {
     this.rain.update(dt, cam, this.rainK * (1 + 0.5 * this.stormK)); this.snow.update(dt, cam, this.snowK)
     if (this.stormK > 0.02) this.lightning()
@@ -104,9 +107,10 @@ export class Atmosphere {
     if (fl > 0.01) { const w = FLASH; HORIZON.lerp(w, fl * 0.45); ZENITH.lerp(w, fl * 0.3); (sky.dome.uniforms.uMid.value as THREE.Color).lerp(w, fl * 0.4) }
     SUN_DIR.copy(c.dir)
     sky.dome.uniforms.uGlow.value.copy(c.glow).multiplyScalar(1 - r * 0.8); sky.dome.uniforms.uBand.value.copy(c.band).multiplyScalar(1 - r * 0.7)
-    const fog = scene.fog as THREE.FogExp2; grey(fog.color, c.fog, g * 1.1); fog.density = this.p.fogBase * c.fogK * (1 + r * 1.4 + sn * 1.8 + m * 3.6 + this.shade * 1.3); fog.color.lerp(JUNGLE_FOG, this.shade * 0.55)
+    const fog = scene.fog as THREE.FogExp2; grey(fog.color, c.fog, g * 1.1); fog.density = this.p.fogBase * c.fogK * (1 + r * 1.4 + sn * 1.8 + m * 3.6 + this.shade * 1.3) * (1 + this.dread * 3.2); fog.color.lerp(JUNGLE_FOG, this.shade * 0.55).lerp(DREAD_FOG, this.dread * 0.85)
     sun.color.copy(c.sun); sun.intensity = c.sunI * (1 - 0.6 * r - 0.35 * sn - 0.45 * m) * (1 - 0.3 * st) * (1 - 0.42 * this.shade) + fl * 2.5
-    hemi.color.copy(c.hemiSky); hemi.groundColor.copy(c.hemiGround); hemi.intensity = c.hemiI * (1 - 0.25 * r - 0.25 * st) * (1 - 0.18 * this.shade) + fl * 2.2
+    sun.intensity *= 1 - 0.8 * this.dread
+    hemi.color.copy(c.hemiSky); hemi.groundColor.copy(c.hemiGround); hemi.intensity = c.hemiI * (1 - 0.25 * r - 0.25 * st) * (1 - 0.18 * this.shade) * (1 - 0.62 * this.dread) + fl * 2.2
     const dim = 1 - 0.3 * r - 0.12 * m, cool = sn * 0.08 // snow: a little paler and cooler
     this.p.grass.set(c.grass.x * dim + cool, c.grass.y * dim + cool, c.grass.z * dim + cool * 1.6)
     this.tone.copy(c.tone).multiplyScalar(1 - 0.25 * Math.min(1, wet))

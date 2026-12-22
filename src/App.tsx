@@ -25,6 +25,7 @@ import { update as bumpProgress, remember } from './progress'
 import { canFullscreen, toggleFullscreen, useFullscreen } from './ui/Landscape'
 import { Minimap } from './ui/Minimap'
 import { Icon } from './ui/Icon'
+import { HorrorHud, NightfallStart } from './ui/HorrorHud'
 import { RotateCard, goLandscape, useAutoFullscreen } from './ui/Landscape'
 
 type Act = [icon: string, label: string, fn: () => void, keepOpen?: boolean]
@@ -77,6 +78,8 @@ export default function App() {
   const [cr, setCr] = useState({ near: false, on: false, drv: false, pal: false, kmh: 0, lights: false }) // contextual car menu
   const [bn, setBn] = useState({ i: -1, on: false, pal: false, bed: false }) // contextual bench menu
   const [flying, setFlying] = useState(false)
+  const [night, setNight] = useState(false) // Nightfall is running
+  const [nfStart, setNfStart] = useState(false)
   const [chained, setChained] = useState(false)
   const [av, setAv] = useState<ActView | null>(null); const [actOpen, setActOpen] = useState(false); const fs = useFullscreen()
   const [pup, setPup] = useState({ near: false, fire: false, busy: false, follow: false, hold: false, house: false, inside: false, brew: false }) // Paapie, the hearth and the house
@@ -105,7 +108,8 @@ export default function App() {
       const y = { near: g.bikeNear(), on: g.ctl.onBike, front: g.pedaling, pal: !!g.mp?.remote?.bikeSeat }
       setBk((o) => (o.near === y.near && o.on === y.on && o.front === y.front && o.pal === y.pal ? o : y))
       { const v = g.adventure.view(), j = JSON.stringify(v); setAdv((o) => (o && JSON.stringify(o) === j ? o : v.inRegion ? v : null)); setHand(v.inRegion ? null : v.hand); setDrag(v.drag) } // off the mountain the hand chip sits under the partner pill
-      { const v = g.hollow.view(g.ctl.pos, g.mp?.remote ? g.mp.name : null), j = JSON.stringify(v); setHol((o) => (o && JSON.stringify(o) === j ? o : v.inRegion ? v : null)) }
+      { const v = g.hollow.view(g.ctl.pos, g.mp?.remote ? g.mp.name : null), j = JSON.stringify(v); setHol((o) => (o && JSON.stringify(o) === j ? o : v.inRegion && !g.horror.on ? v : null)) }
+      setNight(g.horror.on)
       const ci = g.benchNear(), c = { i: ci, on: g.ctl.onBench, pal: ci >= 0 && g.partnerOnBench(ci), bed: ci >= 0 && g.benches[ci].spot.kind === 'kbed' }
       setBn((o) => (o.i === c.i && o.on === c.on && o.pal === c.pal && o.bed === c.bed ? o : c))
       if (g.acts) { const v = { ...g.actView(), folk: g.villagerNear() }, j = JSON.stringify(v); setAv((o) => (o && JSON.stringify(o) === j ? o : v)) }
@@ -277,6 +281,7 @@ export default function App() {
           </ul>
           <p className="mt-1.5 text-xs opacity-80">{hol.hint}</p>
           {hol.partner && <p className="mt-1 text-xs opacity-70">Walk with {hol.partner}. Q holds hands.</p>}
+          <button className="chip mt-2 !min-h-9 !px-3 !text-xs" onClick={() => { game.current?.input.hold(true); setNfStart(true) }}>Nightfall…</button>
         </aside>
       )}
       {adv && ui && (
@@ -293,7 +298,7 @@ export default function App() {
         </aside>
       )}
 
-      <nav aria-label="Things to do" className={`nav-chips absolute inset-x-0 bottom-0 flex gap-2 pl-[148px] pr-[5rem] pt-2 transition-all duration-700 [&>*:first-child]:ml-auto [&>*:last-child]:mr-auto sm:gap-2 sm:px-4 ${ui && !cr.on ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-6 opacity-0'}`} style={{ paddingBottom: 'max(1.1rem, env(safe-area-inset-bottom))' }}>
+      <nav aria-label="Things to do" className={`nav-chips absolute inset-x-0 bottom-0 flex gap-2 pl-[148px] pr-[5rem] pt-2 transition-all duration-700 [&>*:first-child]:ml-auto [&>*:last-child]:mr-auto sm:gap-2 sm:px-4 ${ui && !cr.on && !night ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-6 opacity-0'}`} style={{ paddingBottom: 'max(1.1rem, env(safe-area-inset-bottom))' }}>
         <button className="chip" onClick={act(() => game.current?.ctl.pond())} aria-label="Sit by the pond" title="Sit by the pond"><Icon n="pond" /><span className="lbl">Sit by the pond</span></button>
         <button className="chip" onClick={act(() => game.current?.ctl.treeRest())} aria-label="Rest under a tree" title="Rest under a tree"><Icon n="tree" /><span className="lbl">Rest under a tree</span></button>
         <button className="chip" onClick={act(() => game.current?.ctl.hilltop())} aria-label="Climb a hill" title="Climb a hill"><Icon n="hill" /><span className="lbl">Climb a hill</span></button>
@@ -435,6 +440,8 @@ export default function App() {
       {quiet && <p className="pointer-events-none absolute inset-x-0 bottom-5 text-center font-serif text-sm italic text-cream/90 [text-shadow:0_1px_8px_rgba(47,74,54,.7)]">Tap anywhere to come back</p>}
 
       <Minimap game={getGame} visible={ui} />
+      {started && <HorrorHud game={game.current} mobile={matchMedia('(pointer: coarse)').matches} />}
+      {nfStart && game.current && <NightfallStart game={game.current} onClose={() => { setNfStart(false); game.current?.input.hold(false) }} />}
       {flash && <div className="pointer-events-none absolute inset-0 z-50 bg-white/80 transition-opacity duration-300" />}
       <RotateCard />
       <div className={`absolute right-3 z-30 flex gap-2 transition-opacity sm:right-5 ${shot ? 'pointer-events-none opacity-0' : ''} ${ui ? 'top-[9.4rem] sm:top-[12.6rem] [@media(max-height:500px)]:top-2 [@media(max-height:500px)]:right-[7.4rem]' : 'top-3 sm:top-4'}`} style={{ marginTop: 'env(safe-area-inset-top)' }}>

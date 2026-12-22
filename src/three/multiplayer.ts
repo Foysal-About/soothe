@@ -291,13 +291,14 @@ export class Multiplayer {
         if (m.status === 'online') { this.onNote?.(`${this.name} is here`); this.lastKey = '' } // send at once so they see you straight away
         break
       case 'partner': if (this.remote) this.remote.setMember(m.partner); else this.remote = new RemotePlayer(this.game, m.partner); this.onPartner?.(m.partner, this.status); break
-      case 's': this.remote?.push(m.s); this.takeSky(m.s); this.game.ghost.receive(m.s); if (m.s.pt) this.game.paapie.receive(m.s, performance.now() / 1000); break
+      case 's': this.remote?.push(m.s); this.takeSky(m.s); this.game.ghost.receive(m.s); this.game.horror.receive(m.s); if (m.s.pt) this.game.paapie.receive(m.s, performance.now() / 1000); break
       case 'e': this.onEvent(m.n, m.d); break
     }
   }
 
   private onEvent(n: string, d: { x?: number; z?: number }) {
     this.moment(n)
+    if (this.game.horror.onEvent(n, d)) return
     const r = this.remote; if (!r) return
     const hp = new THREE.Vector3(r.pos.x, r.rig.headWorld.y + 0.4, r.pos.z)
     if (n === 'heart') this.game.spawnHeart(hp)
@@ -381,7 +382,7 @@ export class Multiplayer {
     const c = this.game.ctl
     this.sendAcc += dt
     const sg = c.onSwing ? c.seat!.slot + 1 : 0, bt = c.inBoat ? c.seat!.slot + 1 : 0, b = this.game.boat, ct = c.inCar ? c.seat!.slot + 1 : 0, car = this.game.car, yt = c.onBike ? c.seat!.slot + 1 : 0
-    const key = `${sg}|${bt}|${ct}|${yt}|${this.game.adventure?.mode ?? 0}|${this.game.adventure?.hh ? 1 : 0}|${this.game.adventure?.dg ? 1 : 0}|${this.game.adventure?.ac ?? 0}|${c.flying ? 1 : 0}|${c.posture}|${c.emote?.n ?? ''}|${c.emoteSeq}|${c.breathing ? 1 : 0}|${this.game.tether.on ? 1 : 0}|${this.game.tether.hopping ? 1 : 0}|${this.game.skySeq}|${this.game.ghost.state}${this.game.ghost.target}`
+    const key = `${sg}|${bt}|${ct}|${yt}|${this.game.adventure?.mode ?? 0}|${this.game.adventure?.hh ? 1 : 0}|${this.game.adventure?.dg ? 1 : 0}|${this.game.adventure?.ac ?? 0}|${c.flying ? 1 : 0}|${c.posture}|${c.emote?.n ?? ''}|${c.emoteSeq}|${c.breathing ? 1 : 0}|${this.game.tether.on ? 1 : 0}|${this.game.tether.hopping ? 1 : 0}|${this.game.skySeq}|${this.game.ghost.state}${this.game.ghost.target}|${this.game.horror.sendKey}`
     // 15 Hz while anything moves, 2 Hz while you stand still, 1 Hz with nobody to see it; instantly on any posture/emote change.
     // (Supabase's free tier counts messages, and a couple resting by the pond needs almost none.)
     const now = performance.now() / 1000, pup = this.game.paapie.payload(now), boo = this.game.ghost.payload(now), sent = this.sent
@@ -389,7 +390,7 @@ export class Multiplayer {
     const every = this.status !== 'online' ? 1 : moving ? 1 / 15 : 0.5
     if (this.sendAcc >= every || key !== this.lastKey) {
       this.sendAcc = 0; this.lastKey = key; sent.x = c.pos.x; sent.y = c.pos.y; sent.z = c.pos.z; sent.yaw = c.yaw
-      this.net.send({ t: 's', s: { x: c.pos.x, y: c.pos.y, z: c.pos.z, yaw: Math.atan2(Math.sin(c.yaw), Math.cos(c.yaw)), sp: c.speed, run: c.run, po: c.posture, em: c.emote?.n ?? null, ed: c.emote?.d ?? 0, ei: c.emoteSeq, br: c.breathing ? 1 : 0, sg, sa: sg ? c.swing!.angle : 0, sv: sg ? c.swing!.vel : 0, bt, bp: b.p, bv: b.v, bd: b.dir, bl: b.lat, fl: c.flying || this.game.tether.hopping ? 1 : 0, ch: this.game.tether.on ? 1 : 0, ...(this.game.charId ? { cid: this.game.charId } : {}), ...this.carFields(ct, car), ...this.bikeFields(yt), ...(this.game.hollow.mask ? { jc: this.game.hollow.mask } : {}), ...this.game.adventure?.payload(), ...this.skyFields(), ...pup, ...boo } })
+      this.net.send({ t: 's', s: { x: c.pos.x, y: c.pos.y, z: c.pos.z, yaw: Math.atan2(Math.sin(c.yaw), Math.cos(c.yaw)), sp: c.speed, run: c.run, po: c.posture, em: c.emote?.n ?? null, ed: c.emote?.d ?? 0, ei: c.emoteSeq, br: c.breathing ? 1 : 0, sg, sa: sg ? c.swing!.angle : 0, sv: sg ? c.swing!.vel : 0, bt, bp: b.p, bv: b.v, bd: b.dir, bl: b.lat, fl: c.flying || this.game.tether.hopping ? 1 : 0, ch: this.game.tether.on ? 1 : 0, ...(this.game.charId ? { cid: this.game.charId } : {}), ...this.carFields(ct, car), ...this.bikeFields(yt), ...(this.game.hollow.mask ? { jc: this.game.hollow.mask } : {}), ...this.game.adventure?.payload(), ...this.skyFields(), ...this.game.horror.payload(), ...pup, ...boo } })
     }
   }
 

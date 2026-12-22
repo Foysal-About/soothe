@@ -11,7 +11,8 @@ describe('cleanState (trust boundary for everything the partner sends)', () => {
     for (const bad of ['evil', 7, null, { a: 1 }]) expect(cleanState({ ...ok, cid: bad })).not.toHaveProperty('cid')
   })
   test('passes the shared sky through, clamped', () => expect(cleanState({ ...ok, sn: 4, sk: 99, wx: -2, cy: 1 })).toMatchObject({ sn: 4, sk: 7, wx: 0, cy: 1 }))
-  test('passes the ghost through, clamped', () => expect(cleanState({ ...ok, gs: 9, gx: 1e4, gz: 3, gt: 5 })).toMatchObject({ gs: 3, gx: 460, gz: 3, gt: 0 }))
+  test('passes the ghost through, clamped', () => expect(cleanState({ ...ok, gs: 9, gx: 1e4, gz: 3, gt: 5 })).toMatchObject({ gs: 7, gx: 460, gz: 3, gt: 0 }))
+  test('passes a Nightfall run through, clamped', () => expect(cleanState({ ...ok, hs: 12, hd: 9, hm: -1, hi: 3, hp: 99, he: 2 })).toMatchObject({ hs: 12, hd: 2, hm: 0, hi: 3, hp: 63, he: 2 }))
   test('accepts the dance emote', () => expect(cleanState({ ...ok, em: 'dance' })).toMatchObject({ em: 'dance' }))
   test('rejects non-objects and missing or non-finite positions', () => {
     for (const bad of [null, undefined, 3, 'x', [], { ...ok, x: NaN }, { ...ok, z: Infinity }, { ...ok, yaw: '1' }, { y: 0, z: 0, yaw: 0 }]) expect(cleanState(bad)).toBeNull()

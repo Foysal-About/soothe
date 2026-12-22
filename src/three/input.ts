@@ -17,6 +17,8 @@ export interface InputHandlers {
   drag?(): void
   /** Q: offer, take or let go of a hand */
   hand?(): void
+  /** any other letter key (Nightfall: L, R, T, V) */
+  key?(k: string): void
 }
 
 export class Input {
@@ -31,6 +33,8 @@ export class Input {
   flying = false
   /** touch up/down buttons for flight, -1..1 */
   lift = 0
+  /** the touch Sprint button (Nightfall) */
+  sprint = false
   readonly axes = { x: 0, y: 0, mag: 0, run: false, fast: false, kb: false, lift: 0 }
 
   constructor(canvas: HTMLCanvasElement, h: InputHandlers) {
@@ -54,7 +58,7 @@ export class Input {
     const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l }
     a.x = x; a.y = y; a.mag = l
     // keyboard: Shift is a brisk walk, and a run once held for a moment (see Controller); joystick: a firm push is a brisk walk, a full push a run
-    a.run = k.has('shift') || (!a.kb && l > 0.93)
+    a.run = k.has('shift') || this.sprint || (!a.kb && l > 0.93)
     a.fast = !this.flying && !a.kb && !a.run && l > 0.62
     a.lift = Math.max(-1, Math.min(1, (k.has(' ') ? 1 : 0) - (this.flying && k.has('c') ? 1 : 0) + this.lift)) // Space up, C down
     return a
@@ -66,7 +70,7 @@ export class Input {
     if (k === ' ' && !e.repeat) this.h.jump?.()
     if (k === 'q' && !e.repeat) this.h.hand?.()
     if (k === 'g' && !e.repeat) this.h.drag?.()
-    if (MOVE_KEYS.includes(k)) { e.preventDefault(); this.keys.add(k) } else if (k === 'e' && !e.repeat) this.h.wave(); else if (k === 'f' && !e.repeat) this.h.fly?.(); else if (k === 'h' && !e.repeat) this.h.horn?.()
+    if (MOVE_KEYS.includes(k)) { e.preventDefault(); this.keys.add(k) } else if (k === 'e' && !e.repeat) this.h.wave(); else if (k === 'f' && !e.repeat) this.h.fly?.(); else if (k === 'h' && !e.repeat) this.h.horn?.(); else if (!e.repeat && k.length === 1) this.h.key?.(k)
   }
   private ku = (e: KeyboardEvent) => {
     const k = (e.key ?? '').toLowerCase(); this.keys.delete(k)

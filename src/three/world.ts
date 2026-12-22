@@ -188,7 +188,7 @@ export function buildWorldProps(mobile: boolean): WorldProps {
   const onBridge = (x: number, z: number) => BRIDGES.some((b) => { const dx = x - b.ax, dz = z - b.az, t = (dx * (b.bx - b.ax) + dz * (b.bz - b.az)) / (b.len * b.len); return t > -0.001 && t < 1.001 && Math.abs(-dx * (b.bz - b.az) / b.len + dz * (b.bx - b.ax) / b.len) < b.w })
   for (const r of ROADS) group.add(roadMesh(r, tex, (x, z) => onBridge(x, z)))
   void WALKS
-  for (const b of BRIDGES) group.add(bridgeMesh(b))
+  for (const b of BRIDGES) { const m = bridgeMesh(b); m.userData.bridge = b; group.add(m) } // Nightfall hides the pool's bridge while it is broken
   for (const s of SCENIC) group.add(s.kind === 'lookout' ? lookout(s) : picnicSpot(s))
   // white road posts with a red reflector, every 45 m along both edges of the loop
   const post = mergeGeometries([new THREE.CylinderGeometry(0.06, 0.07, 0.9, 6).translate(0, 0.45, 0), new THREE.BoxGeometry(0.1, 0.1, 0.02).translate(0, 0.72, 0.07)].map((gg, i) => { const gc = gg.toNonIndexed(); const col = new Float32Array(gc.attributes.position.count * 3); const c = new THREE.Color(i ? '#d4483a' : '#f2efe6'); for (let k = 0; k < col.length; k += 3) { col[k] = c.r; col[k + 1] = c.g; col[k + 2] = c.b } gc.setAttribute('color', new THREE.BufferAttribute(col, 3)); gc.deleteAttribute('uv'); return gc }))!

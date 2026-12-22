@@ -158,7 +158,8 @@ export class Hollow {
     this.solids.push({ x: GIANT.x, z: GIANT.z, r: 2.6 })
   }
 
-  constructor(q: Quality) {
+  /** avoid: places other modules keep clear of plants (Nightfall's village, caves, gate...) */
+  constructor(q: Quality, avoid: (x: number, z: number) => boolean = () => false) {
     const R = rng(2024), g = this.group
     const treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.95 })
     const leafMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide })
@@ -166,7 +167,7 @@ export class Hollow {
     const items = this.layout()
     const free = (x: number, z: number, trail: number) => jungleK(x, z) > 0.45 && anyPathDist(x, z) > trail && roadDist(x, z) > 6 && waterDepth(x, z) < 0.02 && Math.hypot(x - POOL.x, z - POOL.z) > 15 && slope(x, z) < 0.55
       && Math.hypot(x - SHRINE.x, z - SHRINE.z) > 8.5 && !items.some((p) => Math.hypot(p.x - x, p.z - z) < 2.4) && Math.hypot(x - POOL.x, z - (POOL.z + 18)) > 9
-      && Math.hypot(x - RUINS.x, z - RUINS.z) > 13 && Math.hypot(x - GIANT.x, z - GIANT.z) > 7 && !inKeepClearAll(x, z)
+      && Math.hypot(x - RUINS.x, z - RUINS.z) > 13 && Math.hypot(x - GIANT.x, z - GIANT.z) > 7 && !inKeepClearAll(x, z) && !avoid(x, z)
     const B = JUNGLE.box
     const spots = (n: number, trail: number) => {
       const out: { x: number; z: number }[] = []

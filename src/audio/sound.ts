@@ -61,6 +61,17 @@ class Sound {
     this.setScene(this.scene, true)
   }
 
+  /** for the Nightfall horror audio (src/audio/dread.ts): the live context and the Sounds bus, once the first gesture built them */
+  get audio(): { ctx: AudioContext; sfx: GainNode } | null { return this.ctx && this.sfxBus ? { ctx: this.ctx, sfx: this.sfxBus } : null }
+  /** 1 = the meadow as usual, 0 = music, birds and brook silenced (Nightfall); eased over a few seconds */
+  private calmK = 1
+  calm(k: number) {
+    if (Math.abs(k - this.calmK) < 0.01 || !this.ctx) return
+    this.calmK = k; const t = this.ctx.currentTime
+    if (this.music) this.music.g.gain.setTargetAtTime(k > 0.5 && this.playing ? MUSIC : 0, t, 1.5)
+    if (this.birds && this.scene === 'world') this.birds.g.gain.setTargetAtTime(AMBIENCE * k, t, 1.5)
+  }
+
   private volumes() {
     if (!this.ctx) return
     const t = this.ctx.currentTime, { music, sound } = getSettings()
@@ -78,7 +89,7 @@ class Sound {
     const go = () => {
       this.playing = src; m.el.loop = loop
       if (!m.el.src.endsWith(src)) m.el.src = BASE + src
-      m.el.currentTime = 0; void m.el.play().catch(() => {}); this.fade(m.g, gain * MUSIC, 4)
+      m.el.currentTime = 0; void m.el.play().catch(() => {}); this.fade(m.g, this.calmK > 0.5 ? gain * MUSIC : 0, 4)
     }
     if (this.playing && this.playing !== src) { this.fade(m.g, 0, 3); this.swapTimer = window.setTimeout(go, 3100) } else go()
   }
