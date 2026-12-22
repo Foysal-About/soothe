@@ -123,21 +123,24 @@ export class Tether {
     }
     if (this.trail > 0 && r) { this.trail -= dt; if ((this.trail * 6) % 1 < dt * 6) g.spawnHeart(this.p.set(r.pos.x, r.pos.y + 1.6, r.pos.z)) }
     const gr = this.away()
-    if (!gr) this.ghop = null
+    if (!gr) { this.ghop = null; if (r) r.ghostSeat = null }
+    else if (this.on && c.seat) { if (!gr.ghostSeat) { this.ghop = null; gr.ghostSeat = { ride: c.seat.ride, slot: 1 - c.seat.slot } } } // I got on: their body takes the other seat
+    else if (gr.ghostSeat) { const { ride, slot } = gr.ghostSeat; gr.ghostSeat = null; ride.standPoint(slot, this.p); gr.puppet(this.p.x, height(this.p.x, this.p.z), this.p.z, ride.yaw, 0) } // I got off: so do they
     else if (this.ghop) { // their away body flies to land in front of me, facing me
       const q = this.ghop; q.t += dt
       const k = Math.min(1, q.t / q.T), e = smoother(k), arc = Math.sin(Math.PI * k)
       const dx = q.ax - c.pos.x, dz = q.az - c.pos.z, d = Math.hypot(dx, dz) || 1
       const bx = c.pos.x + (dx / d) * 0.85, bz = c.pos.z + (dz / d) * 0.85, by = height(bx, bz), face = Math.atan2(-dx, -dz)
       const x = q.ax + (bx - q.ax) * e, z = q.az + (bz - q.az) * e, y = Math.max(q.ay + (by - q.ay) * e + q.h * arc, height(x, z) + 0.35 * arc)
-      gr.puppet(x, y, z, q.yaw + angDiff(q.yaw, face) * Math.min(1, k * 3))
+      gr.puppet(x, y, z, q.yaw + angDiff(q.yaw, face) * Math.min(1, k * 3), k < 1 ? 1 : 0)
       if ((q.trail -= dt) <= 0) { q.trail = 0.16; g.spawnHeart(this.p.set(x, y + 1.2, z)) }
       if (k >= 1) { this.ghop = null; g.spawnHeart(this.p.set(bx, by + 2, bz)) }
     } else if (this.on) { // on the chain, their away body follows me at the chain's length
       const dx = gr.pos.x - c.pos.x, dz = gr.pos.z - c.pos.z, d = Math.hypot(dx, dz), over = d - CHAIN_LEN
       const step = over <= 0 ? 0 : over > 4 ? over : Math.min(over, Math.max(c.speed, 1) * dt * 1.15), x = gr.pos.x - (dx / d) * step, z = gr.pos.z - (dz / d) * step
       const ground = height(x, z), gy = c.flying ? Math.max(ground, c.pos.y - 0.3) : ground, y = gr.pos.y + (gy - gr.pos.y) * Math.min(1, dt * 4)
-      if (step > 0 || Math.abs(y - gr.pos.y) > 0.01) gr.puppet(x, Math.max(ground, y), z, step > 0 ? Math.atan2(-dx, -dz) : gr.yaw) // in the air with me when I fly
+      const fl = c.flying && y - ground > 0.6 ? 1 : 0
+      if (step > 0 || Math.abs(y - gr.pos.y) > 0.01 || fl !== gr.flyFlag) gr.puppet(x, Math.max(ground, y), z, step > 0 ? Math.atan2(-dx, -dz) : gr.yaw, fl) // in the air with me when I fly, wings out
     }
 
     const linked = this.linked && !!r

@@ -13,6 +13,7 @@ import { Picnic } from './picnic'
 import { SKY_KINDS, WEATHERS, getSettings, setSettings, type SkyKind, type Weather } from '../settings'
 import { sound } from '../audio/sound'
 import { towSpot } from './adventure'
+import type { Ride } from './boat'
 import { remember } from '../progress'
 
 const DELAY = 110 // ms: render the partner slightly in the past so there are always two samples to blend
@@ -48,6 +49,7 @@ export class RemotePlayer {
   private buf: { t: number; x: number; y: number; z: number; yaw: number; fl: number }[] = []
   /** flying at the moment being drawn: the flag travels with the buffered positions, so wings and legs change at the right height */
   private flNow = 0
+  get flyFlag() { return this.flNow }
   get flies() { return this.flNow === 1 && this.status === 'online' }
   private towK = 0; private towV = new THREE.Vector3()
   private pose: Pose = clone(POSTURES.stand); private vel = zeroPose(); private target: Pose = clone(POSTURES.stand)
@@ -58,6 +60,8 @@ export class RemotePlayer {
   private breath = 0; private gs = 0; private rev = false
   /** what they are doing on the mountain (see adventure.ts) */
   adv = { am: 0, aq: 0, hh: 0, dg: 0, ac: 0, rd: 0 }
+  /** their screen is closed and the chain took them along: this screen seats their body beside me */
+  ghostSeat: { ride: Ride; slot: number } | null = null
   /** their end of the chain is locked */
   ch = 0
   get speed() { return this.gs }
@@ -139,7 +143,7 @@ export class RemotePlayer {
   }
 
   /** while they are away, this screen may move their body (pulled close, led on the chain) */
-  puppet(x: number, y: number, z: number, yaw: number) { this.buf = [{ t: performance.now(), x, y, z, yaw, fl: this.flNow }] }
+  puppet(x: number, y: number, z: number, yaw: number, fl = this.flNow) { this.flNow = fl; this.buf = [{ t: performance.now(), x, y, z, yaw, fl }] }
   setStatus(s: Presence) { this.status = s; this.member.status = s; this.applyStatus() }
   private applyStatus() {
     // away or not, the body stays solid (a see-through body showed its inner layers); the top pill says where they are
@@ -177,19 +181,21 @@ export class RemotePlayer {
     const myBench = ctl.inBoat ? ctl.seat : null
     if (inBoat && (!myBench || this.tgt.bt - 1 < myBench.slot)) boat.follow(this.tgt.bp, this.tgt.bv, this.tgt.bd, dt, this.tgt.bl)
     const car = this.game.car, inCar = this.carSeat > 0, bike = this.game.bike, onBike = this.bikeSeat > 0
-    const flying = this.flNow === 1 && !seated && !inBoat && !inCar && !onBike && !this.perched && this.status === 'online'
-    const sitting0 = onBike || inCar || seated || inBoat
+    const gs = this.status !== 'online' ? this.ghostSeat : null
+    const flying = this.flNow === 1 && !seated && !inBoat && !inCar && !onBike && !this.perched && !gs // also while away: the chain may carry their body through the air
+    const sitting0 = onBike || inCar || seated || inBoat || !!gs
     if (onBike) { bike.rootPos(this.bikeSeat - 1, this.rig.legLen / 2, this.tmpV); this.pos.copy(this.tmpV); this.yaw = bike.yaw; this.tilt = bike.angle }
     else if (inCar) { car.rootPos(this.carSeat - 1, this.rig.legLen / 2, this.tmpV); this.pos.copy(this.tmpV); this.yaw = car.yaw; this.tilt = car.angle }
     else if (seated) { sw.rootPos(this.tgt.sg - 1, this.rig.legLen / 2, this.tmpV); this.pos.copy(this.tmpV); this.yaw = sw.yaw; this.tilt = sw.angle }
     else if (inBoat) { boat.rootPos(this.tgt.bt - 1, this.rig.legLen / 2, this.tmpV); this.pos.copy(this.tmpV); this.yaw = boat.yaw; this.tilt = boat.angle }
+    else if (gs) { gs.ride.rootPos(gs.slot, this.rig.legLen / 2, this.tmpV); this.pos.copy(this.tmpV); this.yaw = gs.ride.yaw; this.tilt = gs.ride.angle }
     // wings: full in the air, folding away in the last metre or so above the ground, as on their own screen (none while crouched for take-off)
     const wingW = flying ? THREE.MathUtils.clamp((this.pos.y - groundY(this.pos.x, this.pos.z)) / 1.2, 0, 1) : 0
     this.flyW += (wingW - this.flyW) * (1 - Math.exp(-dt * 3.5)); if (this.flyW < 0.003 && wingW === 0) this.flyW = 0
     if (flying) this.tilt += (Math.min(1.4, this.flyW * (0.3 + 1.0 * Math.min(1, this.tgt.sp / 9))) - this.tilt) * (1 - Math.exp(-dt * 5))
     else if (!sitting0) this.tilt *= Math.exp(-dt * 8) // a ride already set it
     const mtn = this.adv.am > 0 && this.status === 'online' && !seated && !inBoat && !inCar && !onBike
-    const sitting = seated || inBoat || inCar || onBike || this.perched
+    const sitting = seated || inBoat || inCar || onBike || this.perched || !!gs
     if (!sitting && !mtn) this.pos.y = this.pos.y * 0.5 + Math.max(this.pos.y, groundY(this.pos.x, this.pos.z)) * 0.5 // never sink into the hills
     const sp0 = Math.hypot(this.pos.x - this.last.x, this.pos.z - this.last.z) / Math.max(dt, 1e-4)
     this.rev = (this.pos.x - this.last.x) * Math.sin(this.yaw) + (this.pos.z - this.last.z) * Math.cos(this.yaw) < -1e-4 && sp0 > 0.3; this.last.copy(this.pos)
