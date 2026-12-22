@@ -537,6 +537,7 @@ export class Game {
     this.boat.rowSlot = rower
     this.boat.riders = (this.ctl.inBoat ? 1 : 0) + (this.mp?.remoteInBoat ? 1 : 0)
     this.boat.update(dt, t)
+    this.tether.follow()
     const walk = inBoat || this.ctl.inCar || this.ctl.onBike ? { x: 0, y: 0, run: false, lift: 0 } : this.tether.pre(this.adventure.pre(dt, inp, this.cam.camYaw), this.cam.camYaw)
     const frame = this.ctl.update(dt, walk as typeof inp, this.cam.camYaw)
     this.adventure.post(dt, frame)

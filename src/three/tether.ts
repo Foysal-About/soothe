@@ -34,7 +34,25 @@ export class Tether {
   private away() { const r = this.game.mp?.remote; return r && r.status !== 'online' && r.rig.root.visible ? r : null }
   private ghop: { ax: number; ay: number; az: number; t: number; T: number; h: number; yaw: number; trail: number } | null = null
 
-  reset() { if (this.hop) this.game.ctl.held = null; this.on = false; this.hop = null; this.trail = 0; if (this.mesh) this.mesh.visible = this.charm!.visible = false }
+  reset() { if (this.hop) this.game.ctl.held = null; this.on = false; this.hop = null; this.trail = 0; this.rode = ''; this.ridden = false; if (this.mesh) this.mesh.visible = this.charm!.visible = false }
+
+  private rode = '' // what the partner sat on last frame
+  private ridden = false // the chain put me on this ride, so I get off when they do
+  /** on the chain, follow the partner onto (and off) whatever they sit on: car, tandem, boat, swing, bench */
+  follow() {
+    const g = this.game, c = g.ctl, r = g.mp?.remote
+    const ride = !this.linked || !r || r.status !== 'online' ? '' : r.carSeat ? 'car' : r.bikeSeat ? 'bike' : r.inBoat ? 'boat' : r.seated ? 'swing' : r.perched ? 'bench' : ''
+    if (ride === this.rode) return
+    this.rode = ride
+    if (!ride) { if (this.ridden && c.seat) { c.leaveSeat(); g.mp?.sendNow() } this.ridden = false; return }
+    if (c.seat || c.held || this.hop || g.adventure.mode || c.flying || !r) return
+    if (ride === 'car') g.carBoard()
+    else if (ride === 'bike') g.bikeBoard()
+    else if (ride === 'boat') { c.boardBoat(1 - r.boatSlot); g.mp?.sendNow() }
+    else if (ride === 'swing') { c.mountSwing(1 - r.seatSlot); g.mp?.sendNow() }
+    else { const i = g.benches.findIndex((b) => b.distTo(r.pos.x, r.pos.z) < 1.5); if (i < 0) return; g.benchSit(i) }
+    this.ridden = true; c.ev.message?.('The chain brings you along.')
+  }
 
   /** the caller's side: hearts trail the partner for the length of their flight */
   called() { this.trail = 2.6 }
@@ -62,7 +80,7 @@ export class Tether {
   /** before the controller: at the end of the chain, you can't walk further away, and you follow when they lead */
   pre(inp: Inp, camYaw: number): Inp {
     const r = this.game.mp?.remote, c = this.game.ctl
-    if (!this.linked || !r || r.status !== 'online' || this.hop || c.seat || c.held || r.seated || r.inBoat || r.carSeat) { this.carried = false; return inp }
+    if (!this.linked || !r || r.status !== 'online' || this.hop || c.seat || c.held || r.seated || r.inBoat || r.carSeat || r.bikeSeat || r.perched) { this.carried = false; return inp }
     const dx = r.pos.x - c.pos.x, dz = r.pos.z - c.pos.z, d = Math.hypot(dx, dz)
     // they flew off: the chain lifts me after them, and brings me down when they land
     const alt = r.pos.y - height(r.pos.x, r.pos.z)
@@ -123,7 +141,7 @@ export class Tether {
     }
 
     const linked = this.linked && !!r
-    if (linked && r.status === 'online' && !h && !c.seat && !c.held && !r.seated && !r.inBoat && !r.carSeat && !r.adv.am) { // the chain is taut: hold me at its length
+    if (linked && r.status === 'online' && !h && !c.seat && !c.held && !r.seated && !r.inBoat && !r.carSeat && !r.bikeSeat && !r.perched && !r.adv.am) { // the chain is taut: hold me at its length
       const dx = c.pos.x - r.pos.x, dz = c.pos.z - r.pos.z, d = Math.hypot(dx, dz), over = d - CHAIN_LEN
       if (over > 0) {
         const pull = over > 2.5 ? over - 2.5 + over * 0.25 : over * Math.min(1, dt * 12)
