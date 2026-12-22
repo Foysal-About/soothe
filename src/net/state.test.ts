@@ -57,3 +57,12 @@ test('tandem fields are clamped and optional', () => {
   expect([s.yt, s.yx, s.yv]).toEqual([2, 460, 10])
   expect(cleanState({ ...base, yt: 3 })?.yt).toBeUndefined()
 })
+
+test('the destination is a small whole number and optional', () => {
+  const base = { x: 1, y: 0, z: 2, yaw: 0, po: 'stand' }
+  expect(cleanState({ ...base, rg: 3 })?.rg).toBe(3)
+  expect(cleanState({ ...base, rg: 99.7 })?.rg).toBe(15)
+  expect(cleanState({ ...base, rg: -2 })?.rg).toBe(0)
+  expect(cleanState(base)?.rg).toBeUndefined()
+  expect(cleanEvent({ t: 'e', n: 'ruse', d: { x: 4, z: 2 } })?.n).toBe('ruse')
+})

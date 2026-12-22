@@ -156,8 +156,11 @@ export function riverAt(x: number, z: number) {
 /** a level pad the land is eased onto (the cottage); registered once by landmarks.ts */
 const PAD = { x: 0, z: 0, y: 0, r: 0, blend: 0 }
 export function setPad(x: number, z: number, y: number, r: number, blend: number) { PAD.x = x; PAD.z = z; PAD.y = y; PAD.r = r; PAD.blend = blend }
+import { REALM } from './realmLand'
+export { REALM }
 /** the ground itself, without any bridge deck over it (what the terrain mesh is built from) */
 export function landHeight(x: number, z: number) {
+  if (REALM.land) return REALM.land.height(x, z)
   let h = rawHeight(x, z)
   if (x < -190 && x > -412 && z > -120 && z < 68) { // Lumen Ridge: the valley levelled, the massif raised, the water cut in
     const k = ridgeFlat(x, z); if (k > 0) h = mix(h, RB, k)
@@ -179,6 +182,7 @@ function raisedAt(x: number, z: number, base: number) {
 }
 /** where you can stand: the ground, or a bridge deck over it */
 export function height(x: number, z: number) {
+  if (REALM.land) return REALM.land.height(x, z)
   const h = landHeight(x, z), d = ridgeDeck(x, z)
   return Math.max(h, deckAt(x, z), d ? d.y : -Infinity, RAISED.on ? raisedAt(x, z, h) : -Infinity)
 }
@@ -193,6 +197,7 @@ function rawHeight(x: number, z: number) {
 }
 /** water surface height at x,z if there is a pond or river there, else -Infinity */
 export function waterLevel(x: number, z: number) {
+  if (REALM.land) return REALM.land.water(x, z)
   if (inRidge(x, z)) { const w = ridgeWater(x, z); if (w > -1e5) return w }
   if (pondT(x, z) < 1.8) return POND_LEVEL
   for (const L of LAKES) if ((x - L.x) ** 2 + (z - L.z) ** 2 < (L.r * 1.6) ** 2 && lakeT(L, x, z) < 1.8) return L.level
@@ -205,7 +210,7 @@ export const pondLevel = POND_LEVEL
 export { pondT }
 
 export function slope(x: number, z: number) {
-  if (ridgeDeck(x, z)) return 0 // stones, the log and the bridge are narrower than the probe; their edges are guarded by the drop rule
+  if (!REALM.land && ridgeDeck(x, z)) return 0 // stones, the log and the bridge are narrower than the probe; their edges are guarded by the drop rule
   const e = 0.6
   return Math.hypot(height(x + e, z) - height(x - e, z), height(x, z + e) - height(x, z - e)) / (2 * e)
 }

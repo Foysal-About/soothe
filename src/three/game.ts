@@ -43,6 +43,8 @@ import { Activities, type ActView } from './activities'
 import { Wildlife } from './wildlife'
 import { Village, ZONES, zoneAt } from './village'
 import { getProgress, update as updateProgress } from '../progress'
+import { Travel } from './travel'
+import { REALM } from './terrain'
 
 const FOG = 0.0034
 /** metres from x,z to the nearest open water (pond or river), roughly; far away reads as 40 */
@@ -61,6 +63,10 @@ export class Game {
   adventure: Adventure = new Adventure(this)
   /** drag partner and the chain */
   tether = new Tether(this)
+  /** the destinations (src/three/realms): where you are and the trip between */
+  readonly travel = new Travel(this)
+  /** meadow meshes kept only for hiding while away (the rest are fields) */
+  private homeExtra: THREE.Object3D[] = []
   onAdventure?: () => void
   private ridgeLoading = false
   readonly swing = new Swing()
@@ -156,12 +162,12 @@ export class Game {
     this.sky = buildSky(); this.scene.add(this.sky.group)
     const terrain = new THREE.Mesh(buildTerrain(mobile ? 240 : 340), new THREE.MeshLambertMaterial({ vertexColors: true }))
     this.terrainGeo = terrain.geometry
-    terrain.receiveShadow = true; this.scene.add(terrain)
+    terrain.receiveShadow = true; this.scene.add(terrain); this.homeExtra.push(terrain)
     this.veg = buildVegetation(q); this.scene.add(this.veg.group)
     // the real plant models arrive a moment later and replace the low-poly stand-ins near the player
     loadNature().then((A) => { if (!this.disposed) this.veg.nature = buildNature(this.veg, A, q, mobile) }).catch((e) => console.warn('nature models failed to load', e))
     this.water = buildWater(SUN_DIR, HORIZON, ZENITH, FOG); this.scene.add(this.water.group)
-    this.scene.add(buildWorldProps(mobile).group, this.car.group, this.car.effects, this.bike.group)
+    { const wp = buildWorldProps(mobile).group; this.homeExtra.push(wp); this.scene.add(wp, this.car.group, this.car.effects, this.bike.group) }
     this.bike.onBump = (s) => sound.thump(s * 0.6)
     this.car.setEnvironment(carEnvironment(this.renderer, SUN_DIR))
     this.car.onSplash = (x, z, s) => this.water.ripple(x, z, s)
@@ -195,7 +201,7 @@ export class Game {
     this.cam = new OrbitCamera(this.camera, { canopies: [...this.veg.canopies, ...this.swing.canopySpheres()], trunks: [...this.veg.solids, ...this.village.solids, ...this.hollow.solids, this.swing.solid] })
 
     this.ctl.yaw = this.ctl.faceYaw = 2.1
-    const garden = buildGarden(q); this.scene.add(garden.group, ...this.benches.map((b) => b.group))
+    const garden = buildGarden(q); this.scene.add(garden.group, ...this.benches.map((b) => b.group)); this.homeExtra.push(garden.group)
     this.veg.flowerSpots.push(...garden.spots) // the butterflies find the garden
     this.paapie = new Paapie(mobile ? 3 : 5); this.cottage = new Cottage(q); this.scene.add(this.cottage.group, this.cottage.coffee.held, this.paapie.group, this.ball.mesh)
     { // the landing marker shown while aiming a throw: a ring where it will land and a dotted arc to it
@@ -205,7 +211,7 @@ export class Game {
       this.aimRing.visible = this.aimDots.visible = false; this.scene.add(this.aimRing, this.aimDots)
     }
      this.veg.flowerSpots.push(...this.cottage.spots)
-    const tulips = buildTulipPatches(q, this.veg.solids); this.scene.add(tulips.group); this.veg.flowerSpots.push(...tulips.spots) // and the wild tulips
+    const tulips = buildTulipPatches(q, this.veg.solids); this.scene.add(tulips.group); this.homeExtra.push(tulips.group); this.veg.flowerSpots.push(...tulips.spots) // and the wild tulips
     this.ctl.solids = [...this.veg.solids, ...this.village.solids, ...this.hollow.solids, this.swing.solid, ...garden.solids, ...this.benches.flatMap((b) => b.solids), ...this.cottage.solids]; this.paapie.solids = this.ctl.solids; this.paapie.onHeart = (p) => this.ambient.spawnHeart(p); this.ctl.swing = this.swing; this.ctl.boat = this.boat; this.ctl.car = this.car; this.car.solids = this.ctl.solids; this.parkCar(); this.ctl.bike = this.bike; this.bike.solids = this.ctl.solids; this.parkBike(); this.ctl.bigTrees = this.veg.bigTrees
     this.ctl.ev = { ...ev, step: (side, power, wet) => { if (this.avatar.footfall === undefined) sound.step(wet ? 'water' : 'grass', side, power, 0) }, splash: (x, z) => { this.water.ripple(x, z, 1.8); setTimeout(() => this.water.ripple(x, z, 1.2), 160) }, ripple: (x, z, s) => { this.water.ripple(x, z, s); ev.ripple?.(x, z, s) }, heart: (p) => { this.spawnHeart(p); ev.heart?.(p) } }
 
@@ -216,9 +222,9 @@ export class Game {
       sound.baa(Math.hypot(x - this.ctl.pos.x, z - this.ctl.pos.z), (dx * -Math.cos(yaw) + dz * Math.sin(yaw)) / d)
     }
 
-    this.ctl.inCorridor = inRidge; this.ctl.noFly = (x, z) => inRidge(x, z)
+    this.ctl.inCorridor = (x, z) => !REALM.land && inRidge(x, z); this.ctl.noFly = (x, z) => !REALM.land && inRidge(x, z)
     this.input = new Input(canvas, { rotate: (dx, dy) => { this.lastLook = performance.now(); this.cam.rotate(dx, dy) }, horn: () => this.horn(), zoom: (dy) => this.cam.zoom(dy), click: (e) => this.click(e), wave: () => this.interact(), key: (k) => this.key(k), fly: () => this.toggleFlight(), jump: () => this.jump(), hand: () => this.hand(), drag: () => this.adventure?.drag() })
-    this.unsub = onSettings(() => { const s = getSettings(); if (s.quality !== this.qual) this.applyQuality(); this.atmo.set(s.sky, s.weather); this.shareSky(s) })
+    this.unsub = onSettings(() => { const s = getSettings(); if (s.quality !== this.qual) this.applyQuality(); this.applySky(); this.shareSky(s) })
     this.ro.observe(canvas)
     this.applyQuality()
     this.raf = requestAnimationFrame(this.loop)
@@ -248,13 +254,24 @@ export class Game {
 
   /** back to the home screen without reloading: drop the partner connection, return to Momo, stop the keys */
   reset() {
-    this.mp?.dispose(); this.mp = null; this.picnic.clear(); this.hollow.reset(); this.adventure = new Adventure(this); this.tether.reset(); this.ctl.held = null; this.horror.quit(false)
+    this.travel.reset(); this.mp?.dispose(); this.mp = null; this.picnic.clear(); this.hollow.reset(); this.adventure = new Adventure(this); this.tether.reset(); this.ctl.held = null; this.horror.quit(false)
     this.ball.hide(); this.aim.on = false; this.throwing = false; this.aimRing.visible = this.aimDots.visible = false; this.paapie.setAuthority(true)
     this.charId = null; this.setRig(new Avatar()); this.teleport(0, 0, 2.1); this.car.v = 0; this.carOwner = 'none'; this.parkCar(); this.bikeOwner = 'none'; this.parkBike(); sound.engine(0, 0, 0, 0)
     this.ctl.quiet = false; this.mySlot = 0
     this.input.hold(true)
     if (document.pointerLockElement) document.exitPointerLock()
   }
+
+  /** the meadow's meshes: hidden while you are in a destination (Travel) */
+  homeObjects(): THREE.Object3D[] {
+    return [...this.homeExtra, this.veg.group, this.water.group, this.car.group, this.car.effects, this.bike.group, this.swing.group, this.boat.group, this.boat.dock, this.flock.group,
+      this.hollow.group, ...this.ghost.parts, ...this.benches.map((b) => b.group), this.cottage.group, this.paapie.group, this.ball.mesh, this.acts.group, this.wild.group,
+      this.village.group, this.horror.root, this.aimRing, this.aimDots]
+  }
+  /** the sky from the settings, with the weather a destination always has (snow in the peaks) */
+  applySky() { const s = getSettings(); this.atmo.set(s.sky, this.travel.weather ?? s.weather) }
+  /** a café pours a mug straight into a hand */
+  giveMug(who: 'me' | 'pal') { this.cottage.coffee.give(who) }
 
   resize = () => {
     const w = this.canvas.clientWidth || innerWidth, h = this.canvas.clientHeight || innerHeight
@@ -300,7 +317,7 @@ export class Game {
   /** the mountain's meshes, fetched the first time anyone gets near (the analytic land is already in the main bundle) */
   loadRidge() {
     if (this.ridgeLoading) return; this.ridgeLoading = true
-    import('./ridgeScene').then((m) => { if (!this.disposed) { const sc = m.buildRidgeScene(this); this.scene.add(sc.group); this.adventure.scene = sc } }).catch((e) => { this.ridgeLoading = false; console.warn('mountain failed to load', e) })
+    import('./ridgeScene').then((m) => { if (!this.disposed) { const sc = m.buildRidgeScene(this); this.scene.add(sc.group); this.homeExtra.push(sc.group); if (this.travel.away) sc.group.visible = false; this.adventure.scene = sc } }).catch((e) => { this.ridgeLoading = false; console.warn('mountain failed to load', e) })
   }
   /** to base camp, from the Mountain chip */
   private bodies: Body[] = [0, 1].map(() => ({ p: new THREE.Vector3(), s: 0, yaw: 0, speed: 0, light: false, hide: -1, frozen: false, safe: false }))
@@ -344,7 +361,7 @@ export class Game {
     else { const p = this.acts.light_fire(this.ctl.pos, this.ctl.faceYaw); if (p) this.mp?.emit('campfire', { x: p.x, z: p.z }) }
   }
   /** a treat or a brush: Paapie wiggles, hearts rise; counts toward a badge */
-  villagerNear() { const v = this.wild.near(this.ctl.pos); return v ? v.name : null }
+  villagerNear() { if (this.travel.away) return null; const v = this.wild.near(this.ctl.pos); return v ? v.name : null }
   talkVillager() { const v = this.wild.near(this.ctl.pos); if (!v) return; this.ctl.ev.message?.(this.wild.talk(v)); updateProgress((p) => { p.count.talk++; return p }) }
   carePup(kind: 'treat' | 'groom') {
     const p = this.paapie; if (this.pupNear() === false) return
@@ -356,12 +373,12 @@ export class Game {
   tea() { this.acts.makeTea(this.cottage.inside) }
   plant() { this.acts.plant(this.ctl.pos, this.ctl.faceYaw) }
   waterFlowers() { this.acts.waterNearest(this.ctl.pos) }
-  toHollow() { this.teleport(HOLLOW_GATE.x, HOLLOW_GATE.z, HOLLOW_GATE.yaw) }
-  toMountain() { const c = Adventure.camp; this.teleport(c.x, c.z, c.yaw); this.loadRidge() }
+  toHollow() { if (!this.travel.go(0, undefined, true)) return; this.teleport(HOLLOW_GATE.x, HOLLOW_GATE.z, HOLLOW_GATE.yaw) }
+  toMountain() { if (!this.travel.go(0, undefined, true)) return; const c = Adventure.camp; this.teleport(c.x, c.z, c.yaw); this.loadRidge() }
   /** Space on foot: a jump (in flight Space climbs, in the car it is the handbrake) */
   jump() { if (this.input.active && !this.ctl.flying && !this.ctl.seat && !(this.frozen > 0)) { if (this.ctl.jump()) this.mp?.sendNow() } }
   /** E: the mountain's current interaction if there is one, else a wave */
-  interact() { if (this.horror?.interact()) return; if (!this.adventure?.interact()) this.ctl.wave() }
+  interact() { if (this.horror?.interact()) return; if (this.travel.away) { const i = this.travel.near(); if (i >= 0 && this.travel.info!.spots[i].kind === 'use') { this.travel.use(i); return } } if (!this.adventure?.interact()) this.ctl.wave() }
   /** letter keys the input does not handle itself (Nightfall's L, R, T, V) */
   key(k: string) { this.horror?.key(k) }
   /** Q: offer your hand, take theirs, or let go */
@@ -383,9 +400,12 @@ export class Game {
     const seatOf = (v: NetState): Ride | null => v.ct ? this.car : v.yt ? this.bike : v.bt ? this.boat : v.sg ? this.swing
       : v.po === 'perch' ? this.benches.find((b) => b.distTo(v.x, v.z) < 1.5) ?? null : null
     const r = this.mp?.remote
-    if (r && o) { const ride = seatOf(o); if (ride) r.ghostSeat = { ride, slot: o.ct ? o.ct - 1 : o.yt ? o.yt - 1 : o.bt ? o.bt - 1 : o.sg ? o.sg - 1 : 1 - this.mySlot } }
+    const org = ((o?.kb ?? 0) >> 5) & 15; if (r && org) r.setRealm(org) // they were last in a destination
+    if (r && o && !org) { const ride = seatOf(o); if (ride) r.ghostSeat = { ride, slot: o.ct ? o.ct - 1 : o.yt ? o.yt - 1 : o.bt ? o.bt - 1 : o.sg ? o.sg - 1 : 1 - this.mySlot } }
     if (!s) return
     if (s.ch && r) this.tether.on = true
+    const rg = ((s.kb ?? 0) >> 5) & 15 // the destination I was in (packed into the saved kb field)
+    if (rg) { this.travel.go(rg, { x: s.x, z: s.z, yaw: s.yaw }); return }
     const c = this.ctl, ride = seatOf(s), slot = s.ct ? s.ct - 1 : s.yt ? s.yt - 1 : s.bt ? s.bt - 1 : s.sg ? s.sg - 1 : this.mySlot
     if (ride) {
       const p = ride.standPoint(slot, this.tmp); this.teleport(p.x, p.z, ride.yaw)
@@ -411,12 +431,12 @@ export class Game {
     return new Promise((done) => this.canvas.toBlob(done, 'image/png'))
   }
   /** what the contextual menu can offer right now */
-  swingNear() { return this.ctl.pos.distanceTo(this.tmp.set(this.swing.group.position.x, this.ctl.pos.y, this.swing.group.position.z)) < 6 }
+  swingNear() { return !this.travel.away && this.ctl.pos.distanceTo(this.tmp.set(this.swing.group.position.x, this.ctl.pos.y, this.swing.group.position.z)) < 6 }
   swingMount() { this.ctl.mountSwing(this.mySlot); this.mp?.sendNow() }
   swingLeave() { this.ctl.leaveSeat() }
   /** the bench you are on, or the nearest one within reach; -1 if none */
   benchNear() {
-    const c = this.ctl; if (c.onBench) return this.benches.indexOf(c.seat!.ride as Bench)
+    const c = this.ctl; if (this.travel.away) return -1; if (c.onBench) return this.benches.indexOf(c.seat!.ride as Bench)
     let best = -1, bd = 2.8
     this.benches.forEach((b, i) => {
       const d = b.distTo(c.pos.x, c.pos.z), front = (c.pos.x - b.spot.x) * Math.sin(b.yaw) + (c.pos.z - b.spot.z) * Math.cos(b.yaw)
@@ -425,11 +445,11 @@ export class Game {
     return best
   }
   /** Paapie, and the hearth rug, within reach? (the contextual chips) */
-  pupNear() { return this.paapie.distTo(this.ctl.pos.x, this.ctl.pos.z) < 3.2 && !this.ctl.seat }
+  pupNear() { return !this.travel.away && this.paapie.distTo(this.ctl.pos.x, this.ctl.pos.z) < 3.2 && !this.ctl.seat }
   /** standing on the lawn in front of the porch */
-  houseNear() { if (this.cottage.inside || this.ctl.seat || this.ctl.posture !== 'stand' || this.ctl.flying) return false; const l = cottageLocal(this.ctl.pos.x, this.ctl.pos.z); return Math.abs(l.lx - 1) < 4.5 && l.lz > 3.5 && l.lz < 8.5 }
+  houseNear() { if (this.travel.away || this.cottage.inside || this.ctl.seat || this.ctl.posture !== 'stand' || this.ctl.flying) return false; const l = cottageLocal(this.ctl.pos.x, this.ctl.pos.z); return Math.abs(l.lx - 1) < 4.5 && l.lz > 3.5 && l.lz < 8.5 }
   enterHouse() { const c = cottageWorld(0.3, 0.9); this.ctl.walkTo(c.x, c.z) }
-  get inHouse() { return this.cottage.inside }
+  get inHouse() { return !this.travel.away && this.cottage.inside }
   /** step straight out onto the front path, facing away from the door */
   leaveHouse() { const p = cottageWorld(1.0, 5.4); this.teleport(p.x, p.z, COTTAGE.yaw); this.mp?.sendNow() }
   /** house-local waypoints from where you are to the kitchen (through the front door, the hall and the side doorway) */
@@ -459,7 +479,7 @@ export class Game {
   }
   /** the partner started a cup: play the same brew on this screen; the mug ends up in their hand */
   partnerCoffee() { this.cottage.coffee.brew('pal') }
-  fireNear() { const c = cottageWorld(-1.2, -0.95); return this.cottage.inside && Math.hypot(this.ctl.pos.x - c.x, this.ctl.pos.z - c.z) < 2.6 && !this.ctl.seat && this.ctl.posture === 'stand' }
+  fireNear() { const c = cottageWorld(-1.2, -0.95); return this.inHouse && Math.hypot(this.ctl.pos.x - c.x, this.ctl.pos.z - c.z) < 2.6 && !this.ctl.seat && this.ctl.posture === 'stand' }
   /** sit on the rug, each of you on your own side, looking at the fire */
   fireSit() { const c = cottageWorld(-1.2 + (this.mySlot ? 0.45 : -0.45), -1.0); this.ctl.sitAt(c.x, c.z, COTTAGE.yaw - Math.PI); this.mp?.sendNow() }
   private napping = false; private napped = false
@@ -515,7 +535,7 @@ export class Game {
   benchSit(i: number) { this.ctl.sitBench(this.benches[i], this.mySlot); this.mp?.sendNow() }
   /** is the partner sitting on this bench? */
   partnerOnBench(i: number) { const r = this.mp?.remote; return !!r?.perched && this.benches[i].distTo(r.pos.x, r.pos.z) < 1.5 }
-  boatNear() { return this.boat.distTo(this.ctl.pos.x, this.ctl.pos.z) < 7 }
+  boatNear() { return !this.travel.away && this.boat.distTo(this.ctl.pos.x, this.ctl.pos.z) < 7 }
   boatBoard() { this.ctl.boardBoat(this.mySlot); this.mp?.sendNow() }
   boatLeave() { this.ctl.leaveSeat() }
   /* ---- the car ---- */
@@ -526,7 +546,7 @@ export class Game {
     const n = road[Math.min(road.length - 1, road.indexOf(at) + 3)]
     this.car.place(at[0], at[1], Math.atan2(n[0] - at[0], n[1] - at[1]) || CAR_SPOT.yaw)
   }
-  carNear() { return !this.ctl.seat && this.car.distTo(this.ctl.pos.x, this.ctl.pos.z) < 5.5 && this.ctl.posture === 'stand' }
+  carNear() { return !this.travel.away && !this.ctl.seat && this.car.distTo(this.ctl.pos.x, this.ctl.pos.z) < 5.5 && this.ctl.posture === 'stand' }
   /** the driver's seat if nobody has it, else the passenger's */
   carBoard() {
     const r = this.mp?.remote, slot = r?.carSeat === 1 ? 1 : 0
@@ -542,7 +562,7 @@ export class Game {
   /* ---- the tandem ---- */
   /** leaning on the cottage's sunny side, beside the porch, pointing at the path */
   parkBike() { const p = cottageWorld(4.4, 1.6); this.bike.place(p.x, p.z, COTTAGE.yaw) }
-  bikeNear() { return !this.ctl.seat && this.bike.distTo(this.ctl.pos.x, this.ctl.pos.z) < 2.6 && this.ctl.posture === 'stand' }
+  bikeNear() { return !this.travel.away && !this.ctl.seat && this.bike.distTo(this.ctl.pos.x, this.ctl.pos.z) < 2.6 && this.ctl.posture === 'stand' }
   /** the front seat if it is free, else the back one */
   bikeBoard() {
     const slot = this.mp?.remote?.bikeSeat === 1 ? 1 : 0
@@ -592,7 +612,7 @@ export class Game {
 
   private step(dt: number, t: number) {
     this.input.flying = this.ctl.flying
-    const inp = this.horror.move(this.input.read(), dt)
+    const inp = this.horror.move(this.input.read(), dt), away = this.travel.away // away: in a destination, the meadow's systems rest
     windU.uTime.value = t
     windU.uWind.value = 0.55 + 0.35 * Math.sin(t * 0.17) + 0.15 * Math.sin(t * 0.53 + 2) + this.atmo.storm * (0.7 + 0.3 * Math.sin(t * 0.9))
 
@@ -602,7 +622,7 @@ export class Game {
     const inBoat = this.ctl.inBoat // in the boat the keys row (W/S) and turn it around (A/D) instead of walking
     if (inBoat && this.rowing) this.boat.row(inp.y, inp.x)
     // the boat moves first, so whoever sits in it is placed on this frame's boat, not last frame's (no jitter at speed)
-    { // the car: simulated by whoever drove it last, followed by the other screen; it moves before anyone sitting in it is placed
+    if (!away) { // the car: simulated by whoever drove it last, followed by the other screen; it moves before anyone sitting in it is placed
       const r = this.mp?.remote
       if (this.driving) this.carOwner = 'me'
       else if (r?.carSeat === 1) this.carOwner = 'remote'
@@ -612,7 +632,7 @@ export class Game {
       this.car.update(dt, inCar ? { throttle: inp.y, steer: inp.x, handbrake: inp.lift > 0.5 } : null, this.carOwner !== 'remote')
       this.carSound()
     }
-    { // the tandem: same rules as the car
+    if (!away) { // the tandem: same rules as the car
       const r = this.mp?.remote
       if (this.pedaling) this.bikeOwner = 'me'
       else if (r?.bikeSeat === 1) this.bikeOwner = 'remote'
@@ -624,7 +644,7 @@ export class Game {
     const rem = this.mp?.remote, rower = inBoat ? (this.rowing ? this.ctl.seat!.slot : rem?.boatSlot ?? 0) : rem?.inBoat ? rem.boatSlot : 0
     this.boat.rowSlot = rower
     this.boat.riders = (this.ctl.inBoat ? 1 : 0) + (this.mp?.remoteInBoat ? 1 : 0)
-    this.boat.update(dt, t)
+    if (!away) this.boat.update(dt, t)
     this.tether.follow()
     const walk = inBoat || this.ctl.inCar || this.ctl.onBike || this.frozen > 0 ? { x: 0, y: 0, run: false, lift: 0 } : this.tether.pre(this.adventure.pre(dt, inp, this.cam.camYaw), this.cam.camYaw)
     const frame = this.ctl.update(dt, walk as typeof inp, this.cam.camYaw)
@@ -640,21 +660,22 @@ export class Game {
     { const ff = this.avatar.footfall // a clip-driven body: the step sound comes from its own feet
       if (ff !== undefined && ff !== this.lastFoot) { if (this.lastFoot >= 0 && frame.speed > 0.3 && this.ctl.posture === 'stand' && !this.ctl.swimming && !this.ctl.flying && !this.ctl.seat) sound.step(waterDepth(this.ctl.pos.x, this.ctl.pos.z) > 0.04 ? 'water' : 'grass', ff & 1, this.ctl.run, 0); this.lastFoot = ff } }
     this.swing.riders = (this.ctl.onSwing ? 1 : 0) + (this.mp?.remoteSeated ? 1 : 0)
-    this.swing.update(dt, t)
+    if (!away) this.swing.update(dt, t)
     const people = this.people; people.length = 0; people.push(this.ctl.pos); if (this.mp?.remote) people.push(this.mp.remote.pos)
-    this.flock.update(Date.now() / 1000, dt, people)
-    this.wild.update(Date.now() / 1000, dt, people, this.nightK); this.village.setNight(this.nightK)
-    if ((this.zoneT -= dt) <= 0) { // entering a named place says its name once and writes it in the journal
+    if (!away) { this.flock.update(Date.now() / 1000, dt, people); this.wild.update(Date.now() / 1000, dt, people, this.nightK); this.village.setNight(this.nightK) }
+    { const r = this.mp?.remote, cf = this.cottage.coffee, live = r && r.rig.root.visible // a mug in hand goes everywhere with you
+      if (this.ctl.flying) cf.putDown('me')
+      cf.update(dt, { me: this.handPos(this.avatar, this.ctl.pos, this.ctl.yaw, this.cupA), pal: live ? this.handPos(r.rig, r.pos, r.yaw, this.cupB) : null }, { me: this.ctl.yaw, pal: r?.yaw ?? 0 }) }
+    this.travel.update(dt, t)
+    if (!away && (this.zoneT -= dt) <= 0) { // entering a named place says its name once and writes it in the journal
       this.zoneT = 0.5; const z = this.ctl.flying ? null : zoneAt(this.ctl.pos.x, this.ctl.pos.z)
       if (z !== this.zone) { this.zone = z; const Z = z && ZONES.find((q) => q.name === z); if (Z) { this.ctl.ev.message?.(Z.note); if (!getProgress().places.includes(z)) updateProgress((p) => { p.places.push(z); return p }) } }
     }
-    { // the cottage (door, hearth, roof) and Paapie, who follows you both
+    if (away) this.paapie.setAuthority(false) // whoever stays home looks after Paapie
+    else { // the cottage (door, hearth, roof) and Paapie, who follows you both
       const inn = this.cottage.update(dt, this.ctl.pos.x, this.ctl.pos.z, this.camera.position)
-      { const r = this.mp?.remote, cf = this.cottage.coffee, live = r && r.rig.root.visible
-        if (this.ctl.flying) cf.putDown('me')
-        cf.update(dt, { me: this.handPos(this.avatar, this.ctl.pos, this.ctl.yaw, this.cupA), pal: live ? this.handPos(r.rig, r.pos, r.yaw, this.cupB) : null }, { me: this.ctl.yaw, pal: r?.yaw ?? 0 }) }
       if (inn === 'in') this.ctl.ev.message?.('Warm in here. The fire is crackling.')
-      const r = this.mp?.remote, other = r && r.status === 'online' ? r.pos : null, pc = this.petCtx
+      const r = this.mp?.remote, other = r && r.status === 'online' && r.here ? r.pos : null, pc = this.petCtx
       this.paapie.setAuthority(!other || this.mySlot === 0) // one screen runs Paapie's brain; the other shows what it sends
       pc.me = this.ctl.pos; pc.meYaw = this.ctl.yaw; pc.meMoving = this.ctl.speed > 0.4; pc.mePosture = this.ctl.posture; pc.other = other
       pc.spots = this.veg.flowerSpots; pc.trees = this.veg.bigTrees; pc.butterflies = this.ambient.butterflyPos; pc.night = this.nightK
@@ -672,7 +693,7 @@ export class Game {
       }
     }
     this.soundT -= dt
-    if (this.soundT <= 0) { this.soundT = 0.25; sound.near(waterDist(this.ctl.pos.x, this.ctl.pos.z)) }
+    if (this.soundT <= 0) { this.soundT = 0.25; sound.near(away ? this.realmWaterDist() : waterDist(this.ctl.pos.x, this.ctl.pos.z)) }
 
     // shallow-water wading leaves ripples
     if (this.ctl.swimming) { const f = this.ctl.moving || this.ctl.speed > 0.3 ? 4 : 1.2; if (Math.floor(t * f) !== Math.floor((t - dt) * f)) this.water.ripple(this.ctl.pos.x, this.ctl.pos.z, f > 2 ? 0.9 : 0.5) }
@@ -695,7 +716,7 @@ export class Game {
     }
     this.cam.sky += ((this.napping && this.napped ? 1 : 0) - this.cam.sky) * (1 - Math.exp(-dt * 1.6))
     this.avatar.root.visible = this.cam.sky < 0.7 // seen from inside your own head: hide the body
-    this.cam.indoor = this.cottage.inside && !this.ctl.flyW ? 1 : 0
+    this.cam.indoor = this.inHouse && !this.ctl.flyW ? 1 : 0
     this.cam.jumping = this.ctl.air && !this.ctl.flying
     this.cam.update(dt, this.ctl.pos, this.ctl.posture, this.avatar.height, this.ctl.flyW)
     if (this.shakeT > 0) { this.shakeT -= dt; const a = this.shakeT * 0.3; this.camera.position.x += (Math.random() - 0.5) * a; this.camera.position.y += (Math.random() - 0.5) * a; this.camera.position.z += (Math.random() - 0.5) * a }
@@ -704,13 +725,16 @@ export class Game {
     this.sun.target.position.copy(this.ctl.pos); this.sun.position.copy(this.ctl.pos).addScaledVector(SUN_DIR, 70)
     this.sun.target.updateMatrixWorld()
 
+    if (!away) {
     this.adventure.scene?.update(dt, t, this.adventure)
     this.veg.update(this.ctl.pos, this.camera.position)
     this.water.update(t)
     this.hollow.update(dt, t, this.ctl.pos, this.mp?.remote && this.mp.remote.status === 'online' ? this.mp.remote.pos : null, this.mySlot, (s) => this.mp?.onNote?.(s), (p) => this.ambient.spawnHeart(p))
-    this.atmo.setShade(this.hollow.k)
     this.hollow.night = this.nightK
-    { const r = this.mp?.remote, other = r && r.live ? r.pos : null
+    }
+    this.atmo.setShade(away ? 0 : this.hollow.k)
+    if (away) { this.ghost.setAuthority(false); sound.ghost(0) }
+    else { const r = this.mp?.remote, other = r && r.live && r.here ? r.pos : null
       const auth = !other || this.mySlot === 0
       this.ghost.setAuthority(auth) // the same screen as Paapie's brain
       this.frost(dt)
@@ -728,12 +752,18 @@ export class Game {
       if (waterDepth(x, z) > 0.05) this.water.ripple(x, z, 0.35)
     }
     this.sky.update(t, dt, this.camera.position, windU.uWind.value)
-    this.ambient.update(dt, t, this.ctl.pos, this.veg.flowerSpots, windU.uWind.value)
-    this.acts.update(dt, t, this.ctl.pos, this.ctl.faceYaw, this.nightK, this.cottage.inside)
+    this.ambient.update(dt, t, this.ctl.pos, away ? this.travel.scene?.flowers ?? [] : this.veg.flowerSpots, windU.uWind.value)
+    if (!away) this.acts.update(dt, t, this.ctl.pos, this.ctl.faceYaw, this.nightK, this.cottage.inside)
     if (this.ctl.seat || this.ctl.flying) this.acts.stopFishing()
     this.autoSky()
   }
 
+  /** roughly how far open water is in a destination (for the water sound): a few probes around you */
+  private realmWaterDist() {
+    const p = this.ctl.pos; if (waterDepth(p.x, p.z) > 0.05) return 0
+    for (const r of [5, 12, 24]) for (let a = 0; a < 6.28; a += 0.785) if (waterLevel(p.x + Math.cos(a) * r, p.z + Math.sin(a) * r) > -1e5) return r
+    return 40
+  }
   private cycleT = 0
   /** day cycle: the same wall-clock phase on both screens, so partners see the same sky without sending anything */
   private autoSky() {

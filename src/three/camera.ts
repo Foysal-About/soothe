@@ -59,7 +59,8 @@ export class OrbitCamera {
   private camD = 5
   private o = new THREE.Vector3(); private u = new THREE.Vector3(); private right = new THREE.Vector3(); private target = new THREE.Vector3()
   readonly camera: THREE.PerspectiveCamera
-  private col: CamColliders
+  /** swapped while you are in a destination (Travel) */
+  col: CamColliders
   constructor(camera: THREE.PerspectiveCamera, col: CamColliders) { this.camera = camera; this.col = col }
 
   rotate(dx: number, dy: number) { const k = getSettings().look; this.yaw -= dx * 0.0042 * k; this.pitch = THREE.MathUtils.clamp(this.pitch + dy * 0.0036 * k, -1.3, 1.1) }

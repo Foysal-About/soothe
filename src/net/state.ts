@@ -31,7 +31,9 @@ export interface NetState { x: number; y: number; z: number; yaw: number; sp: nu
    *  chapters finished (0..6) and whether the wall's rope is down */
   am?: number; aq?: number; hh?: number; dg?: number; ac?: number; rd?: number; jc?: number
   /** my end of the chain is locked (1) */
-  ch?: number }
+  ch?: number
+  /** the destination I am in (src/three/realms; 0 or absent = the home meadow) */
+  rg?: number }
 export interface Member { userId: string; display: string; role: Role | null; appearance: Look | null; status: Presence; state: NetState | null }
 /** username is null until a Google player has chosen one; the dummy backend and old accounts always have it */
 export interface Me { user: { id: string; name: string; display: string; username?: string | null; avatar?: string | null; /** the body they last chose, kept with the account (real backend) */ cid?: CharId | null }; world: { id: string; code: string; members: Member[]; myRole: Role | null } | null }
@@ -50,7 +52,9 @@ const POST = ['stand', 'crouch', 'sit', 'lie', 'perch']
 const EMOTES = ['wave', 'giggle', 'gaze', 'look', 'reach', 'doze', 'hug', 'kiss', 'offer', 'whistle', 'throw', 'dance', 'smooch', 'sway']
 export const EVENTS = ['wave', 'heart', 'hug', 'breathe', 'sunset', 'push', 'kiss', 'flower', 'picnic', 'stars', 'fetch', 'pet', 'whistle', 'throw', 'ball', 'horn', 'boost', 'rope', 'photo', 'snooze', 'smooch', 'bell', 'drag', 'chain', 'coffee', 'weather', 'campfire', 'fireout', 'slowdance', 'letgo',
   // Nightfall (append only)
-  'hstart', 'hquit', 'hdoor', 'hfire', 'hlever', 'hflare', 'hdecoy', 'hend', 'hping', 'htree', 'hslam', 'hfake', 'hforce']
+  'hstart', 'hquit', 'hdoor', 'hfire', 'hlever', 'hflare', 'hdecoy', 'hend', 'hping', 'htree', 'hslam', 'hfake', 'hforce',
+  // destinations (append only): `ruse` = a realm spot used (x spot index, z realm id)
+  'ruse']
 
 /** Anything arriving from the other browser is clamped and whitelisted before it touches the scene. */
 export function cleanState(s: unknown): NetState | null {
@@ -72,6 +76,7 @@ export function cleanState(s: unknown): NetState | null {
     ...(typeof o.hs === 'number' ? { hs: Math.floor(num(o.hs, 0, 399) ?? 0), hd: Math.floor(num(o.hd, 0, 2) ?? 0), hm: Math.floor(num(o.hm, 0, 0xfffffff) ?? 0), hi: Math.floor(num(o.hi, 0, 0xffff) ?? 0), hp: Math.floor(num(o.hp, 0, 63) ?? 0), he: Math.floor(num(o.he, 0, 5) ?? 0) } : {}),
     ...(typeof o.gs === 'number' ? { gs: Math.floor(num(o.gs, 0, 7) ?? 0), gx: num(o.gx, -460, 460) ?? 0, gz: num(o.gz, -460, 460) ?? 0, gt: o.gt === 1 ? 1 : 0 } : {}),
     ...(typeof o.sn === 'number' ? { sn: Math.floor(num(o.sn, 0, 1e9) ?? 0), sk: Math.floor(num(o.sk, 0, 7) ?? 0), wx: Math.floor(num(o.wx, 0, 15) ?? 0), cy: o.cy === 1 ? 1 : 0 } : {}),
+    ...(typeof o.rg === 'number' ? { rg: Math.floor(num(o.rg, 0, 15) ?? 0) } : {}),
     ...(typeof o.at === 'number' ? { at: num(o.at, 0, 1e11) ?? 0 } : {}),
     ...(typeof o.kb === 'number' ? { kb: Math.floor(num(o.kb, 0, 4095) ?? 0), ke: Math.floor(num(o.ke, 0, 1e6) ?? 0) } : {}),
     ...(typeof o.cx === 'number' && typeof o.cz === 'number' ? { cx: num(o.cx, -460, 460) ?? 0, cz: num(o.cz, -460, 460) ?? 0, cw: num(o.cw, -1e4, 1e4) ?? 0, cv: num(o.cv, -40, 40) ?? 0, cs: num(o.cs, -1, 1) ?? 0, cb: o.cb ? 1 : 0 } : {}),

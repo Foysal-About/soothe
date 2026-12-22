@@ -26,6 +26,8 @@ import { canFullscreen, toggleFullscreen, useFullscreen } from './ui/Landscape'
 import { Minimap } from './ui/Minimap'
 import { Icon } from './ui/Icon'
 import { HorrorHud, NightfallStart } from './ui/HorrorHud'
+import { RealmHud, TravelPanel } from './ui/Travel'
+import type { TravelView } from './three/travel'
 import { RotateCard, goLandscape, useAutoFullscreen } from './ui/Landscape'
 
 type Act = [icon: string, label: string, fn: () => void, keepOpen?: boolean]
@@ -90,6 +92,8 @@ export default function App() {
   const [drag, setDrag] = useState<string | null>(null) // G: Drag them / Let go / Pull free
   const [hand, setHand] = useState<string | null>(null) // hold hands anywhere: Offer your hand / Take their hand / Let go
   const [hol, setHol] = useState<HollowView | null>(null) // Emerald Hollow panel
+  const [tv, setTv] = useState<TravelView | null>(null) // where we are (home or a destination) and what is near
+  const [travelOpen, setTravelOpen] = useState(false)
   const [shot, setShot] = useState(false) // photo mode: the interface hides while the picture is taken
   const [flash, setFlash] = useState(false)
   const [muted, setMuted] = useState(sound.muted)
@@ -107,8 +111,9 @@ export default function App() {
       setCr((o) => (o.near === k.near && o.on === k.on && o.drv === k.drv && o.pal === k.pal && o.kmh === k.kmh && o.lights === k.lights ? o : k))
       const y = { near: g.bikeNear(), on: g.ctl.onBike, front: g.pedaling, pal: !!g.mp?.remote?.bikeSeat }
       setBk((o) => (o.near === y.near && o.on === y.on && o.front === y.front && o.pal === y.pal ? o : y))
-      { const v = g.adventure.view(), j = JSON.stringify(v); setAdv((o) => (o && JSON.stringify(o) === j ? o : v.inRegion ? v : null)); setHand(v.inRegion ? null : v.hand); setDrag(v.drag) } // off the mountain the hand chip sits under the partner pill
-      { const v = g.hollow.view(g.ctl.pos, g.mp?.remote ? g.mp.name : null), j = JSON.stringify(v); setHol((o) => (o && JSON.stringify(o) === j ? o : v.inRegion && !g.horror.on ? v : null)) }
+      { const v = g.adventure.view(), j = JSON.stringify(v); setAdv((o) => (o && JSON.stringify(o) === j ? o : v.inRegion && !g.travel.away ? v : null)); setHand(v.inRegion ? null : v.hand); setDrag(v.drag) } // off the mountain the hand chip sits under the partner pill
+      { const v = g.hollow.view(g.ctl.pos, g.mp?.remote ? g.mp.name : null), j = JSON.stringify(v); setHol((o) => (o && JSON.stringify(o) === j ? o : v.inRegion && !g.horror.on && !g.travel.away ? v : null)) }
+      { const v = g.travel.view(), j = JSON.stringify(v); setTv((o) => (o && JSON.stringify(o) === j ? o : v)) }
       setNight(g.horror.on)
       const ci = g.benchNear(), c = { i: ci, on: g.ctl.onBench, pal: ci >= 0 && g.partnerOnBench(ci), bed: ci >= 0 && g.benches[ci].spot.kind === 'kbed' }
       setBn((o) => (o.i === c.i && o.on === c.on && o.pal === c.pal && o.bed === c.bed ? o : c))
@@ -251,6 +256,7 @@ export default function App() {
   const act = (fn: () => void) => () => { setQuiet(false); fn() }
   const breathing = !!breath
   const ui = started && !quiet && !shot
+  const away = !!tv && tv.id > 0 // in a destination: the meadow's own chips (pond, tree, boat, activities) step aside
 
   return (
     <div className="fixed inset-0 overflow-hidden bg-[#cfe3ee]">
@@ -299,15 +305,16 @@ export default function App() {
       )}
 
       <nav aria-label="Things to do" className={`nav-chips absolute inset-x-0 bottom-0 flex gap-2 pl-[148px] pr-[5rem] pt-2 transition-all duration-700 [&>*:first-child]:ml-auto [&>*:last-child]:mr-auto sm:gap-2 sm:px-4 ${ui && !cr.on && !night ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-6 opacity-0'}`} style={{ paddingBottom: 'max(1.1rem, env(safe-area-inset-bottom))' }}>
-        <button className="chip" onClick={act(() => game.current?.ctl.pond())} aria-label="Sit by the pond" title="Sit by the pond"><Icon n="pond" /><span className="lbl">Sit by the pond</span></button>
-        <button className="chip" onClick={act(() => game.current?.ctl.treeRest())} aria-label="Rest under a tree" title="Rest under a tree"><Icon n="tree" /><span className="lbl">Rest under a tree</span></button>
-        <button className="chip" onClick={act(() => game.current?.ctl.hilltop())} aria-label="Climb a hill" title="Climb a hill"><Icon n="hill" /><span className="lbl">Climb a hill</span></button>
+        <button className="chip" aria-label="Travel" title="Travel" onClick={act(() => { game.current?.input.hold(true); setTravelOpen(true) })}><Icon n="globe" /><span className="lbl">Travel</span></button>
+        {!away && <button className="chip" onClick={act(() => game.current?.ctl.pond())} aria-label="Sit by the pond" title="Sit by the pond"><Icon n="pond" /><span className="lbl">Sit by the pond</span></button>}
+        {!away && <button className="chip" onClick={act(() => game.current?.ctl.treeRest())} aria-label="Rest under a tree" title="Rest under a tree"><Icon n="tree" /><span className="lbl">Rest under a tree</span></button>}
+        {!away && <button className="chip" onClick={act(() => game.current?.ctl.hilltop())} aria-label="Climb a hill" title="Climb a hill"><Icon n="hill" /><span className="lbl">Climb a hill</span></button>}
         <button className="chip" aria-pressed={breathing} aria-label={breathing ? 'Stop breathing' : 'Breathe together'} onClick={act(() => (mp() ? mp()!.breathe() : game.current?.ctl.breathe()))}><Icon n="breathe" /><span className="lbl">{breathing ? 'Stop breathing' : 'Breathe together'}</span></button>
-        <button className="chip" onClick={act(() => game.current?.boatBoard())} aria-label="Row on the river" title="Row on the river"><Icon n="boat" /><span className="lbl">Row on the river</span></button>
+        {!away && <button className="chip" onClick={act(() => game.current?.boatBoard())} aria-label="Row on the river" title="Row on the river"><Icon n="boat" /><span className="lbl">Row on the river</span></button>}
         <button className="chip" onClick={act(() => game.current?.toMountain())} aria-label="Lumen Ridge" title="Lumen Ridge"><Icon n="ridge" /><span className="lbl">Lumen Ridge</span></button>
         <button className="chip" onClick={act(() => game.current?.toHollow())} aria-label="Emerald Hollow" title="Emerald Hollow"><Icon n="leaf" /><span className="lbl">Emerald Hollow</span></button>
         {coupled && <button className="chip" aria-pressed={together} aria-expanded={together} aria-label="Together" onClick={() => setTogether(!together)}><Icon n="users" /><span className="lbl">Together</span></button>}
-        <button className="chip" aria-pressed={actOpen} aria-label="Activities" title="Activities" onClick={() => setActOpen(!actOpen)}><Icon n="fire" /><span className="lbl">Activities</span></button>
+        {!away && <button className="chip" aria-pressed={actOpen} aria-label="Activities" title="Activities" onClick={() => setActOpen(!actOpen)}><Icon n="fire" /><span className="lbl">Activities</span></button>}
         <button className="chip" aria-label="Just watch" title="Just watch" onClick={() => { game.current?.ctl.cancel(); setQuiet(true); setMsg(null) }}><Icon n="eye" /><span className="lbl">Just watch</span></button>
       </nav>
 
@@ -439,8 +446,10 @@ export default function App() {
       )}
       {quiet && <p className="pointer-events-none absolute inset-x-0 bottom-5 text-center font-serif text-sm italic text-cream/90 [text-shadow:0_1px_8px_rgba(47,74,54,.7)]">Tap anywhere to come back</p>}
 
-      <Minimap game={getGame} visible={ui} />
+      <Minimap game={getGame} visible={ui && !away} />
       {started && <HorrorHud game={game.current} mobile={matchMedia('(pointer: coarse)').matches} />}
+      {travelOpen && game.current && tv && <TravelPanel game={game.current} v={tv} onClose={() => { setTravelOpen(false); game.current?.input.hold(false) }} />}
+      {ui && tv && game.current && !night && <RealmHud game={game.current} v={tv} />}
       {nfStart && game.current && <NightfallStart game={game.current} onClose={() => { setNfStart(false); game.current?.input.hold(false) }} />}
       {flash && <div className="pointer-events-none absolute inset-0 z-50 bg-white/80 transition-opacity duration-300" />}
       <RotateCard />

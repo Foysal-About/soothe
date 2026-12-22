@@ -40,6 +40,7 @@ const P: Record<string, string> = {
   fire: 'M12 21a6 6 0 0 0 6-6c0-4-3-6-4-10-2 2-3 4-3 6-1-1-1.5-2-1.5-3C7 10 6 12.5 6 15a6 6 0 0 0 6 6z',
   home: 'M3 11l9-7 9 7M5 9.5V20h14V9.5M10 20v-5h4v5',
   push: 'M5 12h12M13 7l5 5-5 5',
+  globe: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.5 2.5 3.8 5.5 3.8 9s-1.3 6.5-3.8 9c-2.5-2.5-3.8-5.5-3.8-9S9.5 5.5 12 3z',
 }
 export type IconName = keyof typeof P
 

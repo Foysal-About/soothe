@@ -73,7 +73,9 @@ export class Ghost {
     this.group.visible = false
   }
   /** wisps live in world space (a trail), so they go in the scene beside the group */
-  attach(scene: THREE.Object3D) { scene.add(this.group, ...this.wisps, ...this.ice) }
+  attach(scene: THREE.Object3D) { scene.add(...this.parts) }
+  /** everything it puts in the scene (hidden while you are away in a destination) */
+  get parts(): THREE.Object3D[] { return [this.group, ...this.wisps, ...this.ice] }
   /** an icy glow round someone the ghost has frozen (0 me, 1 my partner); null hides it */
   chill(i: number, p: THREE.Vector3 | null) {
     const s = this.ice[i]; s.visible = !!p; if (!p) return

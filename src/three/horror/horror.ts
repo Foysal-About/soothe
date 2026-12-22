@@ -73,7 +73,7 @@ export class Horror {
   /** the partner's condition flags as last sent (1 light, 2 hiding, 4 injured, 8 frozen, 16 in the jeep, 32 safe at the exit) */
   pflags = 0
   private game: Game
-  private root = new THREE.Group()
+  readonly root = new THREE.Group()
   private built = false
   private doors: Door[] = []
   private picks: Pick[] = []
@@ -127,6 +127,7 @@ export class Horror {
     this.begin(seed, diff, chapter)
   }
   private begin(seed: number, diff: number, chapter: number, mask = 0) {
+    if (this.game.travel.away && !this.on) this.game.travel.go(0, undefined, true) // Nightfall is in the meadow's jungle: come home first
     const wasOn = this.on
     this.on = true; this.seed = seed; this.diff = Math.max(0, Math.min(2, diff)); this.ending = 0
     this.mask = mask; for (let c = 1; c < chapter; c++) this.mask |= CH_BITS[c]

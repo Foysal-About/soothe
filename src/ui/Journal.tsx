@@ -3,6 +3,7 @@ import { Modal } from './Panels'
 import { BADGES, COLLECT_TOTAL, FISH_TOTAL, update, useProgress } from '../progress'
 import { FISH } from '../three/activities'
 import type { ActView } from '../three/activities'
+import { REALMS } from '../three/realms'
 
 /** Journal: what you have found, badges, and memories: ones you write, shared moments kept on both screens, and photo thumbnails. Saved on this device. */
 export function JournalPanel({ onClose }: { onClose: () => void }) {
@@ -19,7 +20,10 @@ export function JournalPanel({ onClose }: { onClose: () => void }) {
         <p className="font-semibold">Fish · {Object.keys(p.fish).length}/{FISH_TOTAL}</p>
         {Object.entries(FISH).map(([body, list]) => <div key={body}><p className="text-xs uppercase tracking-wide opacity-60">{body}</p>
           <ul className="grid grid-cols-3 gap-1">{list.map((f) => <li key={f.name} className={p.fish[f.name] ? '' : 'opacity-35'}>{p.fish[f.name] ? `${f.name} ×${p.fish[f.name]}` : '???'}{f.rare ? ' ✦' : ''}</li>)}</ul></div>)}
-        <p className="text-xs opacity-70">Places: {p.places.length}/6{p.places.length ? ` (${p.places.join(', ')})` : ''} · Wildlife seen: {p.seen.length ? p.seen.join(', ') : 'none yet'} · Garden: {p.plants.length} flowers · Fires lit: {p.count.fire} · Marshmallows: {p.count.marshmallow} · Tea: {p.count.tea}</p>
+        <p className="font-semibold">Discoveries · {p.finds.length}/{REALMS.reduce((n, r) => n + r.spots.filter((s) => s.kind === 'find').length, 0)}</p>
+        {REALMS.map((r) => { const all = r.spots.filter((s) => s.kind === 'find'); return <div key={r.id}><p className="text-xs uppercase tracking-wide opacity-60">{r.name}</p>
+          <ul className="grid grid-cols-2 gap-1 text-xs">{all.map((s) => <li key={s.key} className={p.finds.includes(`${r.key}:${s.key}`) ? '' : 'opacity-35'}>{p.finds.includes(`${r.key}:${s.key}`) ? s.label : '???'}</li>)}</ul></div> })}
+        <p className="text-xs opacity-70">Places: {p.places.length}{p.places.length ? ` (${p.places.join(', ')})` : ''} · Wildlife seen: {p.seen.length ? p.seen.join(', ') : 'none yet'} · Garden: {p.plants.length} flowers · Fires lit: {p.count.fire} · Marshmallows: {p.count.marshmallow} · Tea: {p.count.tea}</p>
       </section>}
       {tab === 'badges' && <ul className="grid gap-1.5 rounded-2xl bg-cream/95 p-3 text-sm text-moss">
         {BADGES.map((b) => <li key={b.id} className={`flex justify-between gap-3 rounded-xl px-3 py-1.5 ${b.done(p) ? 'bg-[#e4f0d4]' : 'opacity-60'}`}><span className="font-semibold">{b.done(p) ? '✓ ' : ''}{b.name}</span><span className="text-xs">{b.hint}</span></li>)}

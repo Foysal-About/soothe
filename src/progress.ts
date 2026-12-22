@@ -1,5 +1,6 @@
 // Lightweight progression, saved in localStorage only: collectibles, fish, garden, memories. No currency, no timers.
 import { useSyncExternalStore } from 'react'
+import { REALMS } from './three/realms'
 
 export interface Plant { x: number; z: number; kind: number; water: number } // water: 0..3 watering stages
 /** a journal entry: written by hand, or kept automatically for a shared moment (`img`: a small JPEG thumbnail of a photo) */
@@ -9,9 +10,10 @@ export interface Progress {
   count: { marshmallow: number; tea: number; fire: number; photo: number; pup: number; talk: number }
   seen: string[] // species noticed
   places: string[] // named places visited
+  finds: string[] // discoveries in the destinations, `realm:spot`
   home: number // cottage light tone 0..3
 }
-export const EMPTY: Progress = { found: [], fish: {}, plants: [], notes: [], count: { marshmallow: 0, tea: 0, fire: 0, photo: 0, pup: 0, talk: 0 }, seen: [], places: [], home: 0 }
+export const EMPTY: Progress = { found: [], fish: {}, plants: [], notes: [], count: { marshmallow: 0, tea: 0, fire: 0, photo: 0, pup: 0, talk: 0 }, seen: [], places: [], finds: [], home: 0 }
 const KEY = 'soothe-progress'
 const num = (v: unknown, d = 0) => (typeof v === 'number' && isFinite(v) ? v : d)
 
@@ -29,7 +31,8 @@ export function cleanProgress(raw: unknown): Progress {
     notes: arr(o.notes).slice(-60).map((n: Record<string, unknown>) => ({ t: num(n?.t), text: String(n?.text ?? '').slice(0, 280), ...(isThumb(n?.img) ? { img: n.img } : {}) })).filter((n) => n.text),
     count: { marshmallow: num(c.marshmallow), tea: num(c.tea), fire: num(c.fire), photo: num(c.photo), pup: num(c.pup), talk: num(c.talk) },
     seen: [...new Set(arr(o.seen).filter((s): s is string => SPECIES.includes(s as string)))],
-    places: [...new Set(arr(o.places).filter((s): s is string => typeof s === 'string').map((s) => s.slice(0, 30)))].slice(0, 20),
+    places: [...new Set(arr(o.places).filter((s): s is string => typeof s === 'string').map((s) => s.slice(0, 30)))].slice(0, 80),
+    finds: [...new Set(arr(o.finds).filter((s): s is string => typeof s === 'string' && /^[a-z]+:[a-z0-9-]+$/i.test(s)).map((s) => s.slice(0, 48)))].slice(0, 300),
     home: Math.max(0, Math.min(3, Math.floor(num(o.home)))),
   }
 }
@@ -81,5 +84,8 @@ export const BADGES: Badge[] = [
   { id: 'isles', name: 'Island hopper', hint: 'Swim out to all 3 islands.', done: (p) => ['Heron Isle', 'Pebble Isle', 'Willow Isle'].every((n) => p.places.includes(n)) },
   { id: 'village', name: 'Neighbour', hint: 'Visit Lindenbrook.', done: (p) => p.places.includes('Lindenbrook') },
   { id: 'pup', name: 'Good friend', hint: 'Treat or brush Paapie 5 times.', done: (p) => p.count.pup >= 5 },
+  { id: 'travel', name: 'Wanderers', hint: 'Visit every destination.', done: (p) => REALMS.every((r) => p.places.includes(r.name)) },
+  { id: 'find-10', name: 'Curious', hint: 'Make 10 discoveries.', done: (p) => p.finds.length >= 10 },
+  { id: 'find-all', name: 'Seen it all', hint: 'Make every discovery in every destination.', done: (p) => REALMS.every((r) => r.spots.every((s) => s.kind !== 'find' || p.finds.includes(`${r.key}:${s.key}`))) },
   { id: 'note', name: 'Dear diary', hint: 'Write a memory.', done: (p) => p.notes.length >= 1 },
 ]

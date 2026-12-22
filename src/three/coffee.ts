@@ -79,6 +79,8 @@ export class Coffee {
   brew(who: Who) { if (this.t >= 0) return false; this.t = 0; this.who = who; this.hands[who].t = 0; return true }
   /** drop any carried mug (left the house, flew off, ...) */
   putDown(who: Who) { this.hands[who].t = 0 }
+  /** a full mug straight into someone's hand (a café pours it) */
+  give(who: Who) { this.hands[who].t = 60 }
   holding(who: Who) { return this.hands[who].t > 0 }
 
   /** hands: world position of each brewer's hand, or null when that body is not around */
