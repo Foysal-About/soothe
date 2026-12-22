@@ -26,6 +26,11 @@ describe('the hollow ghost', () => {
   test('it is faster than a brisk walk and slower than a run', () => { expect(GHOST.CHASE).toBeGreaterThan(3.1); expect(GHOST.CHASE).toBeLessThan(4.3) })
   test('it appears at night, sees you and catches a walker', () => expect(chase(2.15)).toEqual(['appear', 'chase', 'boo']))
   test('running gets you away', () => expect(chase(4.3)).toEqual(['appear', 'chase', 'lost']))
+  test('leaves a frozen person alone', () => {
+    const g = new Ghost(), me = new THREE.Vector3(230, height(230, 0), 0)
+    for (let i = 0; i < 900; i++) g.update(1 / 60, { me, mySlot: 0, other: null, otherSlot: 1, night: 1, meFrozen: true }, me)
+    expect(g.state).toBe(0)
+  })
   test('never by day', () => {
     const g = new Ghost(), me = new THREE.Vector3(230, height(230, 0), 0)
     for (let i = 0; i < 600; i++) g.update(1 / 60, { me, mySlot: 0, other: null, otherSlot: 1, night: 0 }, me)

@@ -30,7 +30,11 @@ const nD = DEEP_TRAIL.length
 /** the old ruins beside the deep trail's southern bend, and the giant tree by its northern one */
 export const RUINS = (() => { const b = beside(Math.round(nD * 0.27), -15, DEEP_TRAIL); return { x: b.x, z: b.z, yaw: Math.atan2(b.dx, b.dz) } })()
 export const GIANT = (() => { const b = beside(Math.round(nD * 0.76), 13, DEEP_TRAIL); return { x: b.x, z: b.z } })()
-export const HOLLOW_GATE = { x: T[0][0], z: T[0][1], yaw: Math.atan2(T[3][0] - T[0][0], T[3][1] - T[0][1]) }
+/** where the first trail starts, just outside the jungle (the ghost drops people it carried off here) */
+export const HOLLOW_EDGE = { x: T[0][0], z: T[0][1], yaw: Math.atan2(T[3][0] - T[0][0], T[3][1] - T[0][1]) }
+const GI = Math.max(0, T.findIndex((p) => jungleK(p[0], p[1]) > 0.5))
+/** the Emerald Hollow button: on the trail, already under the trees */
+export const HOLLOW_GATE = { x: T[GI][0], z: T[GI][1], yaw: Math.atan2(T[GI + 3][0] - T[GI][0], T[GI + 3][1] - T[GI][1]) }
 
 interface Pick { id: number; x: number; z: number; y: number; g: THREE.Group; kind: 'orchid' | 'idol' }
 export interface HollowView { inRegion: boolean; lines: { label: string; n: number; of: number; done: boolean }[]; done: boolean; hint: string; partner: string | null }

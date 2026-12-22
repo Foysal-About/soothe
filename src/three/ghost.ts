@@ -3,15 +3,15 @@ import { height, jungleK, waterLevel } from './terrain'
 import type { NetState } from '../net/state'
 
 /**
- * The hollow's night ghost: after dark, a pale sheet drifts between the jungle trees. It wanders until it sees one of you, then
- * floats after you faster than a walk but slower than a run, so running gets you away. If it reaches you: "Boo!", a startled hop,
- * and it fades out to try again later. It never leaves the jungle. One screen runs its brain (the same one that runs Paapie);
+ * The hollow's night ghost: after dark it appears near one of you and hunts them through the jungle. Within 22 m it rushes,
+ * faster than a walk but slower than a run, so running gets you away. If it reaches you: "Boo!" and you are frozen until your
+ * partner reaches you (or the ghost carries you out of the jungle, see Game). Then it fades and comes back for whoever is free. It never leaves the jungle. One screen runs its brain (the same one that runs Paapie);
  * the other eases to what it sends (`gs` state, `gx`/`gz` position, `gt` the slot it is after), so both see one ghost.
  */
-export const GHOST = { WANDER: 0.9, CHASE: 3.6, SEE: 22, LOSE: 36, CATCH: 1.1 }
+export const GHOST = { HUNT: 1.8, CHASE: 3.6, SEE: 22, LOSE: 36, CATCH: 1.1 }
 export type GhostState = 0 | 1 | 2 | 3 // hidden, wandering, chasing, boo
-export interface GhostCtx { me: THREE.Vector3; mySlot: number; other: THREE.Vector3 | null; otherSlot: number; night: number }
-export interface GhostEvents { appear(): void; chase(slot: number): void; boo(slot: number): void; lost(): void }
+export interface GhostCtx { me: THREE.Vector3; mySlot: number; other: THREE.Vector3 | null; otherSlot: number; night: number; meFrozen?: boolean; otherFrozen?: boolean }
+export interface GhostEvents { appear(slot: number): void; chase(slot: number): void; boo(slot: number): void; lost(): void }
 
 const angDiff = (a: number, b: number) => Math.atan2(Math.sin(b - a), Math.cos(b - a))
 const ground = (x: number, z: number) => Math.max(height(x, z), waterLevel(x, z))
@@ -23,11 +23,11 @@ export class Ghost {
   target = 0 // slot it is after
   private authority = true
   private yaw = 0; private alpha = 0; private t = 0; private stT = 0; private cool = 6
-  private goal: { x: number; z: number } | null = null
   private net = { x: 0, z: 0, vx: 0, vz: 0, t: 0, init: false }
   private sent = { t: 0, x: 0, z: 0, s: 0 as GhostState, g: 0 }
   private body: THREE.Mesh; private bodyMat: THREE.MeshStandardMaterial; private glow: THREE.Sprite; private base: Float32Array
   private wisps: THREE.Sprite[] = []
+  private ice: THREE.Sprite[] = []
   ev: GhostEvents | null = null
 
   constructor() {
@@ -48,52 +48,51 @@ export class Ghost {
     const tex = new THREE.CanvasTexture(c), add = (col: string) => new THREE.SpriteMaterial({ map: tex, color: col, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false })
     this.glow = new THREE.Sprite(add('#a8dcff')); this.glow.scale.set(3.4, 3.4, 1); this.glow.position.y = 1.0; this.group.add(this.glow)
     for (let i = 0; i < 6; i++) { const w = new THREE.Sprite(add('#cfeaff')); w.scale.setScalar(0.5); this.wisps.push(w) }
+    for (let i = 0; i < 2; i++) { const s = new THREE.Sprite(add('#8fd8ff')); s.visible = false; this.ice.push(s) }
     this.group.visible = false
   }
   /** wisps live in world space (a trail), so they go in the scene beside the group */
-  attach(scene: THREE.Object3D) { scene.add(this.group, ...this.wisps) }
+  attach(scene: THREE.Object3D) { scene.add(this.group, ...this.wisps, ...this.ice) }
+  /** an icy glow round someone the ghost has frozen (0 me, 1 my partner); null hides it */
+  chill(i: number, p: THREE.Vector3 | null) {
+    const s = this.ice[i]; s.visible = !!p; if (!p) return
+    s.position.set(p.x, p.y + 1, p.z); s.scale.set(2.2, 2.8, 1); (s.material as THREE.SpriteMaterial).opacity = 0.5 + 0.2 * Math.sin(this.t * 6 + i)
+  }
 
   setAuthority(a: boolean) { if (a !== this.authority) { this.authority = a; this.net.init = false } }
   get visible() { return this.alpha > 0.01 }
 
-  /** the brain (authority only): who is in the jungle, is it night, who is nearest */
+  /** the brain (authority only): at night it picks one of you in the jungle and hunts them; close up it rushes; frozen people are left alone */
   private brain(dt: number, c: GhostCtx) {
-    const ppl = [{ p: c.me, s: c.mySlot }, ...(c.other ? [{ p: c.other, s: c.otherSlot }] : [])]
-      .filter((q) => jungleK(q.p.x, q.p.z) > 0.35 && q.p.y - height(q.p.x, q.p.z) < 3) // flying high: out of its reach
+    const ppl = [{ p: c.me, s: c.mySlot, f: c.meFrozen }, ...(c.other ? [{ p: c.other, s: c.otherSlot, f: c.otherFrozen }] : [])]
+      .filter((q) => !q.f && jungleK(q.p.x, q.p.z) > 0.15 && q.p.y - height(q.p.x, q.p.z) < 3) // flying high: out of its reach
     const active = c.night > 0.6 && ppl.length > 0
     this.stT += dt
     if (this.state === 0) {
       this.cool -= dt
       if (!active || this.cool > 0) return
-      const q = ppl[Math.floor(Math.random() * ppl.length)].p // somewhere 24-32 m off, in deep jungle
-      for (let i = 0; i < 12; i++) { const a = Math.random() * 6.283, d = 24 + Math.random() * 8, x = q.x + Math.cos(a) * d, z = q.z + Math.sin(a) * d; if (jungleK(x, z) > 0.7) { this.pos.set(x, ground(x, z) + 0.9, z); this.go(1); return } }
+      const pick = ppl[Math.floor(Math.random() * ppl.length)], q = pick.p // it comes for one of you: 18-26 m off, in the jungle
+      for (let i = 0; i < 16; i++) { const a = Math.random() * 6.283, d = 18 + Math.random() * 8, x = q.x + Math.cos(a) * d, z = q.z + Math.sin(a) * d; if (jungleK(x, z) > 0.4) { this.pos.set(x, ground(x, z) + 0.9, z); this.target = pick.s; this.go(1); return } }
       this.cool = 2; return
     }
-    if (this.state === 3) { if (this.stT > 1.6) { this.go(0); this.cool = 16 + Math.random() * 8 } return }
-    if (!active) { if (this.state === 2) this.ev?.lost(); this.go(0); this.cool = 4; return } // out of the jungle (or dawn): it lets you go
-    let near: { p: THREE.Vector3; s: number } | null = null, nd = 1e9
-    for (const q of ppl) { const d = Math.hypot(q.p.x - this.pos.x, q.p.z - this.pos.z); if (d < nd) { nd = d; near = q } }
-    if (this.state === 1) {
-      if (near && nd < GHOST.SEE) { this.target = near.s; this.go(2); return }
-      if (!this.goal || Math.hypot(this.goal.x - this.pos.x, this.goal.z - this.pos.z) < 1.5 || this.stT > 14) { // drift toward a random spot, leaning toward you
-        const q = ppl[0].p, a = Math.random() * 6.283, x = (q.x + this.pos.x) / 2 + Math.cos(a) * 10, z = (q.z + this.pos.z) / 2 + Math.sin(a) * 10
-        this.goal = jungleK(x, z) > 0.5 ? { x, z } : { x: q.x, z: q.z }; if (this.stT > 14) this.stT = 0
-      }
-      this.move(dt, this.goal.x, this.goal.z, GHOST.WANDER)
+    if (this.state === 3) { if (this.stT > 1.6) { this.go(0); this.cool = 10 + Math.random() * 4 } return }
+    if (!active) { if (this.state > 0) this.ev?.lost(); this.go(0); this.cool = 4; return } // out of the jungle (or dawn): it lets you go
+    const tq = ppl.find((q) => q.s === this.target) ?? ppl[0] // its quarry got away (left, or frozen): the other one
+    if (tq.s !== this.target) { this.target = tq.s; if (this.state === 2) this.go(1) }
+    const d = Math.hypot(tq.p.x - this.pos.x, tq.p.z - this.pos.z)
+    if (this.state === 1) { // hunting: drifting after its quarry, never far behind
+      if (d < GHOST.SEE) { this.go(2); return }
+      this.move(dt, tq.p.x, tq.p.z, d > 45 ? GHOST.CHASE : GHOST.HUNT)
       return
     }
-    // chasing: after the one it saw; it gives up when you outrun it or leave the jungle
-    const tq = ppl.find((q) => q.s === this.target) ?? near
-    if (!tq) { this.go(1); this.ev?.lost(); return }
-    const d = Math.hypot(tq.p.x - this.pos.x, tq.p.z - this.pos.z)
+    // the rush: outrun it and it falls back to hunting
     if (d > GHOST.LOSE) { this.go(1); this.ev?.lost(); return }
-    if (d < GHOST.CATCH && Math.abs(tq.p.y + 1 - this.pos.y) < 2) { this.target = tq.s; this.go(3); return }
-    const x = this.pos.x + (tq.p.x - this.pos.x) * 1.0, z = this.pos.z + (tq.p.z - this.pos.z) * 1.0
-    if (jungleK(x, z) > 0.2) this.move(dt, x, z, GHOST.CHASE) // it stops at the jungle's edge and waits there
+    if (d < GHOST.CATCH && Math.abs(tq.p.y + 1 - this.pos.y) < 2) { this.go(3); return }
+    this.move(dt, tq.p.x, tq.p.z, GHOST.CHASE)
   }
   private go(s: GhostState) {
-    const was = this.state; this.state = s; this.stT = 0; this.goal = null
-    if (s === 1 && was === 0) this.ev?.appear()
+    const was = this.state; this.state = s; this.stT = 0
+    if (s === 1 && was === 0) this.ev?.appear(this.target)
     if (s === 2) this.ev?.chase(this.target)
     if (s === 3) this.ev?.boo(this.target)
   }

@@ -36,7 +36,7 @@ import { Ambient } from './ambient'
 import { SKY_KINDS, WEATHERS, getSettings, onSettings, setSettings, type Settings } from '../settings'
 import { Atmosphere } from './atmosphere'
 import { Picnic } from './picnic'
-import { Hollow, HOLLOW_GATE } from './hollow'
+import { Hollow, HOLLOW_EDGE, HOLLOW_GATE } from './hollow'
 import { Activities, type ActView } from './activities'
 import { Wildlife } from './wildlife'
 import { Village, ZONES, zoneAt } from './village'
@@ -76,6 +76,8 @@ export class Game {
   /** the hollow's night ghost (one screen runs it, like Paapie) */
   readonly ghost = new Ghost()
   private shakeT = 0
+  /** seconds left frozen by the ghost (me), and how long my partner has left as far as this screen knows */
+  frozen = 0; private pFrozen = 0
   paapie!: Paapie
   readonly ball = new Ball()
   readonly village = new Village()
@@ -173,9 +175,9 @@ export class Game {
     this.hollow = new Hollow(q); this.scene.add(this.hollow.group); this.ghost.attach(this.scene)
     { const say = (s: string) => { if (jungleK(this.ctl.pos.x, this.ctl.pos.z) > 0.2) this.ctl.ev.message?.(s) }, who = () => this.mp?.name ?? 'your person'
       this.ghost.ev = {
-        appear: () => say('Something pale drifts between the trees…'),
+        appear: (slot) => say(slot === this.mySlot ? 'Something pale is hunting for you… Keep moving.' : `Something pale is hunting for ${who()}…`),
         chase: (slot) => say(slot === this.mySlot ? 'The ghost has seen you. Run!' : `The ghost is after ${who()}. Run!`),
-        boo: (slot) => { if (this.ghost.pos.distanceTo(this.ctl.pos) < 30) sound.boo(); if (slot === this.mySlot) this.scared(); else say(`Boo! The ghost caught ${who()}.`) },
+        boo: (slot) => { if (this.ghost.pos.distanceTo(this.ctl.pos) < 30) sound.boo(); if (slot === this.mySlot) this.scared(); else if (this.mp?.remote?.live) { this.pFrozen = 8; say(`Boo! ${who()} is frozen. Run to them and break the spell!`) } },
         lost: () => say('It lost you. Phew.'),
       } }
     this.cam = new OrbitCamera(this.camera, { canopies: [...this.veg.canopies, ...this.swing.canopySpheres()], trunks: [...this.veg.solids, ...this.village.solids, ...this.hollow.solids, this.swing.solid] })
@@ -278,7 +280,7 @@ export class Game {
   }
   /** wings on or off (the F key and the wing button) */
   toggleFlight() {
-    if (!this.input.active || this.rowing || this.ctl.inCar || this.ctl.onBike) return
+    if (!this.input.active || this.rowing || this.ctl.inCar || this.ctl.onBike || this.frozen > 0) return
     this.adventure?.beforeFlight()
     this.ctl.toggleFlight()
   }
@@ -288,13 +290,27 @@ export class Game {
     import('./ridgeScene').then((m) => { if (!this.disposed) { const sc = m.buildRidgeScene(this); this.scene.add(sc.group); this.adventure.scene = sc } }).catch((e) => { this.ridgeLoading = false; console.warn('mountain failed to load', e) })
   }
   /** to base camp, from the Mountain chip */
-  /** the ghost reached me: a jolt, a startled hop away from it */
+  /** the ghost reached me: a jolt, and I am frozen until my partner reaches me (or it carries me off when time runs out) */
   private scared() {
-    const c = this.ctl; this.shakeT = 0.7
-    c.ev.message?.('Boo! It got you. The ghost giggles and fades away.')
-    if (c.seat || c.flying || c.held) return
-    const dx = c.pos.x - this.ghost.pos.x, dz = c.pos.z - this.ghost.pos.z, d = Math.hypot(dx, dz) || 1
-    c.jump(); c.nudge((dx / d) * 1.2, (dz / d) * 1.2); this.mp?.sendNow()
+    const c = this.ctl, pal = this.mp?.remote?.live; this.shakeT = 0.7
+    c.cancel(); c.emote = null; this.frozen = pal ? 8 : 5
+    c.ev.message?.(pal ? `Boo! The ghost froze you. Only ${this.mp!.name} can break the spell. Hurry!` : 'Boo! The ghost froze you. You cannot move…')
+  }
+  /** per frame: thaw when my partner reaches me, else be carried out; free my partner by reaching them */
+  private frost(dt: number) {
+    const r = this.mp?.remote, live = !!r?.live, c = this.ctl, who = this.mp?.name ?? ''
+    const near = (p: THREE.Vector3) => Math.hypot(p.x - c.pos.x, p.z - c.pos.z) < 1.8
+    if (this.frozen > 0) {
+      this.frozen -= dt
+      if (live && near(r!.pos)) { this.frozen = 0; c.ev.message?.(`${who} broke the spell. Run!`); this.ambient.spawnHeart(this.tmp.set(c.pos.x, c.pos.y + 2, c.pos.z)) }
+      else if (this.frozen <= 0) { this.frozen = 0; this.teleport(HOLLOW_EDGE.x, HOLLOW_EDGE.z, HOLLOW_EDGE.yaw + Math.PI); c.ev.message?.('Too late. The ghost carried you off and dropped you at the edge of the jungle.'); this.mp?.sendNow() }
+    }
+    if (this.pFrozen > 0) {
+      this.pFrozen -= dt
+      if (!live) this.pFrozen = 0
+      else if (near(r!.pos)) { this.pFrozen = 0; c.ev.message?.(`You broke the spell. ${who} is free!`); this.ambient.spawnHeart(this.tmp.set(r!.pos.x, r!.pos.y + 2, r!.pos.z)) }
+    }
+    this.ghost.chill(0, this.frozen > 0 ? c.pos : null); this.ghost.chill(1, this.pFrozen > 0 && r ? r.pos : null)
   }
   /** to the jungle trailhead, from the Emerald Hollow chip */
   actView(): ActView { return this.acts.view(this.ctl.pos, this.ctl.faceYaw, this.cottage.inside) }
@@ -319,7 +335,7 @@ export class Game {
   toHollow() { this.teleport(HOLLOW_GATE.x, HOLLOW_GATE.z, HOLLOW_GATE.yaw) }
   toMountain() { const c = Adventure.camp; this.teleport(c.x, c.z, c.yaw); this.loadRidge() }
   /** Space on foot: a jump (in flight Space climbs, in the car it is the handbrake) */
-  jump() { if (this.input.active && !this.ctl.flying && !this.ctl.seat) { if (this.ctl.jump()) this.mp?.sendNow() } }
+  jump() { if (this.input.active && !this.ctl.flying && !this.ctl.seat && !(this.frozen > 0)) { if (this.ctl.jump()) this.mp?.sendNow() } }
   /** E: the mountain's current interaction if there is one, else a wave */
   interact() { if (!this.adventure?.interact()) this.ctl.wave() }
   /** Q: offer your hand, take theirs, or let go */
@@ -584,7 +600,7 @@ export class Game {
     this.boat.riders = (this.ctl.inBoat ? 1 : 0) + (this.mp?.remoteInBoat ? 1 : 0)
     this.boat.update(dt, t)
     this.tether.follow()
-    const walk = inBoat || this.ctl.inCar || this.ctl.onBike ? { x: 0, y: 0, run: false, lift: 0 } : this.tether.pre(this.adventure.pre(dt, inp, this.cam.camYaw), this.cam.camYaw)
+    const walk = inBoat || this.ctl.inCar || this.ctl.onBike || this.frozen > 0 ? { x: 0, y: 0, run: false, lift: 0 } : this.tether.pre(this.adventure.pre(dt, inp, this.cam.camYaw), this.cam.camYaw)
     const frame = this.ctl.update(dt, walk as typeof inp, this.cam.camYaw)
     this.adventure.post(dt, frame)
     this.tether.post(dt, frame)
@@ -670,7 +686,8 @@ export class Game {
     this.hollow.night = this.nightK
     { const r = this.mp?.remote, other = r && r.live ? r.pos : null
       this.ghost.setAuthority(!other || this.mySlot === 0) // the same screen as Paapie's brain
-      this.ghost.update(dt, { me: this.ctl.pos, mySlot: this.mySlot, other, otherSlot: 1 - this.mySlot, night: this.nightK }, this.camera.position)
+      this.frost(dt)
+      this.ghost.update(dt, { me: this.ctl.pos, mySlot: this.mySlot, other, otherSlot: 1 - this.mySlot, night: this.nightK, meFrozen: this.frozen > 0, otherFrozen: this.pFrozen > 0 }, this.camera.position)
       sound.ghost(this.ghost.visible ? Math.max(0, 1 - this.ghost.pos.distanceTo(this.ctl.pos) / 32) : 0) }
     this.atmo.update(dt, this.camera.position)
     if ((this.coupleT -= dt) <= 0) { // a quiet heart now and then while you share the blanket
