@@ -50,7 +50,7 @@ export function cleanState(s: unknown): NetState | null {
   if (x === null || y === null || z === null || yaw === null) return null
   const em = typeof o.em === 'string' && EMOTES.includes(o.em) ? o.em : null
   return {
-    x, y, z, yaw, sp: num(o.sp, 0, 14) ?? 0, run: num(o.run, 0, 1) ?? 0, po: POST.includes(o.po as string) ? (o.po as NetState['po']) : 'stand',
+    x, y, z, yaw, sp: num(o.sp, 0, 20) ?? 0, run: num(o.run, 0, 1) ?? 0, po: POST.includes(o.po as string) ? (o.po as NetState['po']) : 'stand',
     em, ed: em ? num(o.ed, 0, 60) ?? 3 : 0, ei: Math.floor(num(o.ei, 0, 1e9) ?? 0), br: o.br ? 1 : 0, sg: o.sg === 1 || o.sg === 2 ? o.sg : 0, sa: num(o.sa, -1, 1) ?? 0, sv: num(o.sv, -8, 8) ?? 0,
     bt: o.bt === 1 || o.bt === 2 ? o.bt : 0, bp: num(o.bp, 0, 500) ?? 0, bv: num(o.bv, -3, 3) ?? 0, bd: o.bd === -1 ? -1 : 1,
     pt: o.pt === 1 ? 1 : 0, px: num(o.px, -400, 400) ?? 0, pz: num(o.pz, -400, 400) ?? 0, py: num(o.py, -10, 10) ?? 0, pa: Math.floor(num(o.pa, 0, 31) ?? 0), pf: o.pf ? 1 : 0, fl: o.fl ? 1 : 0, ...(isCharId(o.cid) ? { cid: o.cid } : {}), bl: num(o.bl, -6, 6) ?? 0,

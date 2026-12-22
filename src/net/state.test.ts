@@ -16,7 +16,7 @@ describe('cleanState (trust boundary for everything the partner sends)', () => {
   })
   test('clamps every number into its range', () => {
     const s = cleanState({ ...ok, x: 1e6, y: -1e6, sp: 99, run: 5, sa: 9, sv: -99, bp: 1e9, bv: 9, ei: -5 })!
-    expect(s).toMatchObject({ x: 400, y: -50, sp: 14, run: 1, sa: 1, sv: -8, bp: 500, bv: 3, ei: 0 })
+    expect(s).toMatchObject({ x: 400, y: -50, sp: 20, run: 1, sa: 1, sv: -8, bp: 500, bv: 3, ei: 0 })
   })
   test('whitelists posture, emote and seat slots', () => {
     const s = cleanState({ ...ok, po: 'fly', em: '<script>', sg: 3, bt: 'x', bd: 7, br: 0 })!

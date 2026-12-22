@@ -89,9 +89,9 @@ export class Tether {
     if (!c.flying) this.carried = false
     if (this.carried && c.flyPhase === 'air') {
       const lift = inp.lift ? inp.lift : Math.max(-1, Math.min(1, (r.pos.y - c.pos.y) / 1.5))
-      if (d < CHAIN_LEN - 0.8 || Math.hypot(inp.x, inp.y) > 0.15) return { ...inp, lift }
+      if (d < CHAIN_LEN - 0.8 || Math.hypot(inp.x, inp.y) > 0.15) return { ...inp, lift, run: inp.run || r.speed > 10 }
       const k = Math.min(1, (d - CHAIN_LEN + 1.2) / 1.5), ux = dx / d, uz = dz / d, sn = Math.sin(camYaw), cs = Math.cos(camYaw)
-      return { ...inp, x: (-ux * cs + uz * sn) * k, y: (ux * sn + uz * cs) * k, lift }
+      return { ...inp, x: (-ux * cs + uz * sn) * k, y: (ux * sn + uz * cs) * k, lift, run: r.speed > 10 } // keep up when they boost
     }
     if (d < CHAIN_LEN - 0.35) return inp
     const ux = dx / d, uz = dz / d, sn = Math.sin(camYaw), cs = Math.cos(camYaw)

@@ -1,5 +1,5 @@
 // Keyboard, mouse, touch-drag look and pointer lock for the game canvas. The touch joystick writes `stick` (x right, y down).
-const MOVE_KEYS = ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift', ' ']
+const MOVE_KEYS = ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift', ' ', 'c']
 
 export interface InputHandlers {
   rotate(dx: number, dy: number): void
@@ -27,7 +27,7 @@ export class Input {
   private keys = new Set<string>()
   private looks = new Map<number, { x: number; y: number; moved: number }>()
   private canvas: HTMLCanvasElement; private h: InputHandlers
-  /** set by the game: while true Shift means descend, not run */
+  /** set by the game: while true Shift is a faster flight and C descends */
   flying = false
   /** touch up/down buttons for flight, -1..1 */
   lift = 0
@@ -54,9 +54,9 @@ export class Input {
     const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l }
     a.x = x; a.y = y; a.mag = l
     // keyboard: Shift is a brisk walk, and a run once held for a moment (see Controller); joystick: a firm push is a brisk walk, a full push a run
-    a.run = !this.flying && (k.has('shift') || (!a.kb && l > 0.93))
+    a.run = k.has('shift') || (!a.kb && l > 0.93)
     a.fast = !this.flying && !a.kb && !a.run && l > 0.62
-    a.lift = Math.max(-1, Math.min(1, (k.has(' ') ? 1 : 0) - (this.flying && k.has('shift') ? 1 : 0) + this.lift)) // Space up, Shift down
+    a.lift = Math.max(-1, Math.min(1, (k.has(' ') ? 1 : 0) - (this.flying && k.has('c') ? 1 : 0) + this.lift)) // Space up, C down
     return a
   }
 

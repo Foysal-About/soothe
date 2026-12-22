@@ -55,7 +55,7 @@ const angDiff = (a: number, b: number) => Math.atan2(Math.sin(b - a), Math.cos(b
 export interface Input { x: number; y: number; run: boolean; fast?: boolean; kb?: boolean; lift?: number }
 
 // flight: cruise speed, how fast it speeds up / slows, climb rate, and the lowest and highest the body may fly
-const FLY = 9, FLY_ACC = 5, FLY_DEC = 3.5, CLIMB = 5, MIN_ALT = 0.8, MAX_ALT = 70, TREE_TOP = 14
+const FLY = 9, FLY_FAST = 18, FLY_ACC = 5, FLY_DEC = 3.5, CLIMB = 5, MIN_ALT = 0.8, MAX_ALT = 70, TREE_TOP = 14
 
 export class Controller {
   pos = new THREE.Vector3(0, 0, 0)
@@ -107,7 +107,7 @@ export class Controller {
       if (this.noFly?.(this.pos.x, this.pos.z)) { this.ev.message?.('The mountain is climbed on foot. Wings can wait for the meadow.'); return }
       this.cancel(); this.flyPhase = 'takeoff'; this.flyT = 0; this.posture = 'crouch'; this.emote = null
       this.vx *= 0.3; this.vz *= 0.3
-      this.ev.message?.('Up is Space, down is Shift. Press F whenever you want to land.')
+      this.ev.message?.('Up is Space, down is C, hold Shift to fly faster. Press F whenever you want to land.')
     } else if (this.flyPhase === 'takeoff') { this.flyPhase = 'none'; this.posture = 'stand' }
     else this.flyPhase = this.flyPhase === 'air' ? 'landing' : 'air'
   }
@@ -583,7 +583,7 @@ export class Controller {
     if (canGo && this.manual) {
       const d = this.move.set(Math.sin(camYaw) * input.y - Math.cos(camYaw) * input.x, 0, Math.cos(camYaw) * input.y + Math.sin(camYaw) * input.x)
       if (d.lengthSq() > 1e-6) { this.speedDir = Math.atan2(d.x, d.z); this.faceYaw = this.speedDir }
-      wantSpeed = FLY * mag * (landing ? 0.35 : 1)
+      wantSpeed = (air && input.run ? FLY_FAST : FLY) * mag * (landing ? 0.35 : 1)
     }
     const dvx = Math.sin(this.speedDir) * wantSpeed, dvz = Math.cos(this.speedDir) * wantSpeed
     let ex = dvx - this.vx, ez = dvz - this.vz
@@ -600,7 +600,7 @@ export class Controller {
       const maxStep = 190 * Math.PI / 180 * dt
       this.yaw += Math.max(-maxStep, Math.min(maxStep, want))
     }
-    // vertical: Space / up climbs, Shift / down dives, nothing hovers; a first gentle climb after take-off; landing flares near the ground
+    // vertical: Space / up climbs, C / down dives, nothing hovers; a first gentle climb after take-off; landing flares near the ground
     const lift = Math.max(-1, Math.min(1, input.lift ?? 0))
     let wantVy = lift * CLIMB
     if (this.flyPhase === 'takeoff') wantVy = 0
