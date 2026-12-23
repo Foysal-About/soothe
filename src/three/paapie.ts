@@ -23,12 +23,12 @@ export interface PetKind {
   /** chases the ball */
   fetch: boolean
   voice: (kind: 'yip' | 'happy', dist: number) => void
-  /** where it starts and where it curls up by the fire, in cottage-local units */
+  /** where it starts (in front of the porch) and where it curls up by the fire, in cottage-local units */
   spawn: [number, number]; hearth: [number, number]
 }
-export const PAAPIE: PetKind = { body: () => new Puppy(), key: 'p', fetch: true, voice: (k, d) => sound.pup(k, d), spawn: [3, 8], hearth: [0.15, -1.45] }
+export const PAAPIE: PetKind = { body: () => new Puppy(), key: 'p', fetch: true, voice: (k, d) => sound.pup(k, d), spawn: [3, 7], hearth: [0.15, -1.45] }
 /** Clover the goat kid: no fetching, a high little bleat (the sheep's recording, sped up), naps beside Paapie at the fire */
-export const CLOVER: PetKind = { body: () => new Goat(), key: 'q', fetch: false, voice: (k, d) => sound.baa(d, 0, k === 'happy' ? 1.6 : 1.45), spawn: [-3, 8], hearth: [0.9, -1.3] }
+export const CLOVER: PetKind = { body: () => new Goat(), key: 'q', fetch: false, voice: (k, d) => sound.baa(d, 0, k === 'happy' ? 1.6 : 1.45), spawn: [-1, 7], hearth: [0.9, -1.3] }
 export interface Person { x: number; y?: number; z: number }
 export interface Ctx {
   me: THREE.Vector3; meYaw: number; meMoving: boolean; mePosture: string
@@ -81,8 +81,7 @@ export class Paapie {
   constructor(_shells = 5, kind: PetKind = PAAPIE) {
     this.kind = kind
     try { this.build(); this.ok = true } catch (e) { console.warn('Pet model failed', e) }
-    this.pos.set(COTTAGE.x + kind.spawn[0], 0, COTTAGE.z + kind.spawn[1]); this.pos.y = height(this.pos.x, this.pos.z)
-    if (!this.valid(this.pos.x, this.pos.z)) this.placeNear({ x: this.pos.x, z: this.pos.z })
+    const s = cottageWorld(kind.spawn[0], kind.spawn[1]); this.pos.set(s.x, height(s.x, s.z), s.z)
     this.group.position.copy(this.pos)
   }
 

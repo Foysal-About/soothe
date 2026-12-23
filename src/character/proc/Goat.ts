@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { DIM, J, LEGS, Puppy, fur, tuft, type PuppyConfig } from './Puppy'
+import { DIM, J, LEGS, Puppy, fur, tuft, type PuppyConfig, type PuppyFrame } from './Puppy'
 import { ellipsoid, limb, merge, place, rng } from './shapes'
 
 /**
@@ -17,6 +17,8 @@ const HOOF = '#5b4639', HORN = '#d8c3a0', HORN_TIP = '#f1e6d2', COLLAR = '#d9534
 export class Goat extends Puppy {
   protected get D() { return GOAT_DIM }
   constructor(cfg: PuppyConfig = GOAT) { super(cfg) }
+  /** goats don't pant: the mouth only opens to bleat */
+  apply(f: PuppyFrame) { super.apply({ ...f, pant: 0 }) }
 
   protected build() {
     const c = this.cfg, m = this.m, r = rng(11), D = this.D
@@ -26,14 +28,9 @@ export class Goat extends Puppy {
     const neck = J(chest, 'neck', 0, 0.06, 0.08), head = J(neck, 'head', 0, 0.055, 0.035)
     Object.assign(this.j, { body, pelvis, chest, neck, head })
 
-    // ---- torso: a short smooth coat, white with a creamy belly; a few soft tufts so it never looks like plastic
+    // ---- torso: a short smooth coat, white with a creamy belly (tufts looked like scales on a short coat)
     this.mesh(body, [fur(ellipsoid(0.082, 0.084, 0.16, 22), c.coat, c.cream, 0.3, 0.7)])
-    const rump = [fur(ellipsoid(0.09, 0.088, 0.098, 22), c.coat, c.coatDeep, 0.15, 0.5)], chestG = [fur(ellipsoid(0.086, 0.092, 0.096, 22), c.coat, c.coatDeep, 0.2, 0.55)]
-    for (let i = 0; i < 40; i++) {
-      const u = r() * Math.PI * 2, v = 0.2 + r() * 0.9, nx = Math.sin(v) * Math.cos(u) * 0.95, ny = Math.cos(v), nz = Math.sin(v) * Math.sin(u)
-      ;(i % 2 ? rump : chestG).push(tuft(new THREE.Vector3(nx * 0.085, ny * 0.087, nz * 0.09), new THREE.Vector3(nx * 0.3, ny * 0.3, nz * 0.3 - 0.8), 0.026 + r() * 0.01, 0.009, c.coat, c.coatDeep))
-    }
-    this.mesh(pelvis, rump); this.mesh(chest, chestG)
+    this.mesh(pelvis, [fur(ellipsoid(0.09, 0.088, 0.098, 22), c.coat, c.coatDeep, 0.15, 0.5)]); this.mesh(chest, [fur(ellipsoid(0.086, 0.092, 0.096, 22), c.coat, c.coatDeep, 0.2, 0.55)])
     // a visible neck, the red collar round it and a little gold bell at the front
     const nk = ellipsoid(0.046, 0.068, 0.048, 16); place(nk, 0, 0.0, -0.005, 0.5)
     const collar = new THREE.TorusGeometry(0.05, 0.009, 8, 26); place(collar, 0, -0.004, 0, Math.PI / 2 + 0.5)
@@ -46,20 +43,20 @@ export class Goat extends Puppy {
     const tg = ellipsoid(0.017, 0.015, 0.034, 12); tg.translate(0, 0, -0.028); tg.rotateX(0.6)
     this.mesh(tl, [fur(tg, c.cream, c.coat, 0, 1), tuft(new THREE.Vector3(0, 0.03, -0.045), new THREE.Vector3(0, 0.8, -0.6), 0.03, 0.011, c.coat, c.cream)])
 
-    // ---- head: a round skull with a caramel crown, a longer soft muzzle, a pink nose, horn nubs and a forelock
+    // ---- head: a round skull with a caramel crown, a longer soft muzzle, a pink nose, horn nubs and a small forelock
     const C = new THREE.Vector3(0, 0.034, 0.03)
     const skull = ellipsoid(0.085, 0.08, 0.086, 30); place(skull, C.x, C.y, C.z)
     const hd = [fur(skull, c.ear, c.coat, 0.78, 0.98)]
     const muz = ellipsoid(0.042, 0.036, 0.056, 18); place(muz, 0, C.y - 0.03, C.z + 0.072); hd.push(fur(muz, c.cream, c.cream))
     for (const s of [-1, 1]) {
-      const ch = ellipsoid(0.036, 0.032, 0.036, 12); place(ch, s * 0.058, C.y - 0.032, C.z + 0.035); hd.push(fur(ch, c.cream, c.cream))
+      const ch = ellipsoid(0.026, 0.022, 0.026, 12); place(ch, s * 0.05, C.y - 0.034, C.z + 0.05); hd.push(fur(ch, c.cream, c.cream))
       const horn = new THREE.ConeGeometry(0.015, 0.046, 12); horn.translate(0, 0.023, 0); place(horn, s * 0.034, C.y + 0.066, C.z - 0.002, -0.4, 0, -s * 0.2)
       hd.push(fur(horn, HORN_TIP, HORN, 0, 1))
     }
-    for (let i = 0; i < 5; i++) hd.push(tuft(new THREE.Vector3((i - 2) * 0.01, C.y + 0.074, C.z + 0.022), new THREE.Vector3((i - 2) * 0.2, 0.7, 0.7), 0.03 + r() * 0.01, 0.011, c.coat, c.cream))
+    for (let i = 0; i < 3; i++) hd.push(tuft(new THREE.Vector3((i - 1) * 0.012, C.y + 0.07, C.z + 0.03), new THREE.Vector3((i - 1) * 0.5, 0.5, 1), 0.026 + r() * 0.008, 0.012, c.coat, c.ear))
     this.mesh(head, hd, m.fur)
     const nose = new THREE.Mesh(ellipsoid(0.017, 0.012, 0.01, 12), m.nose); nose.position.set(0, C.y - 0.02, C.z + 0.124); head.add(nose)
-    // eyes, lids, brows and blush: the same parts as the puppy, set a little wider for a goat's face
+    // eyes, lids and blush: the same parts as the puppy, set a little wider for a goat's face (no brow dots: they floated off the skull)
     const er = 0.032, ey = C.y + 0.002, ez = C.z + 0.056
     for (const s of [-1, 1]) {
       const g = J(head, 'eye', s * 0.054, ey, ez)
@@ -69,7 +66,6 @@ export class Goat extends Puppy {
       const hold = J(head, 'lids', s * 0.054, ey, ez); hold.add(up, dn)
       const lash = new THREE.Mesh(new THREE.TorusGeometry(er * 1.065, 0.0026, 6, 22, Math.PI), m.brow); lash.rotation.x = Math.PI / 2; up.add(lash)
       this.eyes.push(g); this.lidUp.push(up); this.lidDn.push(dn)
-      const br = new THREE.Mesh(ellipsoid(0.011, 0.007, 0.007, 8), m.brow); br.position.set(s * 0.05, C.y + 0.05, C.z + 0.068); br.userData.y = br.position.y; head.add(br); this.brows.push(br)
       const bl = new THREE.Mesh(new THREE.PlaneGeometry(0.055, 0.036), m.blush); bl.position.set(s * 0.07, C.y - 0.03, C.z + 0.05); bl.rotation.y = s * 0.7; head.add(bl); this.blushQ.push(bl)
     }
     // mouth: a small smile under the nose; the jaw (with the chin beard) drops for a bleat
