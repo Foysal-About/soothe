@@ -48,6 +48,20 @@ export const irisTex = (iris: string) => canvasTex('iris:' + iris, 256, (g, s) =
   g.fillStyle = 'rgba(255,255,255,0.6)'; g.beginPath(); g.arc(cx + R * 0.38, cy + R * 0.34, R * 0.11, 0, 7); g.fill()
 })
 
+/** a goat's eye: a big golden iris almost filling the eye, and the horizontal bar of a pupil (the giveaway of a goat face) */
+export const goatIrisTex = (iris: string) => canvasTex('goat:' + iris, 256, (g, s) => {
+  g.fillStyle = '#fbfaf7'; g.fillRect(0, 0, s, s)
+  const cx = s / 2, cy = s / 2, R = 0.62 / (2 * Math.PI) * s
+  g.translate(cx, cy); g.scale(1, 2); g.translate(-cx, -cy) // the sphere wrap: see irisTex
+  const c = new THREE.Color(iris), rad = g.createRadialGradient(cx, cy, R * 0.1, cx, cy, R)
+  rad.addColorStop(0, '#' + c.clone().lerp(new THREE.Color('#fff2c8'), 0.3).getHexString()); rad.addColorStop(0.7, '#' + c.getHexString()); rad.addColorStop(1, '#' + c.clone().multiplyScalar(0.5).getHexString())
+  g.fillStyle = rad; g.beginPath(); g.arc(cx, cy, R, 0, 7); g.fill()
+  const w = R * 1.3, h = R * 0.34
+  g.fillStyle = '#1c1210'; g.beginPath(); g.ellipse(cx, cy, w / 2, h / 2, 0, 0, 7); g.fill()
+  g.fillStyle = 'rgba(255,255,255,0.95)'; g.beginPath(); g.arc(cx - R * 0.36, cy - R * 0.42, R * 0.2, 0, 7); g.fill()
+  g.fillStyle = 'rgba(255,255,255,0.6)'; g.beginPath(); g.arc(cx + R * 0.4, cy + R * 0.36, R * 0.1, 0, 7); g.fill()
+})
+
 export const blushTex = () => canvasTex('blush', 64, (g, s) => {
   const r = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2); r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(1, 'rgba(255,255,255,0)')
   g.fillStyle = r; g.fillRect(0, 0, s, s)

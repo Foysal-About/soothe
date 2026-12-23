@@ -34,3 +34,14 @@ test('hooves stay on the ground standing, sitting and walking', () => {
   }
   g.dispose()
 })
+
+test('goat manners: play is a four-hoofed hop, and it never sits like a dog', () => {
+  const g = new Goat(), pawH = 0.03 * g.cfg.size
+  let top = 0
+  for (let k = 0; k < 120; k++) { g.apply(frame({ bow: 1, t: k / 60 })); top = Math.max(top, Math.min(...ankles(g))) }
+  expect(top).toBeGreaterThan(pawH + 0.05) // all four off the ground at the top of a hop
+  for (let k = 0; k < 120; k++) g.apply(frame({ sit: 1, t: k / 60 }))
+  const body = g.root.getObjectByName('body')!
+  expect(Math.abs(body.rotation.x)).toBeLessThan(0.15) // level and standing, not tipped back on its haunches
+  g.dispose()
+})
