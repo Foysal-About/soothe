@@ -53,6 +53,7 @@ export class SkinnedHuman implements Rig {
   private tmpQ = new THREE.Quaternion(); private tmpV = new THREE.Vector3(); private tmpV2 = new THREE.Vector3(); private tmpQ2 = new THREE.Quaternion()
   private tmpQ3 = new THREE.Quaternion(); private tmpQ4 = new THREE.Quaternion(); private tmpQ5 = new THREE.Quaternion(); private tmpV3 = new THREE.Vector3(); private tmpE = new THREE.Euler()
   private pelvisSit = 0.5
+  private prevYaw = 0; private turnRate = 0; private grade = 0
   private pelAvg = -1
   private swT = 0; private crT = 0 // swim and crouch-walk clip time, advanced by their own rate
   private styled = false                      // gf.glb: finished outfit, hair and skirt/hair spring bones (no procedural clothes)
@@ -247,6 +248,9 @@ export class SkinnedHuman implements Rig {
     const dt = Math.min(f.dt ?? 1 / 60, 0.05); this.clock += dt
     const post = f.post ?? 'stand', s = Math.max(0, f.speed), rev = f.rev ? -1 : 1
     const swim = f.swim, moving = s > 0.08
+    // how fast the body turns, from its heading: turning on the spot steps round instead of sliding the planted feet
+    const yawNow = this.root.rotation.y, yr = Math.atan2(Math.sin(yawNow - this.prevYaw), Math.cos(yawNow - this.prevYaw)) / dt; this.prevYaw = yawNow
+    this.turnRate = damp(this.turnRate, Math.min(8, Math.abs(yr)), 10, dt)
     this.tSit = damp(this.tSit, post === 'sit' ? 1 : 0, 5, dt)
     this.tLie = damp(this.tLie, post === 'lie' ? 1 : 0, 3.2, dt)
     this.tCrouch = damp(this.tCrouch, post === 'crouch' ? 1 : 0, 7, dt)
@@ -258,19 +262,21 @@ export class SkinnedHuman implements Rig {
     const land = (1 - swim) * (1 - seated) * (1 - this.tLie) * (1 - this.tCrouch) * (1 - this.tJump) * (1 - hang)
 
     // --- locomotion: stride-matched cycle shared by walk / jog / sprint so blends stay foot-to-foot
-    const bLo = this.blendLo, bHi = this.blendHi, wWalk = sstep(0.06, 0.5, s) * (1 - sstep(bLo, bHi, s)), stW = this.walkStride
+    const pivot = land * (1 - sstep(0.3, 0.9, s)) * sstep(0.9, 2.4, this.turnRate)
+    const bLo = this.blendLo, bHi = this.blendHi, wWalk = Math.max(sstep(0.06, 0.5, s), pivot * 0.65) * (1 - sstep(bLo, bHi, s)), stW = this.walkStride
     const wJog = sstep(bLo, bHi, s) * (1 - sstep(5.2, 6.6, s))
     const wSpr = sstep(5.2, 6.6, s)
     // one cadence for the blend: ground speed over the weighted stride, so the planted foot moves with the ground (averaging per-clip rates slid the feet)
     const sum = Math.max(1e-3, wWalk + wJog + wSpr), stride = (wWalk * stW + wJog * this.jogStride + wSpr * STRIDE.sprint) / sum
     const rate = clamp(s / Math.max(0.3, stride), 0.3, 2.7)
     if (moving) this.cycle = (this.cycle + rev * rate * dt + 1) % 1
+    else if (pivot > 0.05) this.cycle = (this.cycle + clamp(0.75 + this.turnRate * 0.12, 0.75, 1.3) * dt) % 1 // short steps round on the spot
     if (moving && land * (wWalk + wJog + wSpr) > 0.5) { this.stepAcc += rate * dt; this.footfall = Math.floor((this.stepAcc - 0.08) * 2) } // two feet down per cycle
     const idleT = this.clock
     const cl = (n: string) => this.acts.get(n)!.getClip().duration
 
     this.acts.forEach((a) => a.setEffectiveWeight(0))
-    const wI = this.target('Idle_Loop', land * (1 - sstep(0.06, 0.5, s)), dt, 8)
+    const wI = this.target('Idle_Loop', land * (1 - sstep(0.06, 0.5, s)) * (1 - pivot * 0.6), dt, 8)
     const wW = this.target(this.walkName, land * wWalk, dt, 12), wJ = this.target(this.jogName, land * wJog, dt, 12), wS = this.target('Sprint_Loop', land * wSpr, dt, 12)
     this.setClip('Idle_Loop', wI, idleT); this.setClip(this.walkName, wW, this.cycle * cl(this.walkName)); this.setClip(this.jogName, wJ, this.cycle * cl(this.jogName)); this.setClip('Sprint_Loop', wS, this.cycle * cl('Sprint_Loop'))
 
@@ -302,6 +308,13 @@ export class SkinnedHuman implements Rig {
       pel.position.z = this.pelAvg + (pel.position.z - this.pelAvg) * (1 - damp)
     }
     this.model.updateMatrixWorld(true)
+    // the slope along the way the body faces: lean into a climb, sit back a little going down
+    let grade = 0
+    if (this.ground && land > 0.3) {
+      const g = this.ground, fx = Math.sin(yawNow) * 0.6, fz = Math.cos(yawNow) * 0.6, x = this.root.position.x, z = this.root.position.z
+      grade = clamp((g(x + fx, z + fz) - g(x - fx, z - fz)) / 1.2, -0.8, 0.8) * land * (moving ? 1 : 0.35)
+    }
+    this.grade = damp(this.grade, grade, 5, dt)
     this.overlays(f, dt, post, seated)
     this.second?.update(dt)   // hair and skirt springs, after the pose is final
 
@@ -383,6 +396,18 @@ export class SkinnedHuman implements Rig {
     const aim = this.aim
     const yaw = this.root.rotation.y
     const toWorld = (x: number, y: number, z: number) => this.tmpV3.set(x, y, z).applyAxisAngle(UP, yaw)
+    const turn = (n: string, ry: number, rx: number, rz: number) => {
+      const b = B(n), q = this.tmpQ.setFromEuler(this.tmpE.set(rx, ry, rz, 'YXZ'))
+      // express the rotation in the bone's parent space so it does not depend on bone axes: wq⁻¹ · (R q R⁻¹) · wq
+      const wq = b.parent!.getWorldQuaternion(this.tmpQ2), rootQ = this.tmpQ3.setFromAxisAngle(UP, yaw)
+      const dq = this.tmpQ4.copy(rootQ).multiply(q).multiply(rootQ.invert())
+      b.quaternion.premultiply(this.tmpQ5.copy(wq).invert().multiply(dq).multiply(wq))
+    }
+    // breathing: the chest lifts and the shoulders rise a touch (before the arm overlays, so grips and held hands stay exact)
+    if (post !== 'lie' && !f.grips && (f.fly ?? 0) < 0.5) {
+      const br = (f.idleBreath - 0.5) * (1 - 0.5 * sstep(0.5, 2, f.speed))
+      turn('spine_02', 0, -br * 0.025, 0); turn('clavicle_l', 0, 0, br * 0.035); turn('clavicle_r', 0, 0, -br * 0.035)
+    }
     // --- emotes
     const em = f.emote
     if (em) {
@@ -469,17 +494,11 @@ export class SkinnedHuman implements Rig {
     if (this.handW > 0.01) { const sd = this.lastSide; ik(`upperarm_${sd}`, `lowerarm_${sd}`, `hand_${sd}`, this.lastHand, sd === 'l' ? -1 : 1, this.handW) }
     // --- gaze and lean (springs, so the head follows through)
     this.look.yaw = damp(this.look.yaw, f.lookYaw + f.p.lookX * 0.4, 6, dt); this.look.pitch = damp(this.look.pitch, f.lookPitch + f.p.lookY * -0.2, 6, dt)
-    const turn = (n: string, ry: number, rx: number, rz: number) => {
-      const b = B(n), q = this.tmpQ.setFromEuler(this.tmpE.set(rx, ry, rz, 'YXZ'))
-      // express the rotation in the bone's parent space so it does not depend on bone axes: wq⁻¹ · (R q R⁻¹) · wq
-      const wq = b.parent!.getWorldQuaternion(this.tmpQ2), rootQ = this.tmpQ3.setFromAxisAngle(UP, yaw)
-      const dq = this.tmpQ4.copy(rootQ).multiply(q).multiply(rootQ.invert())
-      b.quaternion.premultiply(this.tmpQ5.copy(wq).invert().multiply(dq).multiply(wq))
-    }
     if (post !== 'lie') {
       turn('neck_01', this.look.yaw * 0.4, this.look.pitch * 0.4, 0); turn('Head', this.look.yaw * 0.6, this.look.pitch * 0.6, 0)
       if (fk > 0.01) { turn('neck_01', 0, -lean * fk * 0.35, 0); turn('Head', 0, -lean * fk * 0.45, 0) } // lift the head to look where it is going
-      turn('spine_03', 0, f.speedLean * 0.06 * (1 - seated) * (1 - f.swim), -f.turnLean * 0.6)
+      turn('spine_03', 0, (f.speedLean * 0.06 + this.grade * 0.3) * (1 - seated) * (1 - f.swim), -f.turnLean * 0.6)
+      if (Math.abs(this.grade) > 0.01) turn('Head', 0, -this.grade * 0.15, 0) // the eyes stay on the path, not on the ground
     }
     // eyes lead the head: a little extra aim plus tiny random jumps (saccades); no clip animates them, so reset first
     if (this.eyes.length) {

@@ -130,7 +130,7 @@ export class Adventure {
   get towing() { const r = this.r, c = this.game.ctl; return this.dg && c.flying && !!r && r.flies && close(r.netPos, c.pos, 5 + c.speed) }
   /** F while pulled along: let go of their hand first, then the wings do what they always do */
   beforeFlight() { if (this.dragged) { this.free = true; this.game.mp?.emit('letgo'); this.game.mp?.onNote?.('You let go.') } }
-  private towAt = new THREE.Vector3()
+  private towAt = new THREE.Vector3(); private towed = false
   /** G: take their hand and pull them along, let go, or (when you are the one pulled) pull free */
   drag() {
     const r = this.r, c = this.game.ctl
@@ -163,10 +163,10 @@ export class Adventure {
     if (tow && c.flyPhase === 'landing') c.flyPhase = 'air' // a late packet dropped the tow for a moment: back up beside them, no yo-yo
     if (tow && c.flyPhase === 'air') {
       const s = towSpot(r.pos, r.yaw, this.game.mySlot, this.towAt)
-      c.tow = { x: s.x, y: s.y, z: s.z, yaw: r.yaw }
+      c.tow = { x: s.x, y: s.y, z: s.z, yaw: r.yaw }; this.towed = true
       return { x: 0, y: 0, run: false, lift: 0 }
     }
-    if (c.tow) { c.tow = null; if (c.flyPhase === 'air' && !this.free) c.flyPhase = 'landing' }
+    if (this.towed) { this.towed = false; c.tow = null; if (c.flyPhase === 'air' && !this.free) c.flyPhase = 'landing' } // only a tow I set (the chain sets its own)
     if (this.dragged && r && !this.mode && !c.seat && !c.flying) {
       this.hh = false; this.holding = false
       const back = 0.85, side = this.game.mySlot === 0 ? -0.3 : 0.3, fx = Math.sin(r.yaw), fz = Math.cos(r.yaw)

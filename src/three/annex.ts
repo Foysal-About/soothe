@@ -10,7 +10,7 @@ export const ANNEX = { x0: -8.3, x1: -2.8 }
 export interface AnnexCtx {
   G: THREE.Group; roof: THREE.Group; walls: THREE.Mesh[]; lit: THREE.MeshBasicMaterial[]
   part: (g: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, shadow?: boolean) => THREE.Mesh
-  wall: (a: number, b: number, y0: number, y1: number, at: number, side: 'x' | 'z') => void
+  wall: (a: number, b: number, y0: number, y1: number, at: number, side: 'x' | 'z', inSign?: number) => void
   W: (lx: number, lz: number, r: number) => void
   box: (w: number, h: number, d: number, x?: number, y?: number, z?: number) => THREE.BufferGeometry
   merged: (p: [THREE.BufferGeometry, string][]) => THREE.BufferGeometry
@@ -65,7 +65,8 @@ export function buildAnnex(c: AnnexCtx) {
   part(c.box(len, 0.1, WZ * 2, cx, -0.04, 0), c.floorMat, 0, 0, 0, false)
   for (const sz of [-1, 1]) part(box(len + 0.4, 0.9, 0.36, cx, -0.31, sz * WZ), c.stone, 0, 0, 0, false)
   part(box(0.36, 0.9, WZ * 2 + 0.2, x0, -0.31, 0), c.stone, 0, 0, 0, false)
-  c.wall(x0, -2.8, 0, WH, -WZ, 'z'); c.wall(x0, -2.8, 0, WH, WZ, 'z'); c.wall(-WZ, WZ, 0, WH, x0, 'x')
+  // the front wall rises to the roof like the house's own front (the roof meets it at FRONT_H, not at the eaves height WH)
+  c.wall(x0, -2.8, 0, WH, -WZ, 'z'); c.wall(x0, -2.8, 0, c.RIDGE_Y - (WZ - c.RIDGE_Z) * 0.522, WZ, 'z'); c.wall(-WZ, WZ, 0, WH, x0, 'x')
   {
     const sh = new THREE.Shape(), sl = c.EAVE_Y + 0.157
     sh.moveTo(-WZ, WH); sh.lineTo(WZ, WH); sh.lineTo(WZ, c.RIDGE_Y - (WZ - c.RIDGE_Z) * 0.522); sh.lineTo(c.RIDGE_Z, c.RIDGE_Y); sh.lineTo(-WZ, sl)
@@ -188,18 +189,19 @@ export function buildWing(c: AnnexCtx) {
   part(box(lenX + 0.4, 1.2, 0.36, cxm, -0.46, z1), c.stone, 0, 0, 0, false)
   for (const x of [x0, x1]) part(box(0.36, 1.2, lenZ + 0.2, x, -0.46, cz), c.stone, 0, 0, 0, false)
   c.wall(x0, x1, 0, h, z1, 'z'); c.wall(z1, z0, 0, h, x0, 'x'); c.wall(z1, z0, 0, h, x1, 'x')
-  c.wall(x0, x1, 2.45, h, z0, 'z') // the wall above the old back eaves
+  c.wall(x0, x1, 2.45, h, z0, 'z', -1) // the wall above the old back eaves (the wing is behind it, so its lining faces -z)
   // gables and the roof (a gentler pitch than the cottage, ridge along x)
   for (const x of [x0, x1]) {
     const sh = new THREE.Shape(); sh.moveTo(z1, h); sh.lineTo(z0, h); sh.lineTo(cz, ridge); sh.closePath()
     const g = new THREE.ExtrudeGeometry(sh, { depth: TH, bevelEnabled: false }); g.rotateY(-Math.PI / 2); g.translate(x + TH / 2, 0, 0)
     c.walls.push(part(g, c.wallMat, 0, 0, 0))
   }
-  const half = lenZ / 2, th = Math.atan((ridge - h) / half), rl = Math.hypot(half, ridge - h) + 0.5, rw = lenX + 0.7
+  const half = lenZ / 2, th = Math.atan((ridge - h) / half), rl = Math.hypot(half, ridge - h) + 0.25, rw = lenX + 0.7 // 0.25 overhang at the eaves only
   for (const front of [false, true]) {
     const g = box(rw, 0.14, rl); const u = g.attributes.uv; for (let i = 0; i < u.count; i++) u.setXY(i, u.getX(i) * 6, u.getY(i) * 3)
     const m = new THREE.Mesh(g, c.roofMat); m.castShadow = m.receiveShadow = true
-    m.position.set(cxm, (ridge + h) / 2 + 0.07, cz + (front ? half / 2 : -half / 2)); m.rotation.x = front ? th : -th; c.roof.add(m)
+    // the slab's upper end stops at the ridge (under the cap) instead of poking through the other slope
+    m.position.set(cxm, ridge + 0.07 - (rl / 2) * Math.sin(th), cz + (front ? 1 : -1) * (rl / 2) * Math.cos(th)); m.rotation.x = front ? th : -th; c.roof.add(m)
   }
   const cap = new THREE.Mesh(box(rw, 0.14, 0.34), c.lam({ color: '#5e3a30' })); cap.position.set(cxm, ridge + 0.1, cz); c.roof.add(cap)
   for (const [x, z, ry] of [[-6.4, z1 - TH / 2 - 0.01, Math.PI], [-2.75, z1 - TH / 2 - 0.01, Math.PI], [1.0, z1 - TH / 2 - 0.01, Math.PI], [x0 - TH / 2 - 0.01, -7.5, -Math.PI / 2], [x1 + TH / 2 + 0.01, -6.5, Math.PI / 2], [x1 + TH / 2 + 0.01, -9.2, Math.PI / 2]] as const) {
@@ -213,7 +215,7 @@ export function buildWing(c: AnnexCtx) {
   const tz = (a: number, b: number, z: number, y0 = 0, y1 = h) => { c.walls.push(part(box(b - a, y1 - y0, 0.12, (a + b) / 2, (y0 + y1) / 2, z), c.wallMat, 0, 0, 0)) }
   const tx = (a: number, b: number, x: number) => { c.walls.push(part(box(0.12, h, b - a, x, h / 2, (a + b) / 2), c.wallMat, 0, 0, 0)) }
   const doors = [-5.4, -2.75, 1.6]; let px = x0
-  for (const d of doors) { tz(px, d - 0.5, -3.7); px = d + 0.5 } tz(px, x1, -3.7); tz(x0, x1, -3.7, 2.2 / c.S, h)
+  for (const d of doors) { tz(px, d - 0.5, -3.7); px = d + 0.5; tz(d - 0.5, d + 0.5, -3.7, 2.2 / c.S, h) } tz(px, x1, -3.7) // lintels only over the doorways (a full-width one z-fought the wall)
   tx(z1, -3.7, -4.6); tx(z1, -3.7, -0.9)
 
   // hall: shoe bench, console with a lamp, air purifier

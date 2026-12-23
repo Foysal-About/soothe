@@ -17,6 +17,8 @@ export class Tether {
   /** my end of the chain is locked (the chain shows once both ends are) */
   on = false
   private hop: { ax: number; ay: number; az: number; bx: number; by: number; bz: number; h: number; T: number; t: number; y0: number; yaw: number; trail: number } | null = null
+  private towing = false // the chain set ctl.tow (the hand-drag in adventure.ts sets its own)
+  private untow() { if (this.towing) { this.towing = false; this.game.ctl.tow = null } }
   private carried = false // this flight was started by the chain (my partner flew off), so it lands when they do
   private trail = 0 // the caller's screen: hearts follow the partner while they fly over
   private mesh: THREE.InstancedMesh | null = null
@@ -34,7 +36,7 @@ export class Tether {
   private away() { const r = this.game.mp?.remote; return r && !r.live && r.rig.root.visible ? r : null }
   private ghop: { ax: number; ay: number; az: number; t: number; T: number; h: number; yaw: number; trail: number } | null = null
 
-  reset() { if (this.hop) this.game.ctl.held = null; this.on = false; this.hop = null; this.trail = 0; this.rode = ''; this.ridden = false; if (this.mesh) this.mesh.visible = this.charm!.visible = false }
+  reset() { this.untow(); if (this.hop) this.game.ctl.held = null; this.on = false; this.hop = null; this.trail = 0; this.rode = ''; this.ridden = false; if (this.mesh) this.mesh.visible = this.charm!.visible = false }
 
   private rode = '' // what the partner sat on last frame
   private ridden = false // the chain put me on this ride, so I get off when they do
@@ -80,19 +82,23 @@ export class Tether {
   /** before the controller: at the end of the chain, you can't walk further away, and you follow when they lead */
   pre(inp: Inp, camYaw: number): Inp {
     const r = this.game.mp?.remote, c = this.game.ctl
-    if (!this.linked || !r || !r.live || this.hop || c.seat || c.held || r.seated || r.inBoat || r.carSeat || r.bikeSeat || r.perched) { this.carried = false; return inp }
+    if (!this.linked || !r || !r.live || this.hop || c.seat || c.held || r.seated || r.inBoat || r.carSeat || r.bikeSeat || r.perched) { this.untow(); this.carried = false; return inp }
     const dx = r.pos.x - c.pos.x, dz = r.pos.z - c.pos.z, d = Math.hypot(dx, dz)
-    // they flew off: the chain lifts me after them, and brings me down when they land
+    // they flew off: the chain lifts me straight up after them (no crouch: they are already gone), and brings me down when they land
     const alt = r.pos.y - height(r.pos.x, r.pos.z)
-    if (r.flying && alt > 2.5 && !c.flying) { c.toggleFlight(); this.carried = c.flying }
-    else if (this.carried && c.flyPhase === 'air' && (!r.flying || alt < 1.2)) { c.toggleFlight(); this.carried = false }
-    if (!c.flying) this.carried = false
+    if (r.flying && alt > 2.5 && !c.flying && !c.noFly?.(c.pos.x, c.pos.z)) { c.liftOff(); this.carried = true }
+    else if (this.carried && c.flyPhase === 'air' && (!r.flying || alt < 1.2)) { this.untow(); c.toggleFlight(); this.carried = false }
+    if (!c.flying) { this.untow(); this.carried = false }
     if (this.carried && c.flyPhase === 'air') {
+      if (c.tow && !this.towing) return inp // held by the hand as well: the hand-drag's tow already flies me at their side
       const lift = inp.lift ? inp.lift : Math.max(-1, Math.min(1, (r.pos.y - c.pos.y) / 1.5))
-      if (d < CHAIN_LEN - 0.8 || Math.hypot(inp.x, inp.y) > 0.15) return { ...inp, lift, run: inp.run || r.speed > 10 }
-      const k = Math.min(1, (d - CHAIN_LEN + 1.2) / 1.5), ux = dx / d, uz = dz / d, sn = Math.sin(camYaw), cs = Math.cos(camYaw)
-      return { ...inp, x: (-ux * cs + uz * sn) * k, y: (ux * sn + uz * cs) * k, lift, run: r.speed > 10 } // keep up when they boost
+      if (Math.hypot(inp.x, inp.y) > 0.15 || inp.lift) { this.untow(); return { ...inp, lift, run: inp.run || r.speed > 10 } } // steering yourself, inside the chain's reach
+      // hands off: towed on the chain like a kite, their motion fed forward (steering after them lagged and yo-yoed at 9 m/s)
+      const k = Math.min(d, CHAIN_LEN - 0.9) / (d || 1)
+      c.tow = { x: r.pos.x - dx * k, y: r.pos.y - 0.4, z: r.pos.z - dz * k, yaw: r.yaw }; this.towing = true
+      return { x: 0, y: 0, run: false, lift: 0 }
     }
+    this.untow()
     if (d < CHAIN_LEN - 0.35) return inp
     const ux = dx / d, uz = dz / d, sn = Math.sin(camYaw), cs = Math.cos(camYaw)
     let wx = sn * inp.y - cs * inp.x, wz = cs * inp.y + sn * inp.x

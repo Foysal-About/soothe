@@ -65,7 +65,7 @@ const WALLS = ['#f2e6cf', '#e9d2b4', '#dfe8d8', '#f0d8d0', '#e6dcc0', '#d9e2ea']
 function house(i: number, win: THREE.BufferGeometry[]) {
   const w = 4.2 + (i % 3) * 0.5, d = 3.4, h = 2.5, wall = WALLS[i % 6], parts: THREE.BufferGeometry[] = []
   parts.push(box(w + 0.2, 2.4, d + 0.5, 0, -0.8, 0, '#8d8678'), box(w, h, d, 0, h / 2 + 0.4, 0, wall), gable(w, d, 1.7 + (i % 2) * 0.3, h + 0.4, ROOFS[i % 6]))
-  parts.push(box(0.55, 1.3, 0.55, w * 0.28, h + 1.5, -0.4, '#a79684'), box(0.7, 0.12, 0.7, w * 0.28, h + 2.2, -0.4, '#6f6458')) // chimney
+  parts.push(box(0.55, 1.7, 0.55, w * 0.28, h + 1.7, -0.4, '#a79684'), box(0.7, 0.12, 0.7, w * 0.28, h + 2.6, -0.4, '#6f6458')) // chimney (tall enough to clear the steeper roofs)
   const dx = (i % 2 ? -0.7 : 0.7)
   parts.push(box(0.95, 1.75, 0.1, dx, 1.28, d / 2 + 0.03, DOORS[i % 6]), box(1.15, 0.12, 0.14, dx, 2.22, d / 2 + 0.06, '#f3ecdc'), box(1.2, 0.1, 0.5, dx, 0.42, d / 2 + 0.3, '#9a9488')) // door, lintel, step
   parts.push(ball(0.06, dx + 0.3, 1.25, d / 2 + 0.1, '#d6b25a'))
@@ -80,7 +80,7 @@ function house(i: number, win: THREE.BufferGeometry[]) {
 
 function well() {
   const p: THREE.BufferGeometry[] = []
-  p.push(cyl(0.95, 1.0, 0.9, 0, 0.45, 0, '#9d9a92', 14), cyl(0.7, 0.7, 0.04, 0, 0.88, 0, '#2c4a5a', 12), box(0.12, 2.0, 0.12, 0.95, 1.5, 0, '#6a4a2e'), box(0.12, 2.0, 0.12, -0.95, 1.5, 0, '#6a4a2e'), gable(2.4, 1.6, 0.8, 2.4, '#a8603f'), cyl(0.05, 0.05, 2.1, 0, 2.2, 0, '#6a4a2e', 6), cyl(0.15, 0.13, 0.22, 0, 1.45, 0, '#7a5a3a', 8))
+  p.push(cyl(0.95, 1.0, 0.9, 0, 0.45, 0, '#9d9a92', 14), cyl(0.7, 0.7, 0.04, 0, 0.88, 0, '#2c4a5a', 12), box(0.12, 2.0, 0.12, 0.95, 1.5, 0, '#6a4a2e'), box(0.12, 2.0, 0.12, -0.95, 1.5, 0, '#6a4a2e'), gable(2.4, 1.6, 0.8, 2.4, '#a8603f'), box(1.9, 0.09, 0.09, 0, 2.25, 0, '#6a4a2e'), cyl(0.012, 0.012, 0.7, 0, 1.9, 0, '#6a4a2e', 6), cyl(0.15, 0.13, 0.22, 0, 1.45, 0, '#7a5a3a', 8))
   const g = mergeGeometries(p)!; return g
 }
 function stall() {

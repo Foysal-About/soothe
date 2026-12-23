@@ -32,6 +32,7 @@ export function pitched(span: number, len: number, rise: number, y: number, wall
     const cx = s * (span / 4 + Math.cos(th) * over / 2) + s * Math.sin(th) * 0.12, cy = y + rise / 2 - Math.sin(th) * over / 2 + Math.cos(th) * 0.12
     out.push(tilt(new THREE.BoxGeometry(L, 0.22, len + over * 2), roofHex, cx, cy, 0, 0, -s * th))
   }
+  out.push(box(0.56, 0.24, len + over * 2, roofHex, 0, y + rise - 0.02, 0)) // ridge cap: the two slabs stop at the ridge line and leave a V gap between their tops
   return out
 }
 /** a window: the glass goes in the glow list (lit at night), a frame in the parts */

@@ -17,7 +17,8 @@ import { towSpot } from './adventure'
 import type { Ride } from './boat'
 import { remember } from '../progress'
 
-const DELAY = 110 // ms: render the partner slightly in the past so there are always two samples to blend
+const DELAY = 130 // ms: render the partner slightly in the past so there are always two samples to blend (room for ~60 ms of network jitter)
+const SEND_MS = 1000 / 15
 const MAX_EXTRAP = 250
 const MOMENTS: Record<string, string> = {
   hug: 'A warm hug with {n}.', smooch: 'A kiss with {n}.', slowdance: 'A slow dance with {n}.', stars: 'Looking up at the stars with {n}.',
@@ -96,6 +97,7 @@ export class RemotePlayer {
   get perched() { return this.tgt.po === 'perch' && !this.tgt.sg && !this.tgt.bt && !this.tgt.ct && !this.tgt.yt && !this.tgt.vk && this.status === 'online' }
   private prevYaw = 0; private turnLean = 0; private speedLean = 0
   private tilt = 0; private flyW = 0; private tmpV = new THREE.Vector3()
+  private vyEst = 0; private lastY = 0; private airT = 0; private landT = 0
   private game: Game
   /** the body they chose (from their messages); null until they say, then their role's own */
   private cid: CharId | null = null
@@ -127,18 +129,35 @@ export class RemotePlayer {
     if (old) { this.game.scene.remove(old); old.material.map?.dispose(); old.material.dispose() }
   }
 
-  private snap(s: NetState) {
-    this.buf = [{ t: performance.now(), x: s.x, y: s.y, z: s.z, yaw: s.yaw, fl: s.fl ?? 0 }]; this.flNow = s.fl ?? 0
+  private snap(s: NetState, t = performance.now()) {
+    this.buf = [{ t, x: s.x, y: s.y, z: s.z, yaw: s.yaw, fl: s.fl ?? 0 }]; this.flNow = s.fl ?? 0
     this.pos.set(s.x, s.y, s.z); this.yaw = s.yaw; this.last.copy(this.pos)
     this.tgt.po = s.po; this.tgt.em = null
     this.rig.root.visible = true
   }
 
+  private off = NaN; private lastTm = -1
+  /** when this snapshot was taken, on our clock: the sender's own clock plus the smallest delay seen, so packets that
+   *  arrive bunched or late keep their real spacing (arrival times turned network jitter into speed jitter and stride pulsing) */
+  private stamp(s: NetState, now: number) {
+    if (s.tm === undefined) return now // an older build sends no clock
+    if (this.lastTm < 0 || Math.abs(s.tm - this.lastTm) > 30000) this.off = NaN // first, wrapped or a long silence: start over
+    this.lastTm = s.tm
+    const o = now - s.tm
+    this.off = Number.isNaN(this.off) || o < this.off ? o : this.off + Math.min(o - this.off, 0.4) // creep up slowly so clock drift is followed
+    return Math.min(now, s.tm + this.off)
+  }
+
   push(s: NetState) {
     const now = performance.now(); this.heard = now
-    const prev = this.buf[this.buf.length - 1]
-    if (!prev || Math.hypot(prev.x - s.x, prev.z - s.z) > 25) { this.snap(s) } // teleport-sized jump: don't slide across the meadow
-    else this.buf.push({ t: now, x: s.x, y: s.y, z: s.z, yaw: s.yaw, fl: s.fl ?? 0 })
+    if (s.tm !== undefined && this.lastTm >= 0 && s.tm < this.lastTm && this.lastTm - s.tm < 30000) return // overtaken by a newer packet
+    const prev = this.buf[this.buf.length - 1], t = this.stamp(s, now)
+    if (!prev || Math.hypot(prev.x - s.x, prev.z - s.z) > 25) { this.snap(s, t) } // teleport-sized jump: don't slide across the meadow
+    else {
+      // standing still they send at 2 Hz: hold the old spot until one send interval before this sample, or the first steps smear over half a second
+      if (t - prev.t > SEND_MS * 2.2) this.buf.push({ ...prev, t: t - SEND_MS })
+      if (t > this.buf[this.buf.length - 1].t) this.buf.push({ t, x: s.x, y: s.y, z: s.z, yaw: s.yaw, fl: s.fl ?? 0 })
+    }
     while (this.buf.length > 30) this.buf.shift()
     if (s.ei !== this.tgt.ei) { this.emoteT = 0 }
     Object.assign(this.tgt, { po: s.po, em: s.em, ed: s.ed, ei: s.ei, br: s.br, sp: s.sp, run: s.run, sg: s.sg, sa: s.sa, sv: s.sv, bt: s.bt, bp: s.bp, bv: s.bv, bd: s.bd, fl: s.fl ?? 0, bl: s.bl ?? 0, ct: s.ct ?? 0, yt: s.yt ?? 0, rg: s.rg ?? 0, vk: s.vk ?? 0, vs: s.vs ?? 0 })
@@ -198,7 +217,9 @@ export class RemotePlayer {
     if (inBoat && (!myBench || this.tgt.bt - 1 < myBench.slot)) boat.follow(this.tgt.bp, this.tgt.bv, this.tgt.bd, dt, this.tgt.bl)
     const car = this.game.car, vs = this.vehSeat, veh = vs ? this.game.fleet.byKind(vs.kind) : null, inCar = this.carSeat > 0 || !!veh, bike = this.game.bike, onBike = this.bikeSeat > 0
     const gs = !this.live ? this.ghostSeat : null
-    const flying = this.flNow === 1 && !seated && !inBoat && !inCar && !onBike && !this.perched && !gs // also while away: the chain may carry their body through the air
+    const alt0 = this.pos.y - groundY(this.pos.x, this.pos.z)
+    // also while away (the chain may carry their body), and while my screen already draws them towed at my side in the air but their flag is still on its way
+    const flying = (this.flNow === 1 || (this.towK > 0.2 && alt0 > 0.6)) && !seated && !inBoat && !inCar && !onBike && !this.perched && !gs
     const sitting0 = onBike || inCar || seated || inBoat || !!gs
     if (onBike) { bike.rootPos(this.bikeSeat - 1, this.rig.legLen / 2, this.tmpV); this.pos.copy(this.tmpV); this.yaw = bike.yaw; this.tilt = bike.angle }
     else if (veh) { veh.rootPos(vs!.slot, this.rig.legLen / 2, this.tmpV); this.pos.copy(this.tmpV); this.yaw = veh.yaw; this.tilt = veh.angle } // drawn on this screen's vehicle, like the car
@@ -216,7 +237,7 @@ export class RemotePlayer {
     if (!sitting && !mtn) this.pos.y = this.pos.y * 0.5 + Math.max(this.pos.y, groundY(this.pos.x, this.pos.z)) * 0.5 // never sink into the hills
     const sp0 = Math.hypot(this.pos.x - this.last.x, this.pos.z - this.last.z) / Math.max(dt, 1e-4)
     this.rev = (this.pos.x - this.last.x) * Math.sin(this.yaw) + (this.pos.z - this.last.z) * Math.cos(this.yaw) < -1e-4 && sp0 > 0.3; this.last.copy(this.pos)
-    this.gs += (sp0 - this.gs) * (1 - Math.exp(-dt * 18)); const sp = this.gs
+    this.gs += (sp0 - this.gs) * (1 - Math.exp(-dt * 10)); const sp = this.gs
     // swimming is derived from the water depth at the partner's position, the same rule the partner's own client uses
     const depth = sitting || flying ? 0 : waterDepth(this.pos.x, this.pos.z)
     if (swimNow(this.swimming, depth) !== this.swimming) { this.swimming = !this.swimming; this.game.ripple(this.pos.x, this.pos.z, 1.6) }
@@ -224,7 +245,12 @@ export class RemotePlayer {
     this.swimSpeed += (Math.min(1, sp / 1.3) - this.swimSpeed) * (1 - Math.exp(-dt * 5)); this.swimCycle += (0.28 + 0.7 * this.swimSpeed) * dt
     this.ripT -= dt
     if (this.ripT <= 0 && (this.swimming || (depth > 0.04 && sp > 0.3))) { this.ripT = this.swimming ? (sp > 0.3 ? 0.28 : 0.9) : 0.33; this.game.ripple(this.pos.x, this.pos.z, this.swimming ? (sp > 0.3 ? 0.9 : 0.5) : 0.7) }
-    const moving = this.tgt.po === 'stand' && !sitting && sp > 0.25 && !this.swimming && !flying && !mtn
+    // off the ground with no wings and no seat (a jump, a hop off a ledge): the jump pose, never legs walking in the air
+    const alt = this.pos.y - groundY(this.pos.x, this.pos.z)
+    this.vyEst += ((this.pos.y - this.lastY) / Math.max(dt, 1e-4) - this.vyEst) * (1 - Math.exp(-dt * 12)); this.lastY = this.pos.y
+    const air = !flying && !sitting && !mtn && !this.swimming && alt > 0.3
+    this.airT = air ? this.airT + dt : 0; this.landT = air ? 0.3 : Math.max(0, this.landT - dt)
+    const moving = this.tgt.po === 'stand' && !sitting && sp > 0.25 && !this.swimming && !flying && !mtn && !air
     this.walkW += ((moving ? 1 : 0) - this.walkW) * (1 - Math.exp(-dt * (moving ? 7 : 9)))
     if (this.walkW < 0.003) this.walkW = 0
     const run = this.tgt.run
@@ -257,6 +283,7 @@ export class RemotePlayer {
       idleBreath: Math.sin(this.t * (this.breath > 0 ? 0.6 : 1.7)) * 0.5 + 0.5,
       lookYaw: 0, lookPitch: 0, turnLean: this.turnLean, speedLean: this.speedLean, fly: this.flyW, grips: onBike ? (this.bikeSeat === 1 ? bike.grips : bike.backGrips) : veh ? (vs!.slot === 0 && (veh as { grips?: [THREE.Vector3, THREE.Vector3] }).grips ? (veh as unknown as { grips: [THREE.Vector3, THREE.Vector3] }).grips : null) : inCar && this.carSeat === 1 ? car.grips : inBoat && (!myBench || this.tgt.bt - 1 < myBench.slot) ? boat.grips : null,
       dt, post, rev: this.rev, emote: this.tgt.em && this.emoteT < this.tgt.ed ? { n: this.tgt.em, t: this.emoteT, d: this.tgt.ed } : null,
+      jump: air ? { air: true, vy: this.vyEst, t: this.airT, land: 0 } : this.landT > 0 && this.airT === 0 && this.landT < 0.3 ? { air: false, vy: 0, t: 0, land: this.landT } : null,
     }
     this.game.adventure?.remoteFrame(this, fr)
     this.rig.apply(fr)
@@ -416,7 +443,7 @@ export class Multiplayer {
     const every = this.status !== 'online' ? 1 : moving ? 1 / 15 : 0.5
     if (this.sendAcc >= every || key !== this.lastKey) {
       this.sendAcc = 0; this.lastKey = key; sent.x = c.pos.x; sent.y = c.pos.y; sent.z = c.pos.z; sent.yaw = c.yaw
-      this.net.send({ t: 's', s: { x: c.pos.x, y: c.pos.y, z: c.pos.z, yaw: Math.atan2(Math.sin(c.yaw), Math.cos(c.yaw)), sp: c.speed, run: c.run, po: c.posture, em: c.emote?.n ?? null, ed: c.emote?.d ?? 0, ei: c.emoteSeq, br: c.breathing ? 1 : 0, sg, sa: sg ? c.swing!.angle : 0, sv: sg ? c.swing!.vel : 0, bt, bp: b.p, bv: b.v, bd: b.dir, bl: b.lat, fl: c.flying || this.game.tether.hopping ? 1 : 0, ch: this.game.tether.on ? 1 : 0, ...(this.game.charId ? { cid: this.game.charId } : {}), ...this.carFields(ct, car), ...this.bikeFields(yt), ...this.game.fleet.payload(vme), ...(this.game.hollow.mask ? { jc: this.game.hollow.mask } : {}), ...this.game.adventure?.payload(), ...this.skyFields(), ...this.game.horror.payload(), ...pup, ...boo, ...this.realmFields(), ...this.game.hunt.payload() } })
+      this.net.send({ t: 's', s: { tm: Math.round(performance.now()) % 1e7, x: c.pos.x, y: c.pos.y, z: c.pos.z, yaw: Math.atan2(Math.sin(c.yaw), Math.cos(c.yaw)), sp: c.speed, run: c.run, po: c.posture, em: c.emote?.n ?? null, ed: c.emote?.d ?? 0, ei: c.emoteSeq, br: c.breathing ? 1 : 0, sg, sa: sg ? c.swing!.angle : 0, sv: sg ? c.swing!.vel : 0, bt, bp: b.p, bv: b.v, bd: b.dir, bl: b.lat, fl: c.flying || this.game.tether.hopping ? 1 : 0, ch: this.game.tether.on ? 1 : 0, ...(this.game.charId ? { cid: this.game.charId } : {}), ...this.carFields(ct, car), ...this.bikeFields(yt), ...this.game.fleet.payload(vme), ...(this.game.hollow.mask ? { jc: this.game.hollow.mask } : {}), ...this.game.adventure?.payload(), ...this.skyFields(), ...this.game.horror.payload(), ...pup, ...boo, ...this.realmFields(), ...this.game.hunt.payload() } })
     }
   }
 

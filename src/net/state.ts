@@ -13,6 +13,8 @@ export interface NetState { x: number; y: number; z: number; yaw: number; sp: nu
   hs?: number; hd?: number; hm?: number; hi?: number; hp?: number; he?: number
   /** flying (1) or on the ground (0); the altitude rides in `y`, so older builds simply see a body in the air */
   fl?: number
+  /** the sender's own clock (ms, wraps at 1e7): the partner places snapshots on this timeline, so network jitter does not become speed jitter */
+  tm?: number
   /** which body they play (bf, gf, cb, cg); absent = the one their role starts with */
   cid?: CharId
   /** the boat's sideways offset from the middle of the river (A/D steering) */
@@ -92,6 +94,7 @@ export function cleanState(s: unknown): NetState | null {
     ...(typeof o.rg === 'number' ? { rg: Math.floor(num(o.rg, 0, 15) ?? 0) } : {}),
     ...(typeof o.vk === 'number' && o.vk >= 1 ? { vk: Math.floor(num(o.vk, 1, 15) ?? 1), vs: Math.floor(num(o.vs, 1, 8) ?? 1) } : {}),
     ...(typeof o.vq === 'number' && o.vq >= 1 && typeof o.vx === 'number' && typeof o.vz === 'number' ? { vq: Math.floor(num(o.vq, 1, 15) ?? 1), vx: num(o.vx, -460, 460) ?? 0, vy: num(o.vy, -50, 200) ?? 0, vz: num(o.vz, -460, 460) ?? 0, vw: num(o.vw, -10, 10) ?? 0, vv: num(o.vv, -40, 40) ?? 0, vp: num(o.vp, -1.5, 1.5) ?? 0, vr: num(o.vr, -1.5, 1.5) ?? 0, va: num(o.va, -2, 2) ?? 0 } : {}),
+    ...(typeof o.tm === 'number' ? { tm: Math.floor(num(o.tm, 0, 1e7) ?? 0) } : {}),
     ...(typeof o.ht === 'number' ? { ht: Math.floor(num(o.ht, 0, 7999) ?? 0) } : {}),
     ...(typeof o.at === 'number' ? { at: num(o.at, 0, 1e11) ?? 0 } : {}),
     ...(typeof o.kb === 'number' ? { kb: Math.floor(num(o.kb, 0, 4095) ?? 0), ke: Math.floor(num(o.ke, 0, 1e6) ?? 0) } : {}),

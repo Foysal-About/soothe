@@ -75,3 +75,11 @@ describe('vehicle fields', () => {
   test('junk is dropped', () => { const s = cleanState({ ...ok, vk: 'x', vq: 2 })!; expect(s.vk).toBeUndefined(); expect(s.vq).toBeUndefined() })
   test('new events pass', () => expect(cleanEvent({ n: 'rotor', d: { x: 1 } })?.n).toBe('rotor'))
 })
+
+test('the sender clock is optional, whole and clamped', () => {
+  const base = { x: 0, y: 0, z: 0, yaw: 0 }
+  expect(cleanState(base)).not.toHaveProperty('tm')
+  expect(cleanState({ ...base, tm: 1234.7 })?.tm).toBe(1234)
+  expect(cleanState({ ...base, tm: 9e9 })?.tm).toBe(1e7)
+  expect(cleanState({ ...base, tm: 'now' })).not.toHaveProperty('tm')
+})

@@ -755,8 +755,8 @@ export class Controller {
     this.idle = 0; this.idleLimit = rnd(5, 9)
     if (this.quiet && Math.random() < 0.4) return
     if (this.posture !== 'stand') { if (this.posture === 'sit') this.queue.push({ k: 'emote', n: Math.random() < 0.5 ? 'look' : 'gaze', d: rnd(3, 5) }); return }
-    const r = Math.random()
-    this.queue.push({ k: 'emote', n: r < 0.8 ? 'look' : 'wave', d: r < 0.8 ? rnd(3, 5) : 2.4 })
+    // look around or gaze into the distance; waving at nobody read as a glitch
+    this.queue.push({ k: 'emote', n: Math.random() < 0.7 ? 'look' : 'gaze', d: rnd(3, 6) })
   }
 
   private gaze(tgt: Pose, dt: number) {

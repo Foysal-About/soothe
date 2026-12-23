@@ -146,12 +146,12 @@ export class Cottage {
     for (const x of [-1, 1]) part(box(0.34, 0.2, 0.34), stone, x * (WX - 0.1), 0.02, WZ + 1.55, false)
 
     // --- walls (exterior boards, a cream lining on the inside). The front has a doorway at DOOR.x.
-    const wall = (x0: number, x1: number, y0: number, y1: number, z: number, side: 'x' | 'z') => {
+    const wall = (x0: number, x1: number, y0: number, y1: number, z: number, side: 'x' | 'z', inSign = -Math.sign(z)) => { // inSign: which side the room (and the lining) is on
       const w = x1 - x0, h = y1 - y0, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2
       const g = side === 'z' ? uv(box(w, h, TH), w / 1.6, h / 1.6) : uv(box(TH, h, w), w / 1.6, h / 1.6)
       const m = side === 'z' ? part(g, this.wallMat, cx, cy, z) : part(g, this.wallMat, z, cy, cx)
       this.walls.push(m)
-      const lin = side === 'z' ? part(box(w, h, 0.03), inner, cx, cy, z - Math.sign(z) * (TH / 2 + 0.015), false) : part(box(0.03, h, w), inner, z - Math.sign(z) * (TH / 2 + 0.015), cy, cx, false)
+      const lin = side === 'z' ? part(box(w, h, 0.03), inner, cx, cy, z + inSign * (TH / 2 + 0.015), false) : part(box(0.03, h, w), inner, z + inSign * (TH / 2 + 0.015), cy, cx, false)
       lin.receiveShadow = true; tall.push(lin)
     }
     const dl = DOOR.x - DOOR.w / 2, dr = DOOR.x + DOOR.w / 2
@@ -203,7 +203,8 @@ export class Cottage {
       else { wg.position.set(-WX - TH / 2 - 0.01, y, c); wg.rotation.y = -Math.PI / 2 }
       G.add(wg)
     }
-    win('z+', -1.5, 0.9, 1.0, 1.45); win('x-', 0.2, 0.9, 1.0, 1.45); win('x+', 1.3, 0.8, 0.9, 1.5); win('z-', 1.6, 0.8, 0.9, 1.5)
+    win('z+', -1.5, 0.9, 1.0, 1.45); win('x+', 1.3, 0.8, 0.9, 1.5)
+    for (let i = 0; i < 14; i++) R() // the left and back windows (now inside the annex and the wing hall) are gone; burn their flower draws so the seeded garden stays the same
 
     // --- roof: two shingled slopes with a ridge cap, the front one reaching out over the porch
     const roofMat = lam({ map: shingles(), side: THREE.DoubleSide })
@@ -297,7 +298,8 @@ export class Cottage {
       const gl = new THREE.MeshBasicMaterial({ color: '#ffd58a' }); this.lit.push(gl); lg.add(at(new THREE.Mesh(box(0.12, 0.24, 0.12), gl), 0, 0.015, 0))
       G.add(at(lg, x, y, z)); glow(x, y, z, 1.1, 0.35)
     }
-    lantern(-2.2, EAVE_Y * S + 0.05 - 0.5, WZ + 3.2, 0.5); lantern(0.4, EAVE_Y * S + 0.05 - 0.4, WZ + 3.2, 0.4); lantern(2.2, EAVE_Y * S + 0.05 - 0.5, WZ + 3.2, 0.5)
+    const LZ = RIDGE_Z + 3.35 - 0.12 // just inside the porch eave (the fascia is at RIDGE_Z + 3.35)
+    lantern(-2.2, EAVE_Y * S + 0.05 - 0.5, LZ, 0.5); lantern(0.4, EAVE_Y * S + 0.05 - 0.4, LZ, 0.4); lantern(2.2, EAVE_Y * S + 0.05 - 0.5, LZ, 0.5)
     // posts with lanterns along the path to the road
     const plen = COTTAGE.pathLen
     for (const [lx, lz] of [[-0.1, 6.6], [2.1, 6.6], [-0.1, 6.6 + (plen - 6.6) * 0.55], [2.1, 6.6 + (plen - 6.6) * 0.55]]) {

@@ -453,7 +453,7 @@ export function build(q: RealmQuality): RealmScene {
       const s = Math.hypot(y0(x + 2, z) - y0(x - 2, z), y0(x, z + 2) - y0(x, z - 2)) / 4
       if (s < 0.35 && nh < 60 && y > G + 20 && R() < 0.4) {
         const w = 5 + R() * 4, d = 5 + R() * 3, h = 4 + R() * 4, yaw = R() * 6.28
-        houseM.push(place(x, y - 0.5, z, yaw, [w, h + 0.5, d])); roofM.push(place(x, y + h, z, yaw + Math.PI / 4, [w * 0.8, 2.4, d * 0.8]))
+        houseM.push(place(x, y - 0.5, z, yaw, [w, h + 0.5, d])); roofM.push(place(x, y + h, z, yaw, [w + 0.6, 2.4, d + 0.6]))
         houseC.push(new THREE.Color(PASTELS[Math.floor(R() * PASTELS.length)])); nh++
       } else if (s < 1.0 && nt < hillTrees) {
         const sc = 1.2 + R() * 1.0, yaw = R() * 6.28
@@ -463,7 +463,7 @@ export function build(q: RealmQuality): RealmScene {
     const hb = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0)
     hillMat.map = wt.map; hillMat.emissiveMap = wt.glow
     const houses = instanced(hb, hillMat, houseM, false); houseC.forEach((c, i) => houses.setColorAt(i, c)); group.add(houses)
-    const roofs = instanced(new THREE.ConeGeometry(0.75, 1, 4).translate(0, 0.5, 0), new THREE.MeshLambertMaterial({ color: '#b5603f' }), roofM, false); group.add(roofs)
+    const roofs = instanced(new THREE.ConeGeometry(Math.SQRT1_2, 1, 4).rotateY(Math.PI / 4).translate(0, 0.5, 0), /* a unit square pyramid, so the scale lines up with the walls */ new THREE.MeshLambertMaterial({ color: '#b5603f' }), roofM, false); group.add(roofs)
   }
   const trunks = instanced(new THREE.CylinderGeometry(0.12, 0.2, 1, 6).translate(0, 0.5, 0), new THREE.MeshLambertMaterial({ color: '#6b4f3a' }), trunkM)
   const crowns = instanced(new THREE.IcosahedronGeometry(1, 1), seasonal(new THREE.MeshLambertMaterial({ color: '#ffffff' })), crownM)
