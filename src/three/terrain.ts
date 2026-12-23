@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { fbm, mix, smoothstep } from './noise'
+import { HOME, filler, hookAtlas, passCarve, passes, placeAt, placeLand } from './atlas'
 import { RB, inRidge, ridgeCarve, ridgeDeck, ridgeFlat, ridgeRise, ridgeWater } from './ridge'
 import { ALPENROSE, COVE, EDGE, FARMSTEAD, MERE, MOUNTAIN_ROAD_PTS, OBSERVATORY, RAIL_PTS, RIM, STATIONS, TARN, edgeR, outerIsland, outerShape, snowK, FARM, FROST } from './outer'
 export { EDGE, edgeR, beyondEdge, STATIONS } from './outer'
@@ -169,8 +170,6 @@ export function riverAt(x: number, z: number) {
 /** a level pad the land is eased onto (the cottage); registered once by landmarks.ts */
 const PAD = { x: 0, z: 0, y: 0, r: 0, blend: 0 }
 export function setPad(x: number, z: number, y: number, r: number, blend: number) { PAD.x = x; PAD.z = z; PAD.y = y; PAD.r = r; PAD.blend = blend }
-import { REALM } from './realmLand'
-export { REALM }
 /** lines cut level into the outer land: the railway bed and the upper mountain road (registered at the end of this module) */
 interface Grade { pts: P2[]; y: number[]; w: number; blend: number; grid: Map<number, number[]>; inner: number }
 const GRADES: Grade[] = []
@@ -192,9 +191,19 @@ function graded(x: number, z: number, h: number) {
   }
   return h
 }
-/** the ground itself, without any bridge deck over it (what the terrain mesh is built from) */
+/** the whole map before the passes: the meadow (eased into the wild mountains near its edge), a place's tile (atlas.ts), or wild mountain */
+function baseLand(x: number, z: number) {
+  const c = Math.max(Math.abs(x), Math.abs(z))
+  if (c <= HOME) { const h = homeLand(x, z); return c > 410 ? mix(h, filler(x, z), smoothstep(410, HOME, c)) : h }
+  const p = placeAt(x, z); return p ? placeLand(p, x - p.x, z - p.z, p.info.height(x - p.x, z - p.z)) : filler(x, z)
+}
+/** the ground itself, without any bridge deck over it (what the terrain mesh is built from); the passes are cut in out past 320 m */
 export function landHeight(x: number, z: number) {
-  if (REALM.land) return REALM.land.height(x, z)
+  const h = baseLand(x, z)
+  return Math.abs(x) > 320 || Math.abs(z) > 320 ? passCarve(x, z, h) : h
+}
+/** the meadow's own land */
+function homeLand(x: number, z: number) {
   let h = rawHeight(x, z)
   if (x < -190 && x > -412 && z > -120 && z < 68) { // Lumen Ridge: the valley levelled, the massif raised, the water cut in
     const k = ridgeFlat(x, z); if (k > 0) h = mix(h, RB, k)
@@ -225,8 +234,8 @@ function boardAt(x: number, z: number) {
 }
 /** where you can stand: the ground, or a bridge deck over it */
 export function height(x: number, z: number) {
-  if (REALM.land) return REALM.land.height(x, z)
-  const h = landHeight(x, z), d = ridgeDeck(x, z)
+  const h = landHeight(x, z); if (Math.abs(x) > HOME || Math.abs(z) > HOME) return h // a place's own height already has its decks and bridges
+  const d = ridgeDeck(x, z)
   return Math.max(h, deckAt(x, z), d ? d.y : -Infinity, RAISED.on ? raisedAt(x, z, h) : -Infinity, DECKS.length ? boardAt(x, z) : -Infinity)
 }
 function rawHeight(x: number, z: number) {
@@ -240,7 +249,7 @@ function rawHeight(x: number, z: number) {
 }
 /** water surface height at x,z if there is a pond or river there, else -Infinity */
 export function waterLevel(x: number, z: number) {
-  if (REALM.land) return REALM.land.water(x, z)
+  if (Math.abs(x) > HOME || Math.abs(z) > HOME) { const p = placeAt(x, z); return p ? p.info.water(x - p.x, z - p.z) : -Infinity }
   if (inRidge(x, z)) { const w = ridgeWater(x, z); if (w > -1e5) return w }
   if (pondT(x, z) < 1.8) return POND_LEVEL
   for (const L of LAKES) if ((x - L.x) ** 2 + (z - L.z) ** 2 < (L.r * 1.6) ** 2 && lakeT(L, x, z) < (L.tight ? 1.3 : 1.8)) return L.level
@@ -253,7 +262,7 @@ export const pondLevel = POND_LEVEL
 export { pondT }
 
 export function slope(x: number, z: number) {
-  if (!REALM.land && ridgeDeck(x, z)) return 0 // stones, the log and the bridge are narrower than the probe; their edges are guarded by the drop rule
+  if (ridgeDeck(x, z)) return 0 // stones, the log and the bridge are narrower than the probe; their edges are guarded by the drop rule
   const e = 0.6
   return Math.hypot(height(x + e, z) - height(x - e, z), height(x, z + e) - height(x, z - e)) / (2 * e)
 }
@@ -515,3 +524,11 @@ function outerTint(c: THREE.Color, x: number, z: number, y: number, sl: number, 
 /** the walk limit is a rounded square now: how far past it a point is (negative inside) */
 export const pastEdge = (x: number, z: number) => edgeR(x, z) - EDGE
 export { FROST }
+/* ---------------- the big map: passes to the places around the meadow (atlas.ts) ---------------- */
+hookAtlas(baseLand, waterLevel)
+for (const p of passes()) { // a footpath from the nearest road out to each pass, so the way is easy to find (and plants keep off it)
+  let best: P2 = [0, 0], bd = Infinity
+  for (const r of ROADS.slice(0, 2)) for (const q of r) { const d = Math.hypot(q[0] - p.mouthA[0], q[1] - p.mouthA[1]); if (d < bd) { bd = d; best = q } }
+  let s = 0; while (Math.max(Math.abs(p.mouthA[0] + p.dx * s), Math.abs(p.mouthA[1] + p.dz * s)) < HOME - 10) s += 4 // on to the meadow's edge
+  addWalk([best, p.mouthA, [p.mouthA[0] + p.dx * s, p.mouthA[1] + p.dz * s]])
+}

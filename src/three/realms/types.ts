@@ -1,8 +1,8 @@
-// The contract every destination (realm) follows. A realm is its own small world that replaces the meadow while you are there:
-// its land is analytic (cheap, in the main bundle, so walking, swimming and the partner's body all work at once) and its meshes
-// are a lazy chunk built on arrival and thrown away on leaving. Coordinates are local and stay inside ±380 m (the wire and the
-// database clamp positions to ±400), centred on the origin; the walkable edge is WORLD.walk (300 m), so give each realm a
-// natural rim (mountains, cliffs or open sea) well inside that.
+// The contract every place round the meadow (realm) follows. Each stands on its own 700 m tile of the one big map (atlas.ts
+// says where, and cuts a mountain pass in from the meadow): its land is analytic (cheap, in the main bundle, so walking,
+// swimming and the partner's body all work at once) and its meshes are a lazy chunk streamed in when you come near and thrown
+// away when you leave (travel.ts). Coordinates here are local to the tile, centred on the origin and inside ±350 m (past 290 m
+// the land is eased into the mountains); give each place a natural rim (mountains, cliffs or open sea) well inside that.
 import type * as THREE from 'three'
 import type { Solid } from '../vegetation'
 import type { Sphere } from '../camera'

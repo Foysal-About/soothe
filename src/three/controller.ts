@@ -80,6 +80,8 @@ export class Controller {
   ice?: (x: number, z: number) => boolean
   /** no wings here (the mountain is climbed on foot): flight is refused inside and pushed back at its edge */
   noFly?: (x: number, z: number) => boolean
+  /** past the meadow's edge, may a flyer be here (over a pass or a place round the meadow, atlas.ts) */
+  airOK?: (x: number, z: number) => boolean
   /** held by something else (a climbing wall, a rope): position and heading come from outside, nothing walks or falls */
   held: { x: number; y: number; z: number; yaw: number } | null = null
   breathAmt = 0; breathing = false; breathPhase: string | null = null
@@ -640,7 +642,9 @@ export class Controller {
       let nx = x + Math.sin(sd) * this.speed * dt, nz = z + Math.cos(sd) * this.speed * dt
       if (alt < TREE_TOP) { const o = this.pushOut(nx, nz, 0.7); nx = o.x; nz = o.z }
       const r = edgeR(nx, nz), edge = WORLD.edge + 18 // the rounded-square edge scales like a radius
-      if (r > edge) { nx *= edge / r; nz *= edge / r }
+      if (r > edge && !this.airOK?.(nx, nz)) { // past the meadow: only over a pass or one of the places around it
+        if (edgeR(x, z) <= edge) { nx *= edge / r; nz *= edge / r } else { nx = x; nz = z; this.vx *= -0.3; this.vz *= -0.3 }
+      }
       if (this.noFly?.(nx, nz)) { nx = x; nz = z; this.vx *= -0.3; this.vz *= -0.3 } // the mountain's airspace: turned back at its edge
       this.pos.x = nx; this.pos.z = nz
     }

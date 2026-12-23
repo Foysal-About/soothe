@@ -31,7 +31,7 @@ import { COOK_T, DISHES, type Dish } from './cooking'
 import { CLOVER, Paapie } from './paapie'
 import { Ball } from './ball'
 import { sound } from '../audio/sound'
-import { bakeMap } from './minimap'
+import { bakeAtlas, bakeMap } from './minimap'
 import { buildNature, loadNature } from './nature'
 import { OrbitCamera } from './camera'
 import { Input, buzz } from './input'
@@ -45,11 +45,12 @@ import { Wildlife } from './wildlife'
 import { Village, ZONES, zoneAt } from './village'
 import { getProgress, remember, update as updateProgress } from '../progress'
 import { Travel } from './travel'
+import { airOK, fromWire, walkOK } from './atlas'
+import { buildAtlas } from './atlasScene'
 import { WorldEvents } from './events'
 import { PhotoDof } from './dof'
 import { Hunt, SOUVENIRS } from './hunt'
 import { CAVES, Caves, arrival, type CaveSite } from './caves'
-import { REALM } from './terrain'
 import { OuterWorld } from './outerworld'
 
 const FOG = 0.0034
@@ -147,6 +148,9 @@ export class Game {
   private mapImg: HTMLCanvasElement | null = null
   /** the painted world for the minimap, made on first use */
   get mapImage() { return (this.mapImg ??= bakeMap(this.terrainGeo, this.veg.solids, this.lowQuality ? 512 : 768)) }
+  private atlasImg: HTMLCanvasElement | null = null
+  /** the big map round the meadow (painted in the background, a few rows a frame) */
+  get atlasImage() { return (this.atlasImg ??= bakeAtlas(this.lowQuality ? 640 : 1024)) }
   /** everything the minimap draws, read once per frame */
   mapView() {
     const r = this.mp?.remote
@@ -191,7 +195,7 @@ export class Game {
     const terrain = new THREE.Mesh(buildTerrain(mobile ? 240 : 340), new THREE.MeshLambertMaterial({ vertexColors: true }))
     ;(terrain.material as THREE.Material).onBeforeCompile = (sh) => seasonize(sh, true) // the meadow floor turns gold in autumn and white in winter
     this.terrainGeo = terrain.geometry
-    terrain.receiveShadow = true; this.scene.add(terrain); this.homeExtra.push(terrain)
+    terrain.receiveShadow = true; this.scene.add(terrain, buildAtlas()) // the meadow's ground, and the mountains and passes round it to the other places (atlas.ts)
     this.veg = buildVegetation(q); this.scene.add(this.veg.group)
     // the real plant models arrive a moment later and replace the low-poly stand-ins near the player
     loadNature().then((A) => { if (!this.disposed) this.veg.nature = buildNature(this.veg, A, q, mobile) }).catch((e) => console.warn('nature models failed to load', e))
@@ -271,7 +275,7 @@ export class Game {
       sound.baa(Math.hypot(x - this.ctl.pos.x, z - this.ctl.pos.z), (dx * -Math.cos(yaw) + dz * Math.sin(yaw)) / d)
     }
 
-    this.ctl.inCorridor = (x, z) => !REALM.land && inRidge(x, z); this.ctl.noFly = (x, z) => !REALM.land && inRidge(x, z)
+    this.ctl.inCorridor = (x, z) => inRidge(x, z) || walkOK(x, z); this.ctl.noFly = (x, z) => inRidge(x, z); this.ctl.airOK = airOK
     this.input = new Input(canvas, { rotate: (dx, dy) => { this.lastLook = performance.now(); this.cam.rotate(dx, dy) }, horn: () => this.horn(), zoom: (dy) => this.cam.zoom(dy), click: (e) => this.click(e), wave: () => this.interact(), key: (k) => this.key(k), fly: () => this.toggleFlight(), jump: () => this.jump(), hand: () => this.hand(), drag: () => this.adventure?.drag() })
     this.unsub = onSettings(() => { const s = getSettings(); if (s.quality !== this.qual) this.applyQuality(); this.applySky(); this.shareSky(s) })
     { // the veil for cinematic transitions: a cream wash with the place's name, over the canvas (under nothing that needs a tap)
@@ -410,7 +414,7 @@ export class Game {
   /** the mountain's meshes, fetched the first time anyone gets near (the analytic land is already in the main bundle) */
   loadRidge() {
     if (this.ridgeLoading) return; this.ridgeLoading = true
-    import('./ridgeScene').then((m) => { if (!this.disposed) { const sc = m.buildRidgeScene(this); this.scene.add(sc.group); this.homeExtra.push(sc.group); if (this.travel.away) sc.group.visible = false; this.adventure.scene = sc } }).catch((e) => { this.ridgeLoading = false; console.warn('mountain failed to load', e) })
+    import('./ridgeScene').then((m) => { if (!this.disposed) { const sc = m.buildRidgeScene(this); this.scene.add(sc.group); this.homeExtra.push(sc.group); if (this.travel.farHome) sc.group.visible = false; this.adventure.scene = sc } }).catch((e) => { this.ridgeLoading = false; console.warn('mountain failed to load', e) })
   }
   /** to base camp, from the Mountain chip */
   private bodies: Body[] = [0, 1].map(() => ({ p: new THREE.Vector3(), s: 0, yaw: 0, speed: 0, light: false, hide: -1, frozen: false, safe: false }))
@@ -471,7 +475,7 @@ export class Game {
   /** Space on foot: a jump (in flight Space climbs, in the car it is the handbrake; hiding in Nightfall it holds your breath) */
   jump() { if (this.input.active && !this.ctl.flying && !this.ctl.seat && !(this.frozen > 0) && !this.horror.hiding) { if (this.ctl.jump()) { this.mp?.sendNow(); buzz(12) } } }
   /** E: the mountain's current interaction if there is one, else a wave */
-  interact() { if (this.horror?.interact()) return; if (this.travel.away) { const i = this.travel.near(); if (i >= 0 && this.travel.info!.spots[i].kind === 'use') { this.travel.use(i); return } } if (!this.adventure?.interact()) this.ctl.wave() }
+  interact() { if (this.horror?.interact()) return; if (this.travel.away) { const v = this.travel.view(); if (v.spot?.kind === 'use') { this.travel.use(v.spot.i); return } } if (!this.adventure?.interact()) this.ctl.wave() }
   /** letter keys the input does not handle itself (Nightfall's L, R, T, V) */
   key(k: string) { if (k === 'v' && !this.horror?.on && this.outer.toggleCockpit()) return; this.horror?.key(k) }
   /** Q: offer your hand, take theirs, or let go */
@@ -493,12 +497,12 @@ export class Game {
     const seatOf = (v: NetState): Ride | null => v.ct ? this.car : v.yt ? this.bike : v.bt ? this.boat : v.sg ? this.swing
       : v.po === 'perch' ? this.benches.find((b) => b.distTo(v.x, v.z) < 1.5) ?? null : null
     const r = this.mp?.remote
-    const org = ((o?.kb ?? 0) >> 5) & 15; if (r && org) r.setRealm(org) // they were last in a destination
+    const org = ((o?.kb ?? 0) >> 5) & 15 // their saved x/z are relative to a place round the meadow (atlas.ts)
     if (r && o && !org) { const ride = seatOf(o); if (ride) r.ghostSeat = { ride, slot: o.ct ? o.ct - 1 : o.yt ? o.yt - 1 : o.bt ? o.bt - 1 : o.sg ? o.sg - 1 : 1 - this.mySlot } }
     if (!s) return
     if (s.ch && r) this.tether.on = true
-    const rg = ((s.kb ?? 0) >> 5) & 15 // the destination I was in (packed into the saved kb field)
-    if (rg) { this.travel.go(rg, { x: s.x, z: s.z, yaw: s.yaw }); return }
+    const rg = ((s.kb ?? 0) >> 5) & 15 // saved relative to a place round the meadow (packed into the saved kb field)
+    if (rg) { const w = fromWire(s.x, s.z, rg); this.travel.go(rg, { ...w, yaw: s.yaw }, true); return }
     const c = this.ctl, ride = seatOf(s), slot = s.ct ? s.ct - 1 : s.yt ? s.yt - 1 : s.bt ? s.bt - 1 : s.sg ? s.sg - 1 : this.mySlot
     if (ride) {
       const p = ride.standPoint(slot, this.tmp); this.teleport(p.x, p.z, ride.yaw)
@@ -918,7 +922,7 @@ export class Game {
     this.sky.update(t, dt, this.camera.position, windU.uWind.value)
     this.ambient.update(dt, t, this.ctl.pos, away ? this.travel.scene?.flowers ?? [] : this.veg.flowerSpots, windU.uWind.value)
     if (!away) this.acts.update(dt, t, this.ctl.pos, this.ctl.faceYaw, this.nightK, this.cottage.inside)
-    if (!away) this.outer.post(dt, t); else sound.zones(0, 0)
+    if (!away) this.outer.post(dt, t); else { sound.zones(0, 0); this.regions.update(dt, t, this.ctl.pos, this.nightK, this.ctl.flying) } // the meadow's regions still unload once far behind
     if (this.ctl.seat || this.ctl.flying) this.acts.stopFishing()
     this.autoSky()
   }

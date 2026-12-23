@@ -14,6 +14,7 @@ import { clearJournal, journalHooks, partnerWrote } from '../net/journal'
 import { SEASONS, SKY_KINDS, WEATHERS, getSettings, setSettings, type SkyKind, type Weather } from '../settings'
 import { sound } from '../audio/sound'
 import { towSpot } from './adventure'
+import { fromWire, toWire, wirePlace } from './atlas'
 import type { Ride } from './boat'
 import { remember } from '../progress'
 
@@ -149,6 +150,7 @@ export class RemotePlayer {
   }
 
   push(s: NetState) {
+    { const rg = s.rg || ((s.kb ?? 0) >> 5) & 15; if (rg) { const w = fromWire(s.x, s.z, rg); s = { ...s, x: w.x, z: w.z } } } // sent relative to a place round the meadow
     const now = performance.now(); this.heard = now
     if (s.tm !== undefined && this.lastTm >= 0 && s.tm < this.lastTm && this.lastTm - s.tm < 30000) return // overtaken by a newer packet
     const prev = this.buf[this.buf.length - 1], t = this.stamp(s, now)
@@ -385,7 +387,8 @@ export class Multiplayer {
     else if (n === 'horn') { const far = Math.hypot(this.game.camera.position.x - r.pos.x, this.game.camera.position.z - r.pos.z); sound.horn(Math.max(0.15, 1 - far / 90)) }
     else if (n === 'drag') { // they called me over: fly to their side
       if (d.x === undefined || d.z === undefined) return
-      if (this.game.tether.pulled(d.x, d.z)) this.onNote?.(`${this.name} wants you close. Hop off first, then come over.`)
+      const at = this.fromPal(d.x, d.z)
+      if (this.game.tether.pulled(at.x, at.z)) this.onNote?.(`${this.name} wants you close. Hop off first, then come over.`)
       else { this.onNote?.(`${this.name} pulled you close`); this.sendNow() }
     }
     else if (n === 'chain') { this.game.tether.on = !!d.x; this.onNote?.(d.x ? `${this.name} chained you together. Stay close.` : `${this.name} unlocked the chain`); this.sendNow() }
@@ -400,7 +403,7 @@ export class Multiplayer {
     }
     else if (n === 'campfire') { if (d.x !== undefined && d.z !== undefined) { this.game.acts.lightAt(d.x, d.z); this.onNote?.(`${this.name} lit a campfire.`) } }
     else if (n === 'fireout') this.game.acts.putOut()
-    else if (n === 'picnic') { if (d.x !== undefined && d.z !== undefined) { this.game.picnic.place(d.x, d.z); this.onNote?.(`${this.name} laid out a picnic. Tap Have a picnic to join.`) } }
+    else if (n === 'picnic') { if (d.x !== undefined && d.z !== undefined) { const at = this.fromPal(d.x, d.z); this.game.picnic.place(at.x, at.z); this.onNote?.(`${this.name} laid out a picnic. Tap Have a picnic to join.`) } }
   }
 
   get remoteSeated() { return !!this.remote?.seated }
@@ -409,9 +412,10 @@ export class Multiplayer {
   /** the partner picked this sky: show it, and do not send it back to them */
   private skyFrom(sky: SkyKind, weather: Weather, cycle = getSettings().cycle, season = getSettings().season) { this.game.netSky = `${sky}|${weather}|${cycle}|${season}`; setSettings({ sky, weather, cycle, season }) }
   /** the partner's sky rides in every state message: take it when their change is newer (a tie goes to bf), so a late join or a dropped event still matches */
-  /** where I am (rg), and the same packed into the saved kb field (bits 5..8) so a reload puts me back there with no migration */
-  private realmFields() {
-    const id = this.game.travel.id; if (!id) return {}
+  /** far out on the big map the position goes as local coordinates of a place (atlas.ts toWire): its id rides as rg, and
+   *  packed into the saved kb field (bits 5..8), so a reload knows what the saved x/z are relative to (no migration) */
+  private realmFields(id: number) {
+    if (!id) return {}
     return { rg: id, kb: (this.game.adventure?.pack() ?? 0) | (id << 5) }
   }
   private takeSky(s: NetState) {
@@ -443,11 +447,14 @@ export class Multiplayer {
     const every = this.status !== 'online' ? 1 : moving ? 1 / 15 : 0.5
     if (this.sendAcc >= every || key !== this.lastKey) {
       this.sendAcc = 0; this.lastKey = key; sent.x = c.pos.x; sent.y = c.pos.y; sent.z = c.pos.z; sent.yaw = c.yaw
-      this.net.send({ t: 's', s: { tm: Math.round(performance.now()) % 1e7, x: c.pos.x, y: c.pos.y, z: c.pos.z, yaw: Math.atan2(Math.sin(c.yaw), Math.cos(c.yaw)), sp: c.speed, run: c.run, po: c.posture, em: c.emote?.n ?? null, ed: c.emote?.d ?? 0, ei: c.emoteSeq, br: c.breathing ? 1 : 0, sg, sa: sg ? c.swing!.angle : 0, sv: sg ? c.swing!.vel : 0, bt, bp: b.p, bv: b.v, bd: b.dir, bl: b.lat, fl: c.flying || this.game.tether.hopping ? 1 : 0, ch: this.game.tether.on ? 1 : 0, ...(this.game.charId ? { cid: this.game.charId } : {}), ...this.carFields(ct, car), ...this.bikeFields(yt), ...this.game.fleet.payload(vme), ...(this.game.hollow.mask ? { jc: this.game.hollow.mask } : {}), ...this.game.adventure?.payload(), ...this.skyFields(), ...this.game.horror.payload(), ...pup, ...kid, ...boo, ...this.realmFields(), ...this.game.hunt.payload() } })
+      const w = toWire(c.pos.x, c.pos.z)
+      this.net.send({ t: 's', s: { tm: Math.round(performance.now()) % 1e7, x: w.x, y: c.pos.y, z: w.z, yaw: Math.atan2(Math.sin(c.yaw), Math.cos(c.yaw)), sp: c.speed, run: c.run, po: c.posture, em: c.emote?.n ?? null, ed: c.emote?.d ?? 0, ei: c.emoteSeq, br: c.breathing ? 1 : 0, sg, sa: sg ? c.swing!.angle : 0, sv: sg ? c.swing!.vel : 0, bt, bp: b.p, bv: b.v, bd: b.dir, bl: b.lat, fl: c.flying || this.game.tether.hopping ? 1 : 0, ch: this.game.tether.on ? 1 : 0, ...(this.game.charId ? { cid: this.game.charId } : {}), ...this.carFields(ct, car), ...this.bikeFields(yt), ...this.game.fleet.payload(vme), ...(this.game.hollow.mask ? { jc: this.game.hollow.mask } : {}), ...this.game.adventure?.payload(), ...this.skyFields(), ...this.game.horror.payload(), ...pup, ...kid, ...boo, ...this.realmFields(w.rg), ...this.game.hunt.payload() } })
     }
   }
 
   private sent = { x: 0, y: 0, z: 0, yaw: 0 }
+  /** a spot my partner sent about themselves (a picnic, a pull): far out it is relative to the place they are in (atlas.ts) */
+  private fromPal(x: number, z: number) { const r = this.remote; return fromWire(x, z, r ? wirePlace(r.pos.x, r.pos.z)?.id : 0) }
   /** the tandem, like the car: only from whoever runs it, in every message (parked too, so a partner who just arrived sees it and the saved state keeps it) */
   private bikeFields(yt: number) {
     const k = this.game.bike
@@ -491,7 +498,7 @@ export class Multiplayer {
     const c = this.game.ctl
     if (!this.remote.live) { if (!c.seat && c.posture === 'stand') { c.emote = { n: 'reach', t: 0, d: 1.4 }; c.emoteSeq++ } this.game.tether.pullAway(); this.onNote?.(`Pulling ${this.name} close…`); return }
     if (!c.seat && c.posture === 'stand') { c.emote = { n: 'reach', t: 0, d: 1.4 }; c.emoteSeq++ }
-    this.emit('drag', { x: c.pos.x, z: c.pos.z }); this.game.tether.called(); this.onNote?.(`Pulling ${this.name} close…`)
+    { const w = toWire(c.pos.x, c.pos.z); this.emit('drag', { x: w.x, z: w.z }) } this.game.tether.called(); this.onNote?.(`Pulling ${this.name} close…`)
   }
   /** lock or unlock the chain between us */
   chain() {
@@ -531,7 +538,7 @@ export class Multiplayer {
     if (!(pk.visible && Math.hypot(c.pos.x - pk.x, c.pos.z - pk.z) < 15)) {
       const x = c.pos.x + Math.sin(c.yaw) * 2.6, z = c.pos.z + Math.cos(c.yaw) * 2.6
       if (!Picnic.ok(x, z)) { this.onNote?.('Find a flat, dry spot for the picnic.'); return }
-      pk.place(x, z); this.emit('picnic', { x, z }); g.spawnHeart(new THREE.Vector3(x, c.pos.y + 1, z))
+      pk.place(x, z); { const w = toWire(x, z); this.emit('picnic', { x: w.x, z: w.z }) } g.spawnHeart(new THREE.Vector3(x, c.pos.y + 1, z))
     }
     const s = pk.seat(g.mySlot); c.picnicAt(s.x, s.z, s.yaw)
   }

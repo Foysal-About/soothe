@@ -17,7 +17,7 @@ import { FARM_HELIPAD, TRACTOR_SPOT } from './regions/farm'
 import { MERE_HELIPAD, MERE_SPOTS, MOTORBOAT_SPOT, TREEHOUSE_FLOOR } from './regions/mere'
 import { FROST_HELIPAD, JEEP_SPOT, TELESCOPE } from './regions/frost'
 import { COVE_HELIPAD } from './regions/cove'
-import { REALM, height, landHeight, pathDist, roadDist, slope, waterDepth, walkDist } from './terrain'
+import { height, landHeight, pathDist, roadDist, slope, waterDepth, walkDist } from './terrain'
 import { inKeepClear } from './landmarks'
 import { inRidge } from './ridge'
 import { ZONES } from './village'
@@ -110,7 +110,7 @@ export class OuterWorld {
       say: (s) => g.ctl.ev.message?.(s), heart: (p) => g.spawnHeart(p),
       used: (k) => { if (k === 'telescope') this.lookTelescope(); else if (k === 'mere-ladder') this.ladder() },
     }, REGION_DEFS)
-    g.ctl.ice = (x, z) => !REALM.land && (x - TARN.x) ** 2 + (z - TARN.z) ** 2 < (TARN.r * 1.02) ** 2 // Glass Tarn: you skate
+    g.ctl.ice = (x, z) => (x - TARN.x) ** 2 + (z - TARN.z) ** 2 < (TARN.r * 1.02) ** 2 // Glass Tarn: you skate
     const meadow = findPad(g.ctl.solids)
     this.pads.push({ ...meadow, name: 'Meadow helipad' }, { ...FROST_HELIPAD, name: 'Frostcrown helipad' }, { ...COVE_HELIPAD, name: 'Palm Cove helipad' }, { ...FARM_HELIPAD, name: 'Hayfield helipad' }, { ...MERE_HELIPAD, name: 'Long Mere helipad' })
     this.heli.home = meadow; this.jeep.home = JEEP_SPOT; this.tractor.home = TRACTOR_SPOT; this.motorboat.home = MOTORBOAT_SPOT

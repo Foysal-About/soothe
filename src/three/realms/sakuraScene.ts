@@ -385,7 +385,8 @@ export function build(q: RealmQuality): RealmScene {
   group.add(instanced(moundGeo, MOSS_MAT, mounds, false), instanced(rockGeo, MOSS_MAT, rocks), instanced(irisGeo, TREE_MAT, iris, false), instanced(padGeo, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), pads, false))
   for (const c of cherryXZ) if (flowers.length < 40 && r() < 0.3) flowers.push(new THREE.Vector3(c[0], H(c[0], c[1]) + 3.5, c[1]))
 
-  // ---------- far off: a snowy cone above the northern ridge ----------
+  // ---------- far off: a snowy cone above the northern ridge (a backdrop: only drawn while you are in the valley, since on the big map that spot is another place) ----------
+  let fuji: THREE.Mesh
   {
     const g = new THREE.ConeGeometry(330, 420, 56, 8), p = g.attributes.position as THREE.BufferAttribute, col = new Float32Array(p.count * 3)
     const lo = new THREE.Color('#9fb0c4'), hi = new THREE.Color('#f5f7fb'), c = new THREE.Color()
@@ -396,7 +397,7 @@ export function build(q: RealmQuality): RealmScene {
       c.copy(lo).lerp(hi, snow).multiplyScalar(0.86 + 0.14 * (x / 330)); col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b
     }
     g.setAttribute('color', new THREE.BufferAttribute(col, 3))
-    const fuji = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, fog: false }))
+    fuji = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, fog: false }))
     fuji.position.set(-90, 190, -700); group.add(fuji)
   }
 
@@ -474,6 +475,7 @@ export function build(q: RealmQuality): RealmScene {
   }
 
   const update = (dt: number, t: number, me: THREE.Vector3, night: number) => {
+    fuji.visible = Math.abs(me.x) < 340 && Math.abs(me.z) < 340
     clock = t
     wtex.offset.y = (t * 0.8) % 1
     ;(foam.material as THREE.MeshBasicMaterial).opacity = 0.42 + 0.1 * Math.sin(t * 3.3)

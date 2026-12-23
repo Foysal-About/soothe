@@ -3,7 +3,8 @@ import { VILLAGE } from './village'
 import { ISLANDS, RAIL, STATIONS } from './terrain'
 import { OBSERVATORY, REGIONS } from './outer'
 import { BENCHES, COTTAGE, COTTAGE_K, DOCK, GARDEN, PASTURE, SCENIC, SWING, gardenKind, gardenLocal } from './landmarks'
-import { BRIDGES, ROADS, ROAD_W, WALKS, WORLD, gridIndex, waterLevel } from './terrain'
+import { BRIDGES, ROADS, ROAD_W, WALKS, WORLD, gridIndex, landHeight, waterLevel } from './terrain'
+import { PLACES as ATLAS, passes, placeAt } from './atlas'
 
 const GARDEN_TINT: Record<number, string> = { 1: '#e6d8b4', 2: '#e889a8', 3: '#d8344c', 4: '#3b6f36' }
 
@@ -64,8 +65,59 @@ export function bakeMap(geo: THREE.BufferGeometry, trees: { x: number; z: number
   return c
 }
 
-/** fixed places worth a pin on the map */
-export const PLACES = [
+/** world metres covered by the big map image (every place round the meadow), centred on 0,0 */
+export const ATLAS_SPAN = 2400
+
+/**
+ * Paints the big map: the places round the meadow, the passes and the mountains between, from the land functions (the
+ * meadow's own image goes on top). Far more ground than the meadow's image, so it is painted a few rows per frame in the
+ * background (about 5 ms each) and simply fills in; `onDone` runs once the passes are drawn over it.
+ */
+export function bakeAtlas(size: number, onDone?: () => void) {
+  const c = document.createElement('canvas'); c.width = c.height = size
+  const x = c.getContext('2d')!; x.fillStyle = '#8a8172'; x.fillRect(0, 0, size, size)
+  const m = ATLAS_SPAN / size, row = x.createImageData(size, 1), d = row.data, prev = new Float32Array(size)
+  const deep = new THREE.Color('#3f8fb8'), shallow = new THREE.Color('#8fd0d8'), grass = new THREE.Color('#6ea85a'), rock = new THREE.Color('#8a8172'),
+    snow = new THREE.Color('#eef1f4'), sand = new THREE.Color('#e6d6a8'), tmp = new THREE.Color(), rgb = { r: 0, g: 0, b: 0 }
+  const home = MAP_SPAN / 2
+  let py = 0
+  const step = () => {
+    const t0 = performance.now()
+    for (; py < size && performance.now() - t0 < 5; py++) {
+      const wz = (py / size - 0.5) * ATLAS_SPAN
+      let left = 0
+      for (let px = 0; px < size; px++) {
+        const wx = (px / size - 0.5) * ATLAS_SPAN, o = px * 4
+        if (Math.abs(wx) < home && Math.abs(wz) < home) { d[o + 3] = 0; prev[px] = 0; left = 0; continue } // the meadow's own image goes here
+        const h = landHeight(wx, wz), wl = waterLevel(wx, wz), p = placeAt(wx, wz), up = py ? prev[px] : h, lf = px ? left : h
+        const sl = Math.hypot(h - lf, h - up) / m
+        if (wl > h) tmp.copy(shallow).lerp(deep, Math.min(1, (wl - h) / 2))
+        else {
+          if (p?.id === 2 || h > 100) tmp.copy(snow) // Frostfall Peaks, and the high tops
+          else if (p?.id === 3 && h < 2.2) tmp.copy(sand)
+          else tmp.copy(grass).lerp(rock, Math.min(1, Math.max(0, (sl - 0.5) * 1.2, (h - 40) / 50)))
+          tmp.multiplyScalar(Math.max(0.6, Math.min(1.3, 1 + (lf - h + up - h) * 0.12))) // light from the north-west
+        }
+        tmp.getRGB(rgb, THREE.SRGBColorSpace)
+        d[o] = Math.min(255, rgb.r * 255); d[o + 1] = Math.min(255, rgb.g * 255); d[o + 2] = Math.min(255, rgb.b * 255); d[o + 3] = 255
+        prev[px] = h; left = h
+      }
+      x.putImageData(row, 0, py)
+    }
+    if (py < size) { setTimeout(step, 16); return }
+    const pxm = (v: number) => (v / ATLAS_SPAN + 0.5) * size
+    x.strokeStyle = 'rgba(205,184,138,.95)'; x.lineWidth = Math.max(2, 7 / m); x.lineCap = 'round' // the pass trails
+    for (const p of passes()) { x.beginPath(); x.moveTo(pxm(p.ax), pxm(p.az)); x.lineTo(pxm(p.bx), pxm(p.bz)); x.stroke() }
+    onDone?.()
+  }
+  setTimeout(step, 400) // after the first frames are on screen
+  return c
+}
+
+/** fixed places worth a pin on the map (`big` ones are named on the whole map too) */
+export const PLACES: { x: number; z: number; label: string; icon: string; big?: boolean }[] = [
+  ...ATLAS.map((p) => ({ x: p.x + p.info.spawn.x, z: p.z + p.info.spawn.z, label: p.info.name, icon: '✦', big: true })),
+  { x: 0, z: 0, label: 'Home meadow', icon: '❀', big: true },
   { x: SWING.x, z: SWING.z, label: 'Swing', icon: '❦' },
   { x: DOCK.x, z: DOCK.z, label: 'Jetty', icon: '⚓' },
   { x: PASTURE.x, z: PASTURE.z, label: 'Sheep', icon: '☁' },

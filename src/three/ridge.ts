@@ -1,4 +1,3 @@
-import { REALM } from './realmLand'
 // Lumen Ridge: the land of the mountain expedition, as analytic functions (the same on every device, like terrain.ts).
 // A stepped massif of cliff-walled tiers west of the road loop. The only way up is the route:
 //   valley + base camp -> Silver Creek ford (stepping stones, a fallen log) -> switchback ramp up the east cliff
@@ -14,7 +13,7 @@ export const RB = -2
 /** the expedition's land: walking is allowed in here even past the usual world edge */
 export const RIDGE_BOX = { x0: -392, x1: -205, z0: -100, z1: 48 }
 /** inside the massif's box (never while you are in a destination: its coordinates are its own) */
-export const inRidge = (x: number, z: number) => !REALM.land && x >= RIDGE_BOX.x0 && x <= RIDGE_BOX.x1 && z >= RIDGE_BOX.z0 && z <= RIDGE_BOX.z1
+export const inRidge = (x: number, z: number) => x >= RIDGE_BOX.x0 && x <= RIDGE_BOX.x1 && z >= RIDGE_BOX.z0 && z <= RIDGE_BOX.z1
 const STEEP = 2.6 // cliff faces: metres of drop per metre out (the walk limit is 1.1)
 
 /** level tops, each a union of rectangles [x0, x1, z0, z1] */

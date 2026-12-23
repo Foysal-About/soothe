@@ -11,15 +11,18 @@ export type RGB = [number, number, number]
 export const rgb = (hex: string): RGB => { const c = new THREE.Color(hex); return [c.r, c.g, c.b] }
 export const lerpRGB = (a: RGB, b: RGB, t: number): RGB => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
 
+/** set while a place is built for the big map (travel.ts): eases the ground into the mountains at the tile edge and cuts the pass in */
+export const GROUND: { shape: ((x: number, z: number, h: number) => number) | null } = { shape: null }
+
 /**
  * The ground: a square grid `half` metres each way, finer near the middle (about 1.5 m cells there at seg 240), at the realm's
  * height, painted by `color(x, z, h)`. Lambert with vertex colours, receives shadows.
  */
-export function ground(land: RealmLand, color: (x: number, z: number, h: number) => RGB, seg = 240, half = 420): THREE.Mesh {
-  const n = seg + 1, pos = new Float32Array(n * n * 3), col = new Float32Array(n * n * 3), idx: number[] = []
+export function ground(land: RealmLand, color: (x: number, z: number, h: number) => RGB, seg = 240, half = 350): THREE.Mesh {
+  const n = seg + 1, pos = new Float32Array(n * n * 3), col = new Float32Array(n * n * 3), idx: number[] = [], shape = GROUND.shape
   const gx = (i: number) => { const u = (i / seg) * 2 - 1; return half * (0.5 * u + 0.5 * u * u * u) }
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-    const x = gx(i), z = gx(j), h = land.height(x, z), k = (j * n + i) * 3, c = color(x, z, h)
+    const x = gx(i), z = gx(j), h0 = land.height(x, z), h = shape ? shape(x, z, h0) : h0, k = (j * n + i) * 3, c = color(x, z, h)
     pos[k] = x; pos[k + 1] = h; pos[k + 2] = z; col[k] = c[0]; col[k + 1] = c[1]; col[k + 2] = c[2]
     if (i < seg && j < seg) { const a = j * n + i; idx.push(a, a + n, a + 1, a + 1, a + n, a + n + 1) }
   }

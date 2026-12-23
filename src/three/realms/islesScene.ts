@@ -122,7 +122,7 @@ export function build(q: RealmQuality): RealmScene {
     return c
   }
   group.add(ground(ISLES, color, q.mobile ? 170 : 240))
-  const sea = water(0, 0, 0, { r: 440 }, '#3cb4c2', 0.62); group.add(sea)
+  const sea = water(0, 0, 0, { r: 350 }, '#3cb4c2', 0.62); group.add(sea) // the tile's size on the big map (atlas.ts): no further, or it would flood the meadow's side of the pass
   const pool = water(POOL_W, POOL.x, POOL.z, { r: 9.8 }, '#4fb4b0', 0.8); group.add(pool)
 
   // ---------- static, merged ----------

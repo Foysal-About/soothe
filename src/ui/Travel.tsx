@@ -11,7 +11,7 @@ export function TravelPanel({ game, v, onClose }: { game: Game; v: TravelView; o
   const go = (id: number) => { game.travelTo(id, id ? REALMS.find((r) => r.id === id)?.name ?? '' : 'Home meadow'); onClose() }
   const card = (id: number, name: string, blurb: string, found: string) => (
     <li key={id}>
-      <button className="tile w-full !items-start !justify-start gap-1 text-left" aria-current={v.id === id || undefined} disabled={v.id === id} onClick={() => go(id)}>
+      <button className="tile w-full !flex-col !items-start !justify-start gap-1 !py-2.5 text-left" aria-current={v.id === id || undefined} disabled={v.id === id} onClick={() => go(id)}>
         <span className="flex w-full items-center gap-2 font-serif text-base">{name}{v.id === id && <span className="ml-auto text-xs opacity-70">you are here</span>}{v.pal === id && v.id !== id && <span className="ml-auto text-xs opacity-80">{v.palName} is here</span>}</span>
         <span className="text-xs opacity-80">{blurb}</span>
         {found && <span className="text-[0.7rem] opacity-70">{found}</span>}
@@ -20,7 +20,7 @@ export function TravelPanel({ game, v, onClose }: { game: Game; v: TravelView; o
   )
   return (
     <Modal title="Travel" onClose={onClose}>
-      <p className="text-sm opacity-85">Each place loads when you arrive and rests when you leave. Holding hands or chained, you travel together.</p>
+      <p className="text-sm opacity-85">Every place is on the same map as the meadow: walk or fly out through its mountain pass, or hop straight there from here. Holding hands or chained, you go together.</p>
       <ul className="grid max-h-[55vh] gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
         {card(0, 'Home meadow', 'The cottage, the pond, Paapie and everything you know.', '')}
         {REALMS.map((r) => {

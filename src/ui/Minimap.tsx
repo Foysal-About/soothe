@@ -1,8 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Game } from '../three/game'
-import { MAP_SPAN, PLACES } from '../three/minimap'
+import { ATLAS_SPAN, MAP_SPAN, PLACES } from '../three/minimap'
 
 const VIEW = 140 // metres across the small map
+
+/** draw the part of a map image (covering ±span/2 round 0,0) that falls inside the view (viewSpan wide round cx,cz) */
+function blit(x: CanvasRenderingContext2D, img: CanvasImageSource & { width: number }, span: number, cx: number, cz: number, viewSpan: number, W: number) {
+  const h = span / 2, v = viewSpan / 2, ip = img.width / span, ppm = W / viewSpan
+  const x0 = Math.max(-h, cx - v), x1 = Math.min(h, cx + v), z0 = Math.max(-h, cz - v), z1 = Math.min(h, cz + v)
+  if (x1 <= x0 || z1 <= z0) return
+  x.drawImage(img, (x0 + h) * ip, (z0 + h) * ip, (x1 - x0) * ip, (z1 - z0) * ip, W / 2 + (x0 - cx) * ppm, W / 2 + (z0 - cz) * ppm, (x1 - x0) * ppm, (z1 - z0) * ppm)
+}
 
 /** A north-up map in the corner that follows you (tap it or press M for the whole world), like a battle-royale map without the battle. */
 export function Minimap({ game, visible }: { game: () => Game | null; visible: boolean }) {
@@ -26,20 +34,21 @@ export function Minimap({ game, visible }: { game: () => Game | null; visible: b
       if (now - last < 66) return // about 15 redraws a second is plenty for a map
       last = now
       const g = game(); if (!g) return
-      const v = g.mapView(), img = g.mapImage
+      const v = g.mapView(), img = g.mapImage, world = g.atlasImage
       for (const [c, whole] of [[small.current, false], [big.current, true]] as const) {
         if (!c || !c.offsetWidth) continue
         const dpr = Math.min(2, devicePixelRatio), W = c.offsetWidth
         if (c.width !== Math.round(W * dpr)) { c.width = c.height = Math.round(W * dpr) }
         const x = c.getContext('2d')!; x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, W, W)
-        const span = whole ? MAP_SPAN : v.driving ? VIEW * 2.2 : VIEW, ppm = W / span, cx = whole ? 0 : v.x, cz = whole ? 0 : v.z
+        const span = whole ? ATLAS_SPAN : v.driving ? VIEW * 2.2 : VIEW, ppm = W / span, cx = whole ? 0 : v.x, cz = whole ? 0 : v.z
         const sx = (wx: number) => W / 2 + (wx - cx) * ppm, sy = (wz: number) => W / 2 + (wz - cz) * ppm
         x.imageSmoothingEnabled = true
-        const ip = img.width / MAP_SPAN
-        x.drawImage(img, (cx + MAP_SPAN / 2 - span / 2) * ip, (cz + MAP_SPAN / 2 - span / 2) * ip, span * ip, span * ip, 0, 0, W, W)
+        blit(x, world, ATLAS_SPAN, cx, cz, span, W) // the whole big map, then the meadow's sharper image over its middle
+        blit(x, img, MAP_SPAN, cx, cz, span, W)
         // places, sheep, boat, partner, then you on top
         x.textAlign = 'center'; x.textBaseline = 'middle'
         for (const p of PLACES) {
+          if (!!p.big !== whole) continue // the whole map names the places; the corner map shows what is round you
           x.font = `${whole ? 18 : 13}px system-ui, sans-serif`; x.fillStyle = '#fbf4e4'; x.strokeStyle = 'rgba(47,74,54,.85)'; x.lineWidth = 3
           x.strokeText(p.icon, sx(p.x), sy(p.z)); x.fillText(p.icon, sx(p.x), sy(p.z))
           if (whole) { x.font = '600 13px Gabarito, system-ui, sans-serif'; x.strokeText(p.label, sx(p.x), sy(p.z) + 17); x.fillText(p.label, sx(p.x), sy(p.z) + 17) }
