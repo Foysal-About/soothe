@@ -53,6 +53,8 @@ export const arrival = (c: CaveSite) => ({ ...toWorld(c, 0, -(c.r - 2.9)), yaw: 
 /** inside the shell (not just under the arch) */
 export const inCave = (c: CaveSite, x: number, z: number) => { const l = toLocal(c, x, z); return Math.hypot(l.lx, l.lz) < c.r - 0.4 && l.lz < c.r * 0.55 }
 
+/** merge needs every part un-indexed; icosahedra already are (calling toNonIndexed on them only warns) */
+const flat = (g: THREE.BufferGeometry) => (g.index ? g.toNonIndexed() : g)
 const hash = (n: number) => { const s = Math.sin(n * 12.9898) * 43758.5453; return s - Math.floor(s) }
 
 /** a dome of rock with a hole for the mouth: noisy, moss on top outside, darker stone inside. `glow` bakes the crystals' light in as emissive */
@@ -120,7 +122,7 @@ export class Caves {
       const rocks: THREE.BufferGeometry[] = []
       for (let i = 0; i < 9; i++) { const a = (i / 9) * Math.PI * 2 + 0.4, s = 1 + R() * 1.4; if (Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) < 0.8) continue; const g = rockGeo(s, i * 31 + c.r); g.translate(Math.sin(a) * (c.r + 0.3), s * 0.35, Math.cos(a) * (c.r + 0.3)); rocks.push(g) }
       for (const sx of [-1, 1]) { const g = rockGeo(1.3, sx * 17 + c.r); g.translate(sx * (c.r * (c === G ? 0.4 : 0.52)), 0.5, c.r * 0.93); rocks.push(g) }
-      const rm = new THREE.Mesh(mergeGeometries(rocks.map((g) => g.toNonIndexed()))!, new THREE.MeshLambertMaterial({ color: '#7a7264', flatShading: true }))
+      const rm = new THREE.Mesh(mergeGeometries(rocks.map(flat))!, new THREE.MeshLambertMaterial({ color: '#7a7264', flatShading: true }))
       rm.position.copy(m.position); rm.rotation.y = c.yaw; rm.castShadow = rm.receiveShadow = true; this.group.add(rm)
       // the tunnel at the back: a black mouth framed by rock, fading into the dark
       const back = new THREE.Mesh(new THREE.CircleGeometry(1, 20, 0, Math.PI), new THREE.MeshBasicMaterial({ color: '#050403' }))
@@ -152,7 +154,7 @@ export class Caves {
       const pool = new THREE.Mesh(new THREE.CircleGeometry(1.3, 28).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#163548', roughness: 0.08, metalness: 0.5, emissive: '#0b2a3a', emissiveIntensity: 0.6 }))
       pool.position.copy(pc); this.group.add(pool); this.solids.push({ x: pc.x, z: pc.z, r: 1.35 })
       const ring: THREE.BufferGeometry[] = []
-      for (let i = 0; i < 14; i++) { const a = (i / 14) * Math.PI * 2, g = rockGeo(0.22 + R() * 0.12, i * 5); g.translate(Math.cos(a) * 1.4, 0.05, Math.sin(a) * 1.4); ring.push(g.toNonIndexed()) }
+      for (let i = 0; i < 14; i++) { const a = (i / 14) * Math.PI * 2, g = rockGeo(0.22 + R() * 0.12, i * 5); g.translate(Math.cos(a) * 1.4, 0.05, Math.sin(a) * 1.4); ring.push(flat(g)) }
       const rr = new THREE.Mesh(mergeGeometries(ring)!, new THREE.MeshLambertMaterial({ color: '#6b6457', flatShading: true })); rr.position.copy(pc); this.group.add(rr)
     }
     { // glowworms: soft blue-green points under the ceiling
@@ -170,10 +172,11 @@ export class Caves {
       const at = local(G, -3.6, 0, -3.9); this.chestAt = { x: at.x, z: at.z }
       const chest = new THREE.Group(); chest.position.copy(at); chest.rotation.y = G.yaw + 0.5; this.group.add(chest)
       const wood = new THREE.MeshLambertMaterial({ color: '#6b4426' }), iron = new THREE.MeshLambertMaterial({ color: '#3b3b3b' })
-      chest.add(Object.assign(new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.45, 0.5), wood), { position: new THREE.Vector3(0, 0.225, 0) }))
-      for (const sx of [-0.3, 0.3]) chest.add(Object.assign(new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.47, 0.52), iron), { position: new THREE.Vector3(sx, 0.225, 0) }))
+      const put = (m: THREE.Mesh, x: number, y: number, z: number) => { m.position.set(x, y, z); return m } // Object3D.position is read-only: set it, never assign it
+      chest.add(put(new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.45, 0.5), wood), 0, 0.225, 0))
+      for (const sx of [-0.3, 0.3]) chest.add(put(new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.47, 0.52), iron), sx, 0.225, 0))
       this.lid.position.set(0, 0.45, -0.25); chest.add(this.lid)
-      this.lid.add(Object.assign(new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, 0.8, 10, 1, false, 0, Math.PI).rotateZ(Math.PI / 2).rotateX(-Math.PI / 2), wood), { position: new THREE.Vector3(0, 0, 0.25) }))
+      this.lid.add(put(new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, 0.8, 10, 1, false, 0, Math.PI).rotateZ(Math.PI / 2).rotateX(-Math.PI / 2), wood), 0, 0, 0.25))
       this.solids.push({ x: at.x, z: at.z, r: 0.5 })
     }
   }
