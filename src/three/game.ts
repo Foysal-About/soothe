@@ -52,6 +52,7 @@ import { PhotoDof } from './dof'
 import { Hunt, SOUVENIRS } from './hunt'
 import { CAVES, Caves, arrival, type CaveSite } from './caves'
 import { OuterWorld } from './outerworld'
+import { Governor, LADDER, TIERS, type Tier } from './quality'
 
 const FOG = 0.0034
 /** metres from x,z to the nearest open water (pond or river), roughly; far away reads as 40 */
@@ -172,13 +173,16 @@ export class Game {
   private lowQuality: boolean
   private qual = getSettings().quality
   private unsub: () => void
-  private frames = 0; private frameT = 0
 
   private canvas: HTMLCanvasElement
   constructor(canvas: HTMLCanvasElement, ev: Events) {
     this.canvas = canvas
     const mobile = matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 600
     this.lowQuality = mobile
+    // a low-end phone (Android reports its memory; iPhones don't, so there the frame-rate governor decides) or the Low setting: fewer plants
+    const dm = (navigator as Navigator & { deviceMemory?: number }).deviceMemory
+    const weak = (mobile && dm !== undefined && (dm <= 2 || (dm <= 4 && navigator.hardwareConcurrency <= 4))) || getSettings().quality === 'low'
+    this.gov.start = mobile ? (weak ? 3 : 2) : 0
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !mobile, powerPreference: 'high-performance' })
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, mobile ? 1.5 : 2))
     this.renderer.shadowMap.enabled = true
@@ -186,7 +190,7 @@ export class Game {
     this.renderer.toneMapping = THREE.NeutralToneMapping
     this.renderer.toneMappingExposure = 1.0
 
-    const q: Quality = mobile ? { grass: 0.55, trees: 0.6, flowers: 0.6, grassFar: 48 } : { grass: 1, trees: 1, flowers: 1, grassFar: 72 }
+    const q: Quality = weak ? { grass: 0.4, trees: 0.45, flowers: 0.45, grassFar: 40 } : mobile ? { grass: 0.55, trees: 0.6, flowers: 0.6, grassFar: 48 } : { grass: 1, trees: 1, flowers: 1, grassFar: 72 }
     this.quality = q; this.grassFar0 = q.grassFar
     this.scene.fog = new THREE.FogExp2(new THREE.Color('#d6e6ee'), FOG)
     this.scene.background = HORIZON
@@ -286,6 +290,8 @@ export class Game {
     }
     this.outer = new OuterWorld(this)
     this.ro.observe(canvas)
+    document.addEventListener('visibilitychange', this.vis)
+    canvas.addEventListener('webglcontextlost', this.ctxLost); canvas.addEventListener('webglcontextrestored', this.ctxBack)
     this.applyQuality()
     this.raf = requestAnimationFrame(this.loop)
   }
@@ -306,10 +312,11 @@ export class Game {
 
   /** Quality setting: resolution and shadows change live (the plant counts are fixed when the world is built) */
   private applyQuality() {
-    const q = this.qual = getSettings().quality, mob = this.lowQuality
-    // tier: resolution, shadow map and reach, grass distance (plant counts are fixed at build)
-    const T = { low: { pr: 1, sm: 0, ext: 22, gf: 0.7 }, medium: { pr: 1.25, sm: 1024, ext: 24, gf: 0.85 }, high: { pr: 2, sm: 2048, ext: 30, gf: 1 }, ultra: { pr: 2.5, sm: 4096, ext: 42, gf: 1.35 },
-      auto: mob ? { pr: 1.5, sm: 1024, ext: 22, gf: 1 } : { pr: 2, sm: 2048, ext: 30, gf: 1 } }[q]
+    const q = this.qual = getSettings().quality
+    this.gov.reset(performance.now())
+    this.applyTier(q === 'auto' ? LADDER[this.gov.lvl] : TIERS[q])
+  }
+  private applyTier(T: Tier) {
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, T.pr))
     this.sun.castShadow = T.sm > 0
     if (T.sm && this.sun.shadow.mapSize.x !== T.sm) { this.sun.shadow.mapSize.set(T.sm, T.sm); this.sun.shadow.map?.dispose(); this.sun.shadow.map = null }
@@ -380,9 +387,27 @@ export class Game {
     this.camera.fov = this.baseFov + this.fovX
     this.camera.updateProjectionMatrix()
     this.cam.dist = Math.max(this.cam.dist, this.lowQuality || a < 0.8 ? 6.4 : 5.4)
-    this.frames = 0; this.frameT = 0 // a rotation or fullscreen hitch must not count toward the resolution drop
+    this.gov.skip() // a rotation or fullscreen hitch must not count toward a quality change
   }
   private ro = new ResizeObserver(() => this.resize()) // fires after the rotated layout settles, unlike window 'resize'
+  /** background (app switch, screen lock, a call): let go of everything held; back: no catch-up frame, no stale frame-rate sample */
+  private vis = () => { if (document.hidden) this.input.release(); else { this.last = performance.now(); this.gov.skip() } }
+  /**
+   * The GPU dropped the context (memory pressure, or iOS after a long background). three.js re-uploads everything when it
+   * is restored; meanwhile a calm dark card, and a reload offer if it never comes back (the position is saved on page hide).
+   */
+  private lostT = 0
+  private ctxLost = () => {
+    const v = this.veil, t = v.firstElementChild as HTMLElement
+    t.textContent = 'Just a moment…'; t.style.color = '#e9e0c9'; v.style.background = '#101411'; v.style.transition = 'none'; v.style.opacity = '1'
+    clearTimeout(this.lostT)
+    this.lostT = window.setTimeout(() => { t.textContent = 'Tap to reload soothe'; v.style.pointerEvents = 'auto'; v.onclick = () => location.reload() }, 6000)
+  }
+  private ctxBack = () => {
+    clearTimeout(this.lostT); const v = this.veil; v.onclick = null; v.style.pointerEvents = 'none'; v.style.transition = 'opacity .6s ease'; v.style.opacity = '0'
+    this.car.setEnvironment(carEnvironment(this.renderer, SUN_DIR)) // a baked render target comes back empty
+    this.gov.skip()
+  }
 
   /** swap the player's body (e.g. Momo -> the chosen BF/GF character) */
   setRig(rig: Rig) {
@@ -745,13 +770,11 @@ export class Game {
     this.step(dt, now / 1000)
     this.renderer.render(this.scene, this.camera)
     this.raf = requestAnimationFrame(this.loop)
-    // quietly lower the resolution if the device struggles
-    this.frames++; this.frameT += dt
-    if (this.frameT > 4) {
-      if (this.qual === 'auto' && this.frames / this.frameT < 30 && this.renderer.getPixelRatio() > 1) this.renderer.setPixelRatio(Math.max(1, this.renderer.getPixelRatio() - 0.5))
-      this.frames = 0; this.frameT = 0
-    }
+    if (this.qual === 'auto') { const to = this.gov.frame(now, !document.hidden && !this.cineOn); if (to !== null) this.applyTier(LADDER[to]) }
   }
+
+  /** Auto quality (quality.ts): one step cheaper when the frame rate sags, one back when it has been smooth a while */
+  private gov = new Governor()
 
   private step(dt: number, t: number) {
     this.input.flying = this.ctl.flying || this.outer.piloting || this.ctl.swimming // at the helicopter's controls and swimming, Space and C go up and down
@@ -998,7 +1021,9 @@ export class Game {
 
   dispose() {
     this.disposed = true; cancelAnimationFrame(this.raf)
-    this.ro.disconnect(); this.input.dispose(); this.unsub(); this.picnic.dispose(); this.veil.remove()
+    this.ro.disconnect(); this.input.dispose(); document.removeEventListener('visibilitychange', this.vis); clearTimeout(this.lostT)
+    this.canvas.removeEventListener('webglcontextlost', this.ctxLost); this.canvas.removeEventListener('webglcontextrestored', this.ctxBack)
+    this.unsub(); this.picnic.dispose(); this.veil.remove()
     this.mp?.dispose(); this.mp = null
     // shortcut: scene geometry and textures are left to the GC, not disposed; fine while the App mounts one Game for the page's life
     this.renderer.dispose()

@@ -34,8 +34,8 @@ function Slider({ label, value, min = 0, max = 1, onChange }: { label: string; v
 }
 
 const QUALITY: { id: Quality; name: string; hint: string }[] = [
-  { id: 'auto', name: 'Auto', hint: 'Balanced; lowers itself if the device struggles.' },
-  { id: 'low', name: 'Low', hint: 'Lower resolution, no shadows. Gentlest on a phone.' },
+  { id: 'auto', name: 'Auto', hint: 'Follows how smoothly the world runs: eases off when the device struggles, and back up when it can.' },
+  { id: 'low', name: 'Low', hint: 'Lower resolution, no shadows, fewer plants (from the next visit). Gentlest on a phone.' },
   { id: 'medium', name: 'Medium', hint: 'Shadows at a softer resolution; a good middle for newer phones.' },
   { id: 'high', name: 'High', hint: 'Sharper picture and shadows.' },
   { id: 'ultra', name: 'Ultra', hint: 'Crisp shadows over a wider area, grass reaching further. For strong computers.' },

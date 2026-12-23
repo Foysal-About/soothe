@@ -64,7 +64,7 @@ Soothe is a calm 3D open-world website for emotional wellness. The player walks 
 - **Camera:** Orbit, over the shoulder. The sign of pitch matters: the camera sits above the pivot when pitch is positive. The camera lifts above the ground and its boom shortens against canopies, trunks, the swing and terrain.
 - **Pose changes go through the task queue.** Transitions pass through intermediate postures, so Momo never snaps between poses. Pose values are spring-smoothed in `controller.ts`.
 - **Wind is shared.** There is one clock and one gust value in `windU`. Each plant phases by its own position, so nothing is synchronised.
-- **Quality:** Touch devices use fewer blades and trees, a smaller shadow map and a lower pixel ratio. The pixel ratio also drops automatically if the frame rate falls below 30.
+- **Quality:** Touch devices use fewer blades and trees, a smaller shadow map and a lower pixel ratio. In `auto` the governor in `quality.ts` steps resolution, shadows and grass reach down and back up by measured frame rate (see the mobile section at the end).
 - **Visual direction:** Golden-hour daylight, rich greens, soft shadows, a warm cream UI (cream, moss, sage, sand), the Gabarito and Lora fonts. A dusk or night look was tried earlier and was replaced with daylight.
 - **Tone of copy:** Gentle, plain and without pressure. Keep the existing messages' voice when adding any.
 
@@ -337,3 +337,14 @@ Soothe is a calm 3D open-world website for emotional wellness. The player walks 
 - Personality: `CharacterConfig.motion` (`Motion`, defaults `MOTION` in `config.ts`): arm swing, elbow bend, pelvis twist, list and sway, step width, torso lean, arm asymmetry, arm looseness. Pip is a little looser and bouncier with a wider track; Prom has narrower tracks, more hip turn and a tidier, more bent arm.
 - `Controller.gaitSpeed` follows the real speed at 40/s (it was 18: the feet ran 0.6 m/s ahead of the body while stopping, on every rig); the partner's measured speed follows at 20/s.
 - `ProceduralHuman.test.ts` walks both bodies at walk, brisk, fast and run and stops them, and measures planted-foot slip (before: 0.13-0.30 m/s and 10-17 cm per stop; now under 0.08 m/s and zero). Not yet looked at in a browser.
+
+## Mobile stability pass
+
+- `src/three/quality.ts`: `TIERS` (the Settings choices) and `LADDER` (Auto's seven finer steps: pixel ratio, shadow map size and reach, shadows off, grass reach). `Governor` measures 3 s windows: one step down below 26 fps (not 30, so a Low Power Mode iPhone capped at 30 is left alone), one step up after 20 s above 50 fps, never above its start step, never back to a step it left again within a minute, never turning shadows back on (a full material recompile). Frames over 0.25 s, hidden tabs and cinematics do not count. Start step: desktop 0, phone 2, low-end phone 3. `quality.test.ts` covers it.
+- Low-end phones (Android `deviceMemory` <= 2, or <= 4 with <= 4 cores; iPhones do not report it) and the Low setting build fewer plants (grass 0.4, trees and flowers 0.45, grass reach 40). Plant counts still only change on the next load.
+- Lifecycle: `Game.vis` releases every held input (`Input.release`) when the page hides and drops the stale frame on return; `Joystick` lets go on hide too (a missed pointerup used to leave it held). `Sound` zeroes the master, pauses the music and birds streams on hide, and fades back in over 1.5 s on return; an iOS `interrupted` context is resumed on the next touch.
+- WebGL context loss: three.js restores the GL state itself; `Game.ctxLost` shows a dark "Just a moment…" card over the canvas (the cinematic veil), offers "Tap to reload" after 6 s, and `ctxBack` hides it and rebakes the car's environment map.
+- Touch: `.hud` (in `App.tsx`, `index.css`) holds the in-game interface inset from the landscape notch (`safe-area-inset-left/right`) while the canvas stays full-bleed; its direct children take pointer events as before (`@layer base`, so a `pointer-events-none` utility still wins). `main.tsx` blocks iOS page pinch-zoom (`gesturestart`) and drops a second click on the same button within 300 ms. The viewport meta has `maximum-scale=1, user-scalable=no` (Android pinch over the HUD). No long-press callout or context menu on the canvas.
+- Fixed: `App.enter` never called `setCoupled(true)` (a comment had swallowed it in db8d0b8), so the couple-only menu entries and the shared journal tab never showed.
+- Not done: substepping below 20 fps (the 0.05 s dt clamp slows the game there), a download progress bar for the character models, skipping foot IK for a far partner. None of this was tried on a real phone.
+

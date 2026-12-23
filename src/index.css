@@ -19,8 +19,16 @@ body {
   overscroll-behavior: none;
   -webkit-tap-highlight-color: transparent;
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none; /* no iOS loupe or share sheet on a long press over the stick or a chip */
   touch-action: manipulation;
 }
+input, textarea { -webkit-user-select: text; user-select: text; }
+
+/* the in-game interface layer: inset from a landscape phone's notch and corners, while the canvas under it stays full-bleed */
+.hud { position: absolute; inset: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); pointer-events: none; }
+/* its children take taps as they did before the layer existed; a pointer-events-none utility still wins (utilities layer) */
+@layer base { .hud > * { pointer-events: auto; } }
 
 /* ---------- world animation ---------- */
 .sway   { transform-box: fill-box; transform-origin: 50% 100%; animation: sway var(--d, 5s) ease-in-out infinite alternate; animation-delay: var(--delay, 0s); }

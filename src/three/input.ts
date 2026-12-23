@@ -44,10 +44,14 @@ export class Input {
     canvas.addEventListener('pointerdown', this.pd); canvas.addEventListener('pointermove', this.pm); canvas.addEventListener('pointerup', this.pu); canvas.addEventListener('pointercancel', this.pu)
     document.addEventListener('pointerlockchange', this.plc)
     canvas.addEventListener('wheel', this.wheel, { passive: true })
+    canvas.addEventListener('contextmenu', this.noMenu) // a long press while looking must not open the browser's menu
   }
+  private noMenu = (e: Event) => e.preventDefault()
 
   /** a menu is open: stop everything the keys and stick were doing, and ignore them until resumed */
-  hold(on: boolean) { this.active = !on; if (on) { this.keys.clear(); this.stick.x = this.stick.y = 0; this.lift = 0; this.looks.clear() } }
+  hold(on: boolean) { this.active = !on; if (on) this.release() }
+  /** let go of everything held (a menu opened, or the page went to the background mid-touch and never got its pointerup) */
+  release() { this.keys.clear(); this.stick.x = this.stick.y = 0; this.lift = 0; this.sprint = false; this.looks.clear(); this.pinch = 0 }
 
   /** movement intent this frame: x right, y forward (each -1..1, length at most 1), and whether to run */
   read() {
@@ -107,7 +111,7 @@ export class Input {
   dispose() {
     const c = this.canvas
     removeEventListener('keydown', this.kd); removeEventListener('keyup', this.ku); removeEventListener('blur', this.blur)
-    c.removeEventListener('pointerdown', this.pd); c.removeEventListener('pointermove', this.pm); c.removeEventListener('pointerup', this.pu); c.removeEventListener('pointercancel', this.pu); c.removeEventListener('wheel', this.wheel)
+    c.removeEventListener('pointerdown', this.pd); c.removeEventListener('pointermove', this.pm); c.removeEventListener('pointerup', this.pu); c.removeEventListener('pointercancel', this.pu); c.removeEventListener('wheel', this.wheel); c.removeEventListener('contextmenu', this.noMenu)
     document.removeEventListener('pointerlockchange', this.plc)
   }
 }

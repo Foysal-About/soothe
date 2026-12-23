@@ -35,7 +35,25 @@ class Sound {
     const unlock = () => { this.start(); removeEventListener('pointerdown', unlock, true); removeEventListener('keydown', unlock, true) }
     addEventListener('pointerdown', unlock, true); addEventListener('keydown', unlock, true)
     onSettings(() => this.volumes())
-    document.addEventListener('visibilitychange', () => { if (!this.ctx) return; if (document.hidden) void this.ctx.suspend(); else void this.ctx.resume() })
+    document.addEventListener('visibilitychange', () => {
+      const c = this.ctx; if (!c) return
+      if (document.hidden) { // silence at once, pause the streams (no lock-screen playback), then sleep
+        this.master.gain.cancelScheduledValues(c.currentTime); this.master.gain.setValueAtTime(0, c.currentTime)
+        for (const t of [this.music, this.birds]) if (t && !t.el.paused) { t.el.pause(); if (!this.paused.includes(t.el)) this.paused.push(t.el) }
+        void c.suspend()
+      } else this.wake()
+    })
+    // iOS leaves the context 'interrupted' after a call or Siri and refuses resume() without a gesture: retry on the next touch
+    addEventListener('pointerdown', () => { if (this.ctx && this.ctx.state !== 'running' && !document.hidden) this.wake() }, true)
+  }
+  private paused: HTMLAudioElement[] = []
+  /** back from the background: resume, restart the paused streams and fade in, never a sudden blast */
+  private wake() {
+    const c = this.ctx!
+    void c.resume().then(() => {
+      for (const e of this.paused.splice(0)) e.play().catch(() => {})
+      this.fade(this.master, this.muted ? 0 : 1, 1.5)
+    }).catch(() => { /* needs a gesture (iOS): the pointerdown above tries again */ })
   }
 
   /** the first gesture: build the graph, wake both elements inside the gesture, then begin whatever the screen wants */

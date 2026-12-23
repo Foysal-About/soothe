@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { useEffect, useRef } from 'react'
 
 const TRAVEL = 0.34 // max knob travel, as a share of the base's width, so the big and small bases feel the same
 const DEAD = 0.08 // a resting thumb a few pixels off centre does not move anyone
@@ -41,6 +41,9 @@ export function Joystick({ onMove }: { onMove: (x: number, y: number) => void })
     if (coarse && base.current) Object.assign(base.current.style, { transition: 'left .25s ease, top .25s ease', left: '', top: '', bottom: '' })
     onMove(0, 0)
   }
+  // switching apps mid-push may never deliver the pointerup: let go, or the stick stays held and ignores the next thumb
+  const endRef = useRef(end); endRef.current = end
+  useEffect(() => { const f = () => { if (document.hidden) endRef.current() }; document.addEventListener('visibilitychange', f); return () => document.removeEventListener('visibilitychange', f) }, [])
   const stick = (
     <div
       ref={base}

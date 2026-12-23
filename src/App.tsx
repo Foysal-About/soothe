@@ -188,7 +188,8 @@ export default function App() {
     mp.onPartner = (m, st) => setPartner(m ? { name: m.display, status: st } : null)
     net.onStatus = (s, why) => { setLink(s); if (why === 'kicked') say('Soothe is open somewhere else, so this window has gone quiet.') }
     setPartner(other ? { name: other.display, status: loop ? 'offline' : other.status } : null)
-    g.mp = mp; g.restore(dev ? null : s, dev ? null : other?.state ?? null); g.cam.reveal(); // arrive with a slow crane down to your shoulder setCoupled(true); try { localStorage.setItem(`soothe-had-world:${me.user.id}`, '1') } catch { /* private mode */ }
+    g.mp = mp; g.restore(dev ? null : s, dev ? null : other?.state ?? null); g.cam.reveal() // arrive with a slow crane down to your shoulder
+    setCoupled(true); try { localStorage.setItem(`soothe-had-world:${me.user.id}`, '1') } catch { /* private mode */ }
   }
 
   /** remember the body on this device and, when signed in, with the account */
@@ -273,6 +274,8 @@ export default function App() {
   return (
     <div className="fixed inset-0 overflow-hidden bg-[#cfe3ee]">
       <canvas ref={canvas} className="game-canvas absolute inset-0 h-full w-full touch-none" onPointerDown={() => quiet && setQuiet(false)} aria-label="A peaceful open meadow. Move Momo with WASD or the joystick, look with the mouse or by dragging." />
+      {/* the in-game interface keeps clear of a landscape phone's notch and rounded corners; the picture stays full-bleed */}
+      <div className="hud">
 
       <div className={`pointer-events-none absolute left-5 top-4 text-2xl font-bold tracking-tight text-cream [text-shadow:0_2px_10px_rgba(47,74,54,.55)] transition-opacity duration-700 sm:left-8 sm:top-6 ${ui ? 'opacity-95' : 'opacity-0'}`}>soothe</div>
 
@@ -482,6 +485,7 @@ export default function App() {
         {started && <button aria-label="Take a photo" title="Photo (P)" className="chip ico" onClick={() => void photo()}><Icon n="photo" /></button>}
         {started && canFullscreen() && <button aria-label={fs ? 'Exit fullscreen' : 'Fullscreen'} title="Fullscreen" className="chip ico" onClick={() => void toggleFullscreen()}>{fs ? '⤡' : '⤢'}</button>}
         {started && <button aria-label="Menu" title="Menu (Esc)" className="chip ico" onClick={() => open('pause')}><Icon n="menu" /></button>}
+      </div>
       </div>
       {panel === 'pause' && <PauseMenu coupled={coupled} code={me?.world?.code} onResume={resume} onSettings={() => setPanel('settings')} onCharacters={() => setPanel('characters')} onJournal={() => setPanel('journal')} onHome={() => (coupled ? setPanel('leave') : goHome())} />}
       {panel === 'characters' && <CharacterPicker current={myChar ?? defaultChar(me?.world?.myRole ?? 'bf')} onEquip={equip} onClose={() => (started ? setPanel('pause') : setPanel(null))} />}
