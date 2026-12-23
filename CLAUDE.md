@@ -112,7 +112,7 @@ Soothe is a calm 3D open-world website for emotional wellness. The player walks 
 - Dev-time code only: `window.game` is gated on `import.meta.env.DEV`.
 - Draw cost, measured with `renderer.info` on desktop at the spawn (shadows on, main + shadow pass, averaged over four view directions): about 1.15M triangles and 485 draw calls per frame (before chunking: 1.9M and 350). The low-poly tree, bush, rock, reed and flower stand-ins in `vegetation.ts` are split into 64 m grid chunks (`chunk`, `CELL`) so off-screen cells are culled; 96 m cells saved less (1.4M). With the phone quality settings (short side under 600 px): 1.08M to 0.60M triangles, 277 to 382 calls; leaving flowers unchunked saved only about 20 calls and cost 280k triangles. Frame time on a real phone is unmeasured. `Spot.proxies` point at the chunk mesh and its local index. The near-ring GLB plants cost about 171k triangles and 46 calls, grass about 76k and 12. bf.glb has 45 separate meshes (about 68 calls with shadows) and the nine sheep about 54; merging meshes by material in the sandbox build would cut those.
 - `Net` changes (lazy supabase-js, channel opened after the client loads) were checked only against a production build pointed at an unreachable Supabase URL.
-- The GitHub repo has not been created or pushed. `gh` is not installed, and the classifier blocked reading the stored token. The git author is already set to Foysal-About. Create an empty `soothe` repo on github.com and run `git remote add origin https://github.com/Foysal-About/soothe.git && git push -u origin main`.
+- GitHub: `origin` is https://github.com/Foysal-About/soothe.git. `gh` is not installed, so open PRs on github.com.
 
 ## GLB characters, movement, camera, nature (overhaul)
 
