@@ -7,7 +7,7 @@ import type { Solid } from '../vegetation'
 import type { Sphere } from '../camera'
 import type { RealmQuality, RealmScene } from './types'
 import { ISLES, HILL, CAVE, COVE, COVE_IN, LIGHT, ISLETS, WRECK, POOL, POOL_L, POOL_W, PIER, CAFE, HAMMOCK, HAMMOCK_TH, shoreR, reefR } from './isles'
-import { ground, water, paint, box, cyl, cone, merged, instanced, place, roomWalls, wall, sign, glow, rgb, lerpRGB, rng, vnoise, smoothstep, type RGB } from './kit'
+import { ground, water, paint, box, cyl, cone, gable, merged, instanced, place, roomWalls, wall, sign, glow, rgb, lerpRGB, rng, vnoise, smoothstep, type RGB } from './kit'
 
 type G = THREE.BufferGeometry
 const TAU = Math.PI * 2
@@ -180,7 +180,12 @@ export function build(q: RealmQuality): RealmScene {
     const dx = -0.6, dz = 0.8, dl = Math.hypot(dx, dz)
     S.push(box(1.0, 2.0, 0.2, '#5a3e2a', LIGHT.x + (dx / dl) * 2.32, LY, LIGHT.z + (dz / dl) * 2.32, Math.atan2(dx, dz)))
     const hx = LIGHT.x + 5.5, hz = LIGHT.z + 3, hy = H(hx, hz)
-    S.push(box(3, 2.2, 2.6, '#f4f1ea', hx, hy - 0.3, hz), box(3.3, 0.18, 2.9, '#c8443a', hx, hy + 1.9, hz))
+    S.push(box(3, 2.2, 2.6, '#f4f1ea', hx, hy - 0.3, hz), gable(3, 2.6, 1.0, '#f4f1ea', hx, hy + 1.9, hz)) // walls and the gable ends
+    { // a red pitched roof: two slabs from the ridge (along z) out past the walls, and a ridge cap
+      const a = Math.atan(1.0 / 1.5), L = Math.hypot(1.5, 1.0) + 0.35, m = L / 2 - 0.05
+      for (const s of [-1, 1]) S.push(paint(new THREE.BoxGeometry(L, 0.12, 3.1).rotateZ(-s * a), '#c8443a', hx + s * m * Math.cos(a), hy + 2.9 - m * Math.sin(a) + 0.07, hz))
+      S.push(box(0.3, 0.2, 3.1, '#a83a32', hx, hy + 2.88, hz))
+    }
     solids.push({ x: LIGHT.x, z: LIGHT.z, r: 2.7 }, ...wall(hx - 1.4, hz, hx + 1.4, hz, 1.3, 1))
   }
   // the shipwreck, heeled over in the shallows

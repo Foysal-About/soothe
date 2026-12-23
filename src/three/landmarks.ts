@@ -193,10 +193,12 @@ export const BENCHES: BenchSpot[] = (() => {
   seat(1.0, -1.05, -Math.PI / 2, 'bed', [0.5, 0.0])
   // the gaming room (metres from the room origin, see gameroom.ts): the king bed's foot edge and two gaming chairs, all facing east at the monitor
   const gr = (mx: number, mz: number): [number, number] => [-2.75 + mx / COTTAGE_K, -3.85 + mz / COTTAGE_K]
-  seat(...gr(-0.55, -3.5), Math.PI / 2, 'kbed', [...gr(0.9, -3.5)])
-  seat(...gr(1.0, -7.5), Math.PI / 2, 'chair', [...gr(-0.4, -7.5)])
+  // the room's side walls are at x = ±1.79 K: the headboard's back stands 4 cm off the west one, the chairs move east with the desk
+  const bedX = 2.3 - 1.79 * COTTAGE_K, deskX = 1.79 * COTTAGE_K - 2.685
+  seat(...gr(bedX, -3.5), Math.PI / 2, 'kbed', [...gr(bedX + 1.45, -3.5)])
+  seat(...gr(1.0 + deskX, -7.5), Math.PI / 2, 'chair', [...gr(-0.4 + deskX, -7.5)])
   // the bed top is walkable (for lying down)
-  { const b = cottageWorld(...gr(-0.55 - 1.05, -3.5)); setRaised(b.x, b.z, COTTAGE.yaw + Math.PI / 2, 1.1, 1.05, COTTAGE.y + 0.46, 0.9) }
+  { const b = cottageWorld(...gr(bedX - 1.05, -3.5)); setRaised(b.x, b.z, COTTAGE.yaw + Math.PI / 2, 1.1, 1.05, COTTAGE.y + 0.46, 0.9) }
   return out
 })()
 

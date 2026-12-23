@@ -73,11 +73,13 @@ export function buildAnnex(c: AnnexCtx) {
     const g = new THREE.ExtrudeGeometry(sh, { depth: TH, bevelEnabled: false }); g.rotateY(-Math.PI / 2); g.translate(x0 + TH / 2, 0, 0)
     c.walls.push(part(g, c.wallMat, 0, 0, 0))
   }
-  const slope = Math.atan(1.75 / 3.35), rl = Math.hypot(3.35, 1.75) + 0.12, rw = len + 0.35 - 0.0, rx = x0 - 0.35 + rw / 2 - 0.0
+  const slope = Math.atan(1.75 / 3.35), rw = len + 0.35 - 0.0, rx = x0 - 0.35 + rw / 2 - 0.0
   for (const front of [false, true]) {
+    // like the house: the back slope stops over the back wall (the wing is behind it; an overhang poked out of the wing's side wall)
+    const run = front ? 3.35 : c.RIDGE_Z + WZ, rl = Math.hypot(run, run * 1.75 / 3.35) + 0.12, d = rl / 2 - 0.06
     const g = box(rw, 0.14, rl); const u = g.attributes.uv; for (let i = 0; i < u.count; i++) u.setXY(i, u.getX(i) * 5, u.getY(i) * 2.4)
     const m = new THREE.Mesh(g, c.roofMat); m.castShadow = m.receiveShadow = true
-    m.position.set(rx, (c.RIDGE_Y + c.EAVE_Y) / 2 + 0.04, front ? c.RIDGE_Z + 3.35 / 2 : c.RIDGE_Z - 3.35 / 2); m.rotation.x = front ? slope : -slope; c.roof.add(m)
+    m.position.set(rx, c.RIDGE_Y + 0.04 - d * Math.sin(slope), c.RIDGE_Z + (front ? d : -d) * Math.cos(slope)); m.rotation.x = front ? slope : -slope; c.roof.add(m)
   }
   const cap = new THREE.Mesh(box(rw, 0.14, 0.34), c.lam({ color: '#5e3a30' })); cap.position.set(rx, c.RIDGE_Y + 0.08, c.RIDGE_Z); c.roof.add(cap)
   const fas = new THREE.Mesh(box(rw, 0.16, 0.06), c.white); fas.position.set(rx, c.EAVE_Y - 0.06, c.RIDGE_Z + 3.35 + 0.02); c.roof.add(fas)
@@ -87,6 +89,7 @@ export function buildAnnex(c: AnnexCtx) {
     for (const [w, h, px, py] of [[1.14, 0.07, 0, 0.485], [1.14, 0.07, 0, -0.485], [0.07, 0.9, -0.535, 0], [0.07, 0.9, 0.535, 0], [0.04, 0.9, 0, 0], [1.0, 0.04, 0, 0]] as const) { const f = new THREE.Mesh(box(w, h, 0.05, px, py, 0.02), c.white); wg.add(f) }
     G.add(wg)
   }
+  { const fh = c.RIDGE_Y - (WZ - c.RIDGE_Z) * 0.522; c.walls.push(part(box(TH + 0.06, fh, TH + 0.06, 0, fh / 2, 0), c.lam({ color: '#5a3b26' }), x0, 0, WZ)) } // oak corner post (closes the walls' notch)
   // bathroom partition: a wall at x -5.05 and a short return at z 0.6 (the opening faces the dining area)
   const thin = (w: number, d: number, x: number, z: number) => { const m = part(box(w, WH, d), c.wallMat, x, WH / 2, z); c.walls.push(m); return m }
   thin(0.12, 1.05, -5.05, 1.62); thin(0.9, 0.12, -4.6, 0.6)
@@ -189,6 +192,7 @@ export function buildWing(c: AnnexCtx) {
   part(box(lenX + 0.4, 1.2, 0.36, cxm, -0.46, z1), c.stone, 0, 0, 0, false)
   for (const x of [x0, x1]) part(box(0.36, 1.2, lenZ + 0.2, x, -0.46, cz), c.stone, 0, 0, 0, false)
   c.wall(x0, x1, 0, h, z1, 'z'); c.wall(z1, z0, 0, h, x0, 'x'); c.wall(z1, z0, 0, h, x1, 'x')
+  for (const x of [x0, x1]) c.walls.push(part(box(TH + 0.06, h, TH + 0.06, 0, h / 2, 0), c.lam({ color: '#5a3b26' }), x, 0, z1)) // oak corner posts
   c.wall(x0, x1, 2.45, h, z0, 'z', -1) // the wall above the old back eaves (the wing is behind it, so its lining faces -z)
   // gables and the roof (a gentler pitch than the cottage, ridge along x)
   for (const x of [x0, x1]) {

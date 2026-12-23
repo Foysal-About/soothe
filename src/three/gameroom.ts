@@ -153,14 +153,16 @@ export function buildGameRoom(c: GameRoomCtx) {
   const P: [THREE.BufferGeometry, string][] = []
   const add = (w: number, h: number, d: number, x: number, y: number, z: number, color: string) => P.push([box(w, h, d, x, y, z), color])
   // The layout was drawn when the house was 1.5x wide; the walls now sit further out. Wall-mounted pieces add these offsets so they
-  // stay on the walls (side walls at x = ±1.79 K, back wall at z = -7.5 K from the room origin); the bed, chairs and desk stay put.
+  // stay on the walls (side walls at x = ±1.79 K, back wall at z = -7.5 K from the room origin). The desk and the gaming chairs move
+  // east by dX; the bed and chair rides are placed to match in landmarks.ts (BENCHES).
   const dX = 1.79 * K - 2.685, dZ = 11.25 - 7.5 * K
 
   // floor: a round rug under the chairs, a long dark mat under the bed's glow
-  const rug = new THREE.Mesh(new THREE.CircleGeometry(1.7, 40).rotateX(-Math.PI / 2), lam({ map: tex(128, 128, (x) => { const g = x.createRadialGradient(64, 64, 4, 64, 64, 64); g.addColorStop(0, '#6c4fc2'); g.addColorStop(0.7, '#4a3592'); g.addColorStop(1, '#2d2160'); x.fillStyle = g; x.fillRect(0, 0, 128, 128); x.strokeStyle = '#ff7ad9'; x.lineWidth = 3; x.beginPath(); x.arc(64, 64, 52, 0, 7); x.stroke() }) })); rug.receiveShadow = true; put(rug, 1.0, 0.03, -7.5)
+  const rug = new THREE.Mesh(new THREE.CircleGeometry(1.7, 40).rotateX(-Math.PI / 2), lam({ map: tex(128, 128, (x) => { const g = x.createRadialGradient(64, 64, 4, 64, 64, 64); g.addColorStop(0, '#6c4fc2'); g.addColorStop(0.7, '#4a3592'); g.addColorStop(1, '#2d2160'); x.fillStyle = g; x.fillRect(0, 0, 128, 128); x.strokeStyle = '#ff7ad9'; x.lineWidth = 3; x.beginPath(); x.arc(64, 64, 52, 0, 7); x.stroke() }) })); rug.receiveShadow = true; put(rug, 1.0 + dX, 0.03, -7.5)
   const rug2 = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 3.2).rotateX(-Math.PI / 2), lam({ color: '#cdbfe6' })); rug2.receiveShadow = true; put(rug2, -1.0, 0.03, -3.5)
 
   // desk against the east wall, a desk mat, keyboard, mouse, headset, speakers, controllers, a small plant
+  const d0 = P.length
   add(0.8, 0.05, 4.2, 2.3, 0.74, -7.5, '#2a2430'); add(0.78, 0.015, 4.18, 2.3, 0.77, -7.5, '#35303f')
   for (const z of [-5.7, -9.3]) { add(0.05, 0.72, 0.7, 2.62, 0.37, z, '#17171d'); add(0.72, 0.04, 0.05, 2.3, 0.04, z, '#17171d') }
   add(0.4, 0.006, 1.6, 1.95, 0.782, -7.5, '#15141b')
@@ -171,9 +173,10 @@ export function buildGameRoom(c: GameRoomCtx) {
   add(0.26, 0.39, 0.045, 2.35, 0.97, -9.4, '#f4f6fa'); add(0.26, 0.39, 0.045, 2.35, 0.97, -9.25, '#f4f6fa'); add(0.25, 0.37, 0.055, 2.35, 0.97, -9.325, '#101018'); add(0.09, 0.11, 0.15, 2.35, 0.77, -9.325, '#e9edf3')
   // controllers: a white shell, black grips and light bar
   for (const [x, z, r] of [[1.84, -6.7, 0.5], [1.95, -6.45, -0.3]] as const) { P.push([box(0.15, 0.035, 0.1).rotateY(r).translate(x, 0.8, z), '#f4f6fa']); P.push([box(0.03, 0.036, 0.04).rotateY(r).translate(x, 0.8, z), '#15151d']); P.push([box(0.035, 0.04, 0.07).rotateY(r).translate(x + Math.cos(r) * 0.075, 0.797, z - Math.sin(r) * 0.075), '#1b1b24']); P.push([box(0.035, 0.04, 0.07).rotateY(r).translate(x - Math.cos(r) * 0.075, 0.797, z + Math.sin(r) * 0.075), '#1b1b24']) }
+  for (let i = d0; i < P.length; i++) P[i][0].translate(dX, 0, 0) // the desk and all on it, back against the east wall
   // wall panelling behind the bed, shelving on the back wall, a wardrobe by the door
   for (let i = 0; i < 12; i++) add(0.06, 2.2, 0.16, -2.68 - dX, 1.2, -1.6 - i * 0.2, i % 2 ? '#5a4673' : '#4a3a63')
-  add(0.5, 0.5, 0.42, -2.45, 0.25, -2.05, '#2a2233'); add(0.5, 0.5, 0.42, -2.45, 0.25, -4.95, '#2a2233'); add(0.46, 0.02, 0.38, -2.45, 0.51, -2.05, '#3a3047'); add(0.46, 0.02, 0.38, -2.45, 0.51, -4.95, '#3a3047')
+  add(0.5, 0.5, 0.42, -2.45 - dX, 0.25, -2.05, '#2a2233'); add(0.5, 0.5, 0.42, -2.45 - dX, 0.25, -4.95, '#2a2233'); add(0.46, 0.02, 0.38, -2.45 - dX, 0.51, -2.05, '#3a3047'); add(0.46, 0.02, 0.38, -2.45 - dX, 0.51, -4.95, '#3a3047')
   for (const [y, w] of [[1.5, 2.0], [2.0, 1.6], [2.5, 1.2]] as const) add(w, 0.04, 0.26, -1.6, y, -11.12 + dZ, '#d9c6a0')
   const bookCols = ['#c85c78', '#6a8fd8', '#e8c35a', '#7ab890', '#9b7ad8', '#e8855a']
   for (let i = 0; i < 9; i++) add(0.05, 0.22 + (i % 3) * 0.04, 0.18, -2.5 + i * 0.07, 1.62 + (i % 3) * 0.02, -11.1 + dZ, bookCols[i % 6])
@@ -183,20 +186,20 @@ export function buildGameRoom(c: GameRoomCtx) {
   P.push([new THREE.SphereGeometry(0.5, 14, 10).scale(1, 0.62, 1).translate(0.4, 0.3, -9.9), '#8a6ad8']); P.push([new THREE.SphereGeometry(0.28, 10, 8).scale(1, 0.7, 1).translate(0.55, 0.62, -10.05), '#a28ae6'])
   // plants: pots with a spray of leaves
   const plant = (x: number, z: number, s: number) => { add(0.3 * s, 0.34 * s, 0.3 * s, x, 0.17 * s, z, '#e8e0d4'); add(0.26 * s, 0.03, 0.26 * s, x, 0.35 * s, z, '#4a3a2a'); for (let i = 0; i < 9; i++) { const a = i * 0.7; P.push([new THREE.SphereGeometry(0.2 * s, 7, 5).scale(0.45, 1.5, 0.28).rotateZ(Math.cos(a) * 0.5).rotateY(a).translate(x + Math.cos(a) * 0.11 * s, 0.7 * s + (i % 3) * 0.12 * s, z + Math.sin(a) * 0.11 * s), i % 2 ? '#4f9a58' : '#3e8a4c']) } }
-  plant(2.3 + dX, -10.7 + dZ, 1.9); plant(-2.4 - dX, -10.7 + dZ, 1.5); plant(1.3, -0.5, 1.2); plant(2.5 + dX, -0.6, 1.0); plant(2.3, -5.4, 0.5)
+  plant(2.3 + dX, -10.7 + dZ, 1.9); plant(-2.4 - dX, -10.7 + dZ, 1.5); plant(1.3, -0.5, 1.2); plant(2.5 + dX, -0.6, 1.0); plant(2.3 + dX, -5.4, 0.5)
   const body = solid(P); R.add(body)
   // curved ultra-wide monitor: screen (canvas), dark bezel, neck, base, LG label
   const SW = 960, SH = 411, scr = tex(SW, SH, (x) => frameAt(x, SW, SH, 0)); scr.wrapS = THREE.RepeatWrapping; scr.repeat.x = -1; scr.offset.x = 1
   const MR = 4, mw = 3.36, mh = 1.44, th = mw / MR, MY = 1.72
-  const mon = new THREE.Group(); put(mon, 2.5, MY, -7.5)
+  const mon = new THREE.Group(); put(mon, 2.5 + dX, MY, -7.5)
   const screen = new THREE.Mesh(new THREE.CylinderGeometry(MR, MR, mh, 28, 1, true, Math.PI / 2 - th / 2, th), new THREE.MeshBasicMaterial({ map: scr, side: THREE.BackSide, toneMapped: false })); screen.position.x = -MR; mon.add(screen)
   const bezel = new THREE.Mesh(new THREE.CylinderGeometry(MR + 0.012, MR + 0.012, mh + 0.02, 28, 1, true, Math.PI / 2 - th / 2 - 0.004, th + 0.008), lam({ color: '#0e0e14', side: THREE.DoubleSide })); bezel.position.set(-MR, 0, 0); mon.add(bezel)
   const neck = solid([[box(0.1, MY - mh / 2 - 0.77, 0.08, 0.08, -(mh / 2 + (MY - mh / 2 - 0.77) / 2), 0), '#1b1b24'], [box(0.4, 0.014, 0.8, 0.0, -(MY - 0.775), 0), '#1b1b24']]); mon.add(neck)
   const lg = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.078), new THREE.MeshBasicMaterial({ map: tex(256, 40, (x) => { x.fillStyle = '#0e0e14'; x.fillRect(0, 0, 256, 40); x.fillStyle = '#c9ccd4'; x.font = '700 24px Arial'; x.textBaseline = 'middle'; x.fillText('LG', 14, 22); x.fillStyle = '#9aa0ac'; x.font = '600 18px Arial'; x.fillText('UltraGear', 52, 22); x.fillStyle = '#ff3d6b'; x.fillRect(206, 17, 8, 8) }) })); lg.rotation.y = -Math.PI / 2; lg.position.set(0.002, -mh / 2 + 0.05, 0.0); lg.scale.setScalar(0.5); mon.add(lg)
-  const ps = new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.03), new THREE.MeshBasicMaterial({ map: tex(128, 40, (x) => { x.fillStyle = '#101018'; x.fillRect(0, 0, 128, 40); x.fillStyle = '#e9edf3'; x.font = '700 28px Arial'; x.textBaseline = 'middle'; x.fillText('PS5', 12, 22) }) })); ps.rotation.y = -Math.PI / 2; put(ps, 2.2, 1.12, -9.325)
-  const psGlow = strip(0.004, 0.36, 0.004, 2.22, 0.97, -9.35); psGlow.material = new THREE.MeshBasicMaterial({ color: '#4fa3ff' }); R.add(psGlow)
+  const ps = new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.03), new THREE.MeshBasicMaterial({ map: tex(128, 40, (x) => { x.fillStyle = '#101018'; x.fillRect(0, 0, 128, 40); x.fillStyle = '#e9edf3'; x.font = '700 28px Arial'; x.textBaseline = 'middle'; x.fillText('PS5', 12, 22) }) })); ps.rotation.y = -Math.PI / 2; put(ps, 2.2 + dX, 1.12, -9.325)
+  const psGlow = strip(0.004, 0.36, 0.004, 2.22 + dX, 0.97, -9.35); psGlow.material = new THREE.MeshBasicMaterial({ color: '#4fa3ff' }); R.add(psGlow)
   // LED strips: desk edge, under shelves, along the ceiling line, skirting behind the bed
-  R.add(strip(0.03, 0.025, 4.2, 1.9, 0.72, -7.5)); R.add(strip(0.03, 0.025, 4.2, 2.67, 0.72, -7.5))
+  R.add(strip(0.03, 0.025, 4.2, 1.9 + dX, 0.72, -7.5)); R.add(strip(0.03, 0.025, 4.2, 2.67 + dX, 0.72, -7.5))
   for (const [w, y] of [[2.0, 1.48], [1.6, 1.98], [1.2, 2.48]] as const) R.add(strip(w, 0.025, 0.03, -1.6, y, -11.0 + dZ))
   const top = WING.h * COTTAGE_LIFT * COTTAGE_KV - 0.08 // just under the ceiling line
   for (const [w, d, x, z] of [[5.3 + 2 * dX, 0.04, 0, -0.1], [5.3 + 2 * dX, 0.04, 0, -11.3 + dZ], [0.04, 11.2 - dZ, -2.68 - dX, -5.7 + dZ / 2], [0.04, 11.2 - dZ, 2.68 + dX, -5.7 + dZ / 2]] as const) R.add(strip(w, 0.04, d, x, top, z))
@@ -210,10 +213,10 @@ export function buildGameRoom(c: GameRoomCtx) {
   // soft coloured glows (additive sprites) and one cycling light
   const glowT = tex(64, 64, (x) => { const g = x.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(0, 0, 64, 64) })
   const glows: THREE.Sprite[] = []; const glow = (x: number, y: number, z: number, s: number, h: number) => { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowT, color: new THREE.Color().setHSL(h, 0.9, 0.55), transparent: true, opacity: 0.4, depthWrite: false, blending: THREE.AdditiveBlending })); sp.scale.setScalar(s); put(sp, x, y, z); glows.push(sp) }
-  glow(-2.3, 1.2, -3.5, 3.2, 0.78); glow(2.0, 1.2, -7.5, 2.8, 0.58); glow(-1.2, 1.9, -10.8 + dZ, 2.4, 0.9); glow(0, 3.9, -6, 4.2, 0.74)
+  glow(-2.3 - dX, 1.2, -3.5, 3.2, 0.78); glow(2.0 + dX, 1.2, -7.5, 2.8, 0.58); glow(-1.2, 1.9, -10.8 + dZ, 2.4, 0.9); glow(0, 3.9, -6, 4.2, 0.74)
   const light = new THREE.PointLight('#a066ff', 0, 9, 1.5); put(light, 0.2, 3.2, -6.5)
   // ride-side colliders: the desk, the plants, the nightstands, the wardrobe, the beanbag
-  for (let z = -5.4; z >= -9.6; z -= 0.5) col(2.3, z, 0.45)
+  for (let z = -5.4; z >= -9.6; z -= 0.5) col(2.3 + dX, z, 0.45)
   col(0.4, -9.9, 0.55); col(-1.9, -0.4, 0.5); col(-1.4, -0.4, 0.4); col(-2.4, -0.4, 0.4); col(2.3 + dX, -10.7 + dZ, 0.4); col(-2.4 - dX, -10.7 + dZ, 0.35)
   for (let x = -2.5; x <= -0.4; x += 0.6) col(x, -11.1 + dZ, 0.25)
 

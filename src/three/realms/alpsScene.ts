@@ -24,7 +24,7 @@ const tilted = (w: number, h: number, d: number, hex: string, x: number, y: numb
 /** a pitched roof of two slabs over a w-wide house (ridge along z), eaves at y, ridge `rise` higher, overhang o */
 function roof(w: number, d: number, y: number, rise: number, o: number, hex: string, x = 0, z = 0): G[] {
   const half = w / 2, k = rise / half, a = Math.atan(k), run = half + o, len = run / Math.cos(a) + 0.2
-  return [-1, 1].map((s) => tilted(len, 0.22, d + 2 * o, hex, x + (s * run) / 2, y + rise - (k * run) / 2 + 0.12, z, -s * a))
+  return [...[-1, 1].map((s) => tilted(len, 0.22, d + 2 * o, hex, x + (s * run) / 2, y + rise - (k * run) / 2 + 0.12, z, -s * a)), box(0.36, 0.34, d + 2 * o, hex, x, y + rise - 0.02, z)] // ridge cap: covers the notch where the two slabs cross
 }
 /** a rough rock: an icosahedron pushed about by a hash of each corner (shared corners move together) */
 function rockGeo(seed: number, detail = 0): G {

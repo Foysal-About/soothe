@@ -19,7 +19,7 @@ const onLot = (b: Lot, parts: G[]) => at(parts, b.x, b.y, b.z, b.yaw)
 const tilted = (w: number, h: number, d: number, hex: string, x: number, y: number, z: number, rz: number) => paint(new THREE.BoxGeometry(w, h, d).rotateZ(rz), hex, x, y, z)
 function roof(w: number, d: number, y: number, rise: number, o: number, hex: string, lift = 0): G[] {
   const half = w / 2, k = rise / half, a = Math.atan(k), run = half + o, len = run / Math.cos(a) + 0.2
-  return [-1, 1].map((s) => tilted(len, 0.24, d + 2 * o, hex, (s * run) / 2, y + rise - (k * run) / 2 + 0.12 + lift, 0, -s * a))
+  return [...[-1, 1].map((s) => tilted(len, 0.24, d + 2 * o, hex, (s * run) / 2, y + rise - (k * run) / 2 + 0.12 + lift, 0, -s * a)), box(0.36 + lift, 0.36, d + 2 * o, hex, 0, y + rise - 0.02 + lift, 0)] // ridge cap: covers the notch where the two slabs cross (a lifted snow layer gets a wider one, so the caps never share a face)
 }
 /** colour a geometry by height: `low` at its bottom to `high` above `from` (0..1 of its height) — snow on top */
 function snowy(g: G, low: string, high: string, from = 0.55): G {

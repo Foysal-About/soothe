@@ -208,12 +208,13 @@ export class Cottage {
 
     // --- roof: two shingled slopes with a ridge cap, the front one reaching out over the porch
     const roofMat = lam({ map: shingles(), side: THREE.DoubleSide })
-    const slope = Math.atan(1.75 / 3.35), len = Math.hypot(3.35, 1.75) + 0.12
+    const slope = Math.atan(1.75 / 3.35)
     for (const front of [false, true]) {
+      // the back slope stops over the back wall: the wing covers that side, and an overhang poked out through the wing's side walls
+      const run = front ? 3.35 : RIDGE_Z + WZ, len = Math.hypot(run, run * 1.75 / 3.35) + 0.12, d = len / 2 - 0.06
       const g = uv(box(WX * 2 + 0.7, 0.14, len), 6, 2.4)
       const m = new THREE.Mesh(g, roofMat); m.castShadow = true; m.receiveShadow = true
-      const zc = front ? RIDGE_Z + 3.35 / 2 : RIDGE_Z - 3.35 / 2
-      m.position.set(0, (RIDGE_Y + EAVE_Y) / 2 + 0.04, zc); m.rotation.x = front ? slope : -slope
+      m.position.set(0, RIDGE_Y + 0.04 - d * Math.sin(slope), RIDGE_Z + (front ? d : -d) * Math.cos(slope)); m.rotation.x = front ? slope : -slope
       this.roof.add(m)
     }
     this.roof.add(at(new THREE.Mesh(box(WX * 2 + 0.8, 0.14, 0.34), lam({ color: '#5e3a30' })), 0, RIDGE_Y + 0.08, RIDGE_Z))
@@ -287,6 +288,8 @@ export class Cottage {
 
     // --- porch: two posts, a rail, lanterns hanging from the eave, and a welcome mat
     for (const sx of [-1, 1]) tall.push(part(box(0.14, 2.5, 0.14), white, sx * 2.65, 1.25, WZ + 1.55))
+    // an oak post on the open front corner (the two walls' boxes left a notch there); annex.ts adds the others
+    const oak = lam({ color: '#5a3b26' }); tall.push(part(box(TH + 0.06, FRONT_H, TH + 0.06, 0, FRONT_H / 2, 0), oak, WX, 0, WZ))
     for (const [x0, x1] of [[-2.62, 0.2], [1.8, 2.62]]) part(box(x1 - x0, 0.06, 0.06), white, (x0 + x1) / 2, 0.95, WZ + 1.55, false)
     for (const x of [-2.2, -1.6, -1.0, -0.4, 0.2]) part(box(0.04, 0.85, 0.04), white, x, 0.5, WZ + 1.55, false)
     for (const x of [1.9, 2.25]) part(box(0.04, 0.85, 0.04), white, x, 0.5, WZ + 1.55, false)

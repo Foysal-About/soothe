@@ -158,8 +158,10 @@ export function build(q: RealmQuality): RealmScene {
   const sailMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), sails: THREE.Mesh[] = []
   for (const m of MILLS) {
     const y0 = footY(m.x, m.z, 4.8, 4.8, m.face), top = 9.5, p: THREE.BufferGeometry[] = [], gl: THREE.BufferGeometry[] = []
-    p.push(cyl(2.8, 2.8, 2.6, '#8d8678', 0, -2.4, 0, 10), cyl(1.6, 2.4, top, '#efe7d6', 0, 0, 0, 10), cone(2.15, 2.6, '#8a6a42', 0, top, 0, 10), box(0.9, 1.8, 0.12, '#5a4030', 0, 0.1, 2.38))
-    windowAt(p, gl, 0.5, 0.6, 0, 4.2, 2.06); windowAt(p, gl, 0.45, 0.55, 0, 7.0, 1.78)
+    // the tower is turned a half segment so a flat face (not an edge) looks forward; the door and windows sit on that tapering face
+    const face = (y: number) => Math.cos(Math.PI / 10) * (2.4 - (0.8 * y) / top)
+    p.push(cyl(2.8, 2.8, 2.6, '#8d8678', 0, -2.4, 0, 10), paint(new THREE.CylinderGeometry(1.6, 2.4, top, 10), '#efe7d6', 0, top / 2, 0, Math.PI / 10), cone(2.15, 2.6, '#8a6a42', 0, top, 0, 10), box(0.9, 1.8, 0.12, '#5a4030', 0, 0.1, face(1.0) + 0.04))
+    windowAt(p, gl, 0.5, 0.6, 0, 4.2, face(4.5) + 0.01); windowAt(p, gl, 0.45, 0.55, 0, 7.0, face(7.28) + 0.01)
     parts.push(...xf(p, m.x, y0, m.z, m.face)); glass.push(...xf(gl, m.x, y0, m.z, m.face)); solids.push({ x: m.x, z: m.z, r: 2.5 })
     const s = new THREE.Mesh(sailGeo, sailMat); s.castShadow = true
     const hub = new THREE.Group(); hub.position.set(m.x + Math.sin(m.face) * 2.25, y0 + top + 0.4, m.z + Math.cos(m.face) * 2.25); hub.rotation.y = m.face; hub.add(s); group.add(hub)
