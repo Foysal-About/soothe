@@ -57,14 +57,14 @@ const ball = (r: number, x: number, y: number, z: number, col: string, sy = 1) =
 function gable(w: number, d: number, h: number, y: number, col: string) {
   const s = new THREE.Shape(); s.moveTo(-d / 2 - 0.25, 0); s.lineTo(d / 2 + 0.25, 0); s.lineTo(0, h); s.closePath()
   const g = new THREE.ExtrudeGeometry(s, { depth: w + 0.5, bevelEnabled: false }).toNonIndexed()
-  g.rotateY(Math.PI / 2); g.translate(w / 2 + 0.25, y, 0); return paint(g, col)
+  g.rotateY(Math.PI / 2); g.translate(-(w / 2 + 0.25), y, 0); return paint(g, col) // rotateY maps the extrusion onto +x, so centre it by shifting back
 }
 
 const WALLS = ['#f2e6cf', '#e9d2b4', '#dfe8d8', '#f0d8d0', '#e6dcc0', '#d9e2ea'], ROOFS = ['#b5573a', '#8f4a36', '#6f7f5a', '#a8603f', '#5d6e86', '#9a4f43'], DOORS = ['#3f6a8a', '#8a3f4a', '#3f7a58', '#c28a3a', '#6a4a8a', '#3f6a8a']
 
 function house(i: number, win: THREE.BufferGeometry[]) {
   const w = 4.2 + (i % 3) * 0.5, d = 3.4, h = 2.5, wall = WALLS[i % 6], parts: THREE.BufferGeometry[] = []
-  parts.push(box(w, 1.0, d + 0.3, 0, -0.1, 0, '#8d8678'), box(w, h, d, 0, h / 2 + 0.4, 0, wall), gable(w, d, 1.7 + (i % 2) * 0.3, h + 0.4, ROOFS[i % 6]))
+  parts.push(box(w + 0.2, 2.4, d + 0.5, 0, -0.8, 0, '#8d8678'), box(w, h, d, 0, h / 2 + 0.4, 0, wall), gable(w, d, 1.7 + (i % 2) * 0.3, h + 0.4, ROOFS[i % 6]))
   parts.push(box(0.55, 1.3, 0.55, w * 0.28, h + 1.5, -0.4, '#a79684'), box(0.7, 0.12, 0.7, w * 0.28, h + 2.2, -0.4, '#6f6458')) // chimney
   const dx = (i % 2 ? -0.7 : 0.7)
   parts.push(box(0.95, 1.75, 0.1, dx, 1.28, d / 2 + 0.03, DOORS[i % 6]), box(1.15, 0.12, 0.14, dx, 2.22, d / 2 + 0.06, '#f3ecdc'), box(1.2, 0.1, 0.5, dx, 0.42, d / 2 + 0.3, '#9a9488')) // door, lintel, step
@@ -80,7 +80,7 @@ function house(i: number, win: THREE.BufferGeometry[]) {
 
 function well() {
   const p: THREE.BufferGeometry[] = []
-  p.push(cyl(0.95, 1.0, 0.9, 0, 0.45, 0, '#9d9a92', 14), cyl(0.7, 0.7, 0.04, 0, 0.88, 0, '#2c4a5a', 12), box(0.12, 2.0, 0.12, 0.95, 1.5, 0, '#6a4a2e'), box(0.12, 2.0, 0.12, -0.95, 1.5, 0, '#6a4a2e'), gable(2.4, 1.6, 0.8, 2.4, '#a8603f').translate(-1.2, 0, 0), cyl(0.05, 0.05, 2.1, 0, 2.2, 0, '#6a4a2e', 6), cyl(0.15, 0.13, 0.22, 0, 1.45, 0, '#7a5a3a', 8))
+  p.push(cyl(0.95, 1.0, 0.9, 0, 0.45, 0, '#9d9a92', 14), cyl(0.7, 0.7, 0.04, 0, 0.88, 0, '#2c4a5a', 12), box(0.12, 2.0, 0.12, 0.95, 1.5, 0, '#6a4a2e'), box(0.12, 2.0, 0.12, -0.95, 1.5, 0, '#6a4a2e'), gable(2.4, 1.6, 0.8, 2.4, '#a8603f'), cyl(0.05, 0.05, 2.1, 0, 2.2, 0, '#6a4a2e', 6), cyl(0.15, 0.13, 0.22, 0, 1.45, 0, '#7a5a3a', 8))
   const g = mergeGeometries(p)!; return g
 }
 function stall() {
@@ -109,7 +109,9 @@ export class Village {
 
   constructor() {
     const lit = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true })
-    const at = (g: THREE.BufferGeometry, lx: number, lz: number, ry: number, m: THREE.Material, cast = true) => { const o = new THREE.Mesh(g, m); const p = vWorld(lx, lz); o.position.set(p.x, height(p.x, p.z), p.z); o.rotation.y = VILLAGE.yaw + ry; o.castShadow = cast; o.receiveShadow = true; this.group.add(o); return o }
+    // a building sits at the lowest ground under its footprint (its stone footing reaches down), so no corner floats on a slope
+    const footY = (x: number, z: number, r: number) => Math.min(height(x, z), height(x + r, z + r), height(x - r, z + r), height(x + r, z - r), height(x - r, z - r))
+    const at = (g: THREE.BufferGeometry, lx: number, lz: number, ry: number, m: THREE.Material, cast = true, r = 0) => { const o = new THREE.Mesh(g, m); const p = vWorld(lx, lz); o.position.set(p.x, r ? footY(p.x, p.z, r) : height(p.x, p.z), p.z); o.rotation.y = VILLAGE.yaw + ry; o.castShadow = cast; o.receiveShadow = true; this.group.add(o); return o }
     // the green: a pale cobbled disc that follows the ground
     { const g = new THREE.CircleGeometry(7.6, 40, 0, Math.PI * 2).rotateX(-Math.PI / 2), p = g.attributes.position as THREE.BufferAttribute
       const col = new Float32Array(p.count * 3), c = new THREE.Color()
@@ -118,7 +120,7 @@ export class Village {
     const winGeos: THREE.BufferGeometry[] = []
     for (let k = 0; k < 6; k++) {
       const th = ((60 + k * 52) * Math.PI) / 180, lx = Math.sin(th) * 13.5, lz = Math.cos(th) * 13.5, { geo, w } = house(k, winGeos)
-      const wg = winGeos.splice(0); at(geo, lx, lz, th + Math.PI, lit); const wm = mergeGeometries(wg)!; at(wm, lx, lz, th + Math.PI, this.glow, false)
+      const wg = winGeos.splice(0); at(geo, lx, lz, th + Math.PI, lit, true, 2.4); const wm = mergeGeometries(wg)!; at(wm, lx, lz, th + Math.PI, this.glow, false, 2.4)
       const p = vWorld(lx, lz), s = Math.sin(VILLAGE.yaw + th + Math.PI), c = Math.cos(VILLAGE.yaw + th + Math.PI) // two circles along the house's long side
       for (const o of [-w * 0.28, w * 0.28]) this.solids.push({ x: p.x + c * o, z: p.z - s * o, r: 1.9 })
     }

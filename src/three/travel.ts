@@ -24,6 +24,8 @@ export interface TravelView {
   finds: number; total: number
 }
 /** the journal key of a discovery */
+/** spot indices at or above this are the home regions' spots (region * 100 + spot) */
+const REGION_I = 1000
 export const findKey = (realm: RealmInfo, s: RealmSpot) => `${realm.key}:${s.key}`
 
 export class Travel {
@@ -62,6 +64,7 @@ export class Travel {
     g.picnic.clear() // a blanket stays where it was laid; a new one can go down anywhere
     if (!this.away) this.back = { x: c.pos.x, z: c.pos.z, yaw: c.yaw } // leaving the meadow: remember where
     this.unload()
+    if (id) g.regions.clear() // the outer regions are home's: dropped while away, streamed back on return
     this.id = id; this.info = info; this.zone = null; this.zoneT = 0
     { const r = g.mp?.remote; if (r && !r.live && g.tether.on) r.setRealm(id) } // a chained partner who is away comes along
     if (!info) { // home
@@ -147,31 +150,46 @@ export class Travel {
 
   /** the nearest spot to sit or use, within its reach */
   near(): number {
-    const info = this.info, c = this.game.ctl; if (!info || !this.scene || c.flying) return -1
+    const info = this.info, c = this.game.ctl
+    if (!info) { if (c.flying || c.seat) return -1; const n = this.game.regions.near(c.pos); return n ? REGION_I + n[0] * 100 + n[1] : -1 } // at home: the outer regions' spots
+    if (!this.scene || c.flying) return -1
     let best = -1, bd = Infinity
     info.spots.forEach((s, i) => { if (s.kind === 'find') return; const d = Math.hypot(c.pos.x - s.x, c.pos.z - s.z); if (d < s.r && d < bd) { bd = d; best = i } })
     return best
   }
   /** the chip was pressed: sit down, or use the thing (and tell the partner's screen to play it too) */
   use(i: number) {
-    const g = this.game, info = this.info, s = info?.spots[i]; if (!info || !s || !this.scene) return
+    const g = this.game
+    if (i >= REGION_I) { const ri = Math.floor((i - REGION_I) / 100), si = (i - REGION_I) % 100, s = g.regions.defs[ri]?.spots[si]; if (s) this.spotUse(s, () => g.regions.act(ri, si, 'me'), i, 0); return }
+    const info = this.info, s = info?.spots[i]; if (!info || !s || !this.scene) return
+    this.spotUse(s, () => this.scene!.actions[s.key]?.('me') ?? null, i, this.id)
+  }
+  private spotUse(s: RealmSpot, act: () => string | null, i: number, z: number) {
+    const g = this.game
     if (s.kind === 'sit') {
       const side = g.mySlot ? 0.4 : -0.4, yaw = s.yaw ?? 0, cx = Math.cos(yaw), sx = -Math.sin(yaw)
       g.ctl.sitAt(s.x + cx * side, s.z + sx * side, yaw, 600); g.mp?.sendNow(); return
     }
-    const line = this.scene.actions[s.key]?.('me'); if (line) g.ctl.ev.message?.(line)
+    const line = act(); if (line) g.ctl.ev.message?.(line)
     if (s.mug) g.giveMug('me')
-    g.mp?.emit('ruse', { x: i, z: this.id })
+    g.mp?.emit('ruse', { x: i, z })
   }
   /** my partner used a spot: play it here too if we are in the same place */
   remoteUse(i: number, id: number, who: string) {
+    if (i >= REGION_I) { // a region spot at home
+      if (this.away) return
+      const ri = Math.floor((i - REGION_I) / 100), si = (i - REGION_I) % 100, s = this.game.regions.defs[ri]?.spots[si]; if (!s || s.kind !== 'use') return
+      if (this.game.regions.act(ri, si, 'pal') !== null) { if (s.mug) this.game.giveMug('pal'); this.game.mp?.onNote?.(`${who}: ${s.label}`) } // only when it is loaded here too
+      return
+    }
     const s = this.info?.spots[i]; if (id !== this.id || !s || s.kind !== 'use' || !this.scene) return
     this.scene.actions[s.key]?.('pal'); if (s.mug) this.game.giveMug('pal')
     this.game.mp?.onNote?.(`${who}: ${s.label}`)
   }
 
   view(): TravelView {
-    const i = this.near(), s = i >= 0 ? this.info!.spots[i] : null, r = this.game.mp?.remote, info = this.info
+    const i = this.near(), r = this.game.mp?.remote, info = this.info
+    const s = i >= REGION_I ? this.game.regions.defs[Math.floor((i - REGION_I) / 100)]?.spots[(i - REGION_I) % 100] ?? null : i >= 0 ? this.info!.spots[i] : null
     const total = info ? info.spots.filter((q) => q.kind === 'find').length : 0, done = getProgress().finds
     return {
       id: this.id, name: info?.name ?? 'Home meadow', loading: this.loading,

@@ -3,7 +3,7 @@ import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { fbm, mix, rng, smoothstep } from './noise'
 import { SUN_DIR } from './sky'
-import { HILLS, CORE, WORLD, anyPathDist, deckAt, fieldK, forestK, height, pathDist, roadDist, slope, waterDepth, waterLevel, LAKES } from './terrain'
+import { HILLS, CORE, WORLD, edgeR, anyPathDist, deckAt, fieldK, forestK, height, pathDist, roadDist, slope, waterDepth, waterLevel, LAKES } from './terrain'
 import { POND, FIELDS, ROADS } from './terrain'
 
 export interface Solid { x: number; z: number; r: number }
@@ -480,7 +480,7 @@ export function buildVegetation(q: Quality): Vegetation {
         for (let cz = Math.floor((cam.z - reach) / OC); cz <= Math.floor((cam.z + reach) / OC) && !grown; cz++)
           for (let cx = Math.floor((cam.x - reach) / OC); cx <= Math.floor((cam.x + reach) / OC); cx++) {
             const mx = (cx + 0.5) * OC, mz = (cz + 0.5) * OC
-            if (Math.hypot(mx - cam.x, mz - cam.z) > reach || Math.hypot(mx, mz) + OC * 0.72 < CORE || Math.hypot(mx, mz) > WORLD.walk + OC || outerCells.has(`${cx},${cz}`)) continue
+            if (Math.hypot(mx - cam.x, mz - cam.z) > reach || Math.hypot(mx, mz) + OC * 0.72 < CORE || edgeR(mx, mz) > WORLD.edge + OC || outerCells.has(`${cx},${cz}`)) continue
             growCell(cx, cz); grown = true; break // one cell a frame
           }
       }

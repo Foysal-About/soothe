@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { Blink, ORDER, POSTURES, TRANSITION, applyEmote, clone, springPose, swimNow, zeroPose, type Pose, type Posture } from '../character/pose'
-import { HILLS, POND, WORLD, height, pondShore, slope, waterDepth, waterLevel } from './terrain'
+import { HILLS, POND, WORLD, edgeR, height, pondShore, slope, waterDepth, waterLevel } from './terrain'
 import type { Solid } from './vegetation'
 import type { AvatarFrame } from '../character/rig'
 import { gait } from '../character/gait'
@@ -8,6 +8,7 @@ import type { Swing } from './swing'
 import type { Boat, Ride } from './boat'
 import type { Car } from './car'
 import type { Bike } from './bike'
+import type { Seated } from './vehicles/vehicle'
 import { applySwingLegs } from '../character/pose'
 
 type Task =
@@ -73,6 +74,8 @@ export class Controller {
   solids: Solid[] = []; bigTrees: Solid[] = []
   /** places past the usual world edge where walking is allowed (the mountain trail) */
   inCorridor?: (x: number, z: number) => boolean
+  /** ice underfoot (Glass Tarn): you glide, slow to start and slower to stop */
+  ice?: (x: number, z: number) => boolean
   /** no wings here (the mountain is climbed on foot): flight is refused inside and pushed back at its edge */
   noFly?: (x: number, z: number) => boolean
   /** held by something else (a climbing wall, a rope): position and heading come from outside, nothing walks or falls */
@@ -87,9 +90,13 @@ export class Controller {
   get inBoat() { return !!this.seat && this.seat.ride === this.boat }
   get inCar() { return !!this.seat && this.seat.ride === this.car }
   get onBike() { return !!this.seat && this.seat.ride === this.bike }
-  get onBench() { return !!this.seat && !this.onSwing && !this.inBoat && !this.inCar && !this.onBike }
+  /** any other vehicle (helicopter, jeep, tractor, motorboat, train, balloon): the seat's ride if it is one */
+  get inVehicle(): Seated | null { const r = this.seat?.ride as Partial<Seated> | undefined; return r && typeof r.kind === 'number' ? (r as Seated) : null }
+  get onBench() { return !!this.seat && !this.onSwing && !this.inBoat && !this.inCar && !this.onBike && !this.inVehicle }
   private from = new THREE.Vector3(); private to = new THREE.Vector3(); private move = new THREE.Vector3()
   swimming = false; swimW = 0; swimCycle = 0; private swimSpeed = 0
+  /** metres under the surface while swimming (dive with C, rise with Space) */
+  dive = 0; private diveIn = 0
   private idle = 0; private idleLimit = 7; private msgAt = 18; private lastMsg = -1
   private lookYaw = 0; private lookPitch = 0; private prevYaw = 0; private turnLean = 0; private speedLean = 0
   private stuck = 0; private lastPos = new THREE.Vector3()
@@ -203,6 +210,7 @@ export class Controller {
     if (!this.seat) return
     if (this.seat.ride === this.car && this.car!.speed > 2.5) return // no stepping out of a moving car
     if (this.seat.ride === this.bike && this.bike!.speed > 1.5) return
+    { const v = this.inVehicle; if (v && !v.canLeave(this.seat.slot)) { this.ev.message?.(v.busyLine ?? 'Not yet.'); return } }
     const { slot, ride } = this.seat; this.seat = null; this.emote = null
     this.cur = { k: 'dismount', slot, ride }; this.start(this.cur)
   }
@@ -232,6 +240,15 @@ export class Controller {
     const c = this.car; if (!c || this.swimming) return
     this.cancel(); const p = c.standPoint(slot, new THREE.Vector3())
     this.queue.push({ k: 'post', p: 'stand' }, { k: 'walk', x: p.x, z: p.z, r: 0.45 }, { k: 'mount', slot, ride: c })
+  }
+
+  /** walk to a vehicle's door and climb in (close by: straight in) */
+  boardVehicle(v: Seated, slot: number) {
+    if (this.swimming && !(v as { drives?: boolean }).drives) return
+    this.cancel()
+    const p = v.standPoint(slot, new THREE.Vector3())
+    if (v.distTo(this.pos.x, this.pos.z) > 2.2 && !this.swimming) this.queue.push({ k: 'post', p: 'stand' }, { k: 'walk', x: p.x, z: p.z, r: 0.5 })
+    this.queue.push({ k: 'mount', slot, ride: v })
   }
 
   /** walk to the tandem's side and climb on: slot 0 in front (pedals and steers), slot 1 behind */
@@ -366,7 +383,7 @@ export class Controller {
 
   /* ---------------- movement ---------------- */
   private canStand(x: number, z: number, from: THREE.Vector3) {
-    if (Math.hypot(x, z) > WORLD.walk + 26 && !this.inCorridor?.(x, z)) return false
+    if (edgeR(x, z) > WORLD.edge + 24 && !this.inCorridor?.(x, z)) return false
     const dist = Math.hypot(x - from.x, z - from.z) || 1
     const h = height(x, z), h0 = height(from.x, from.z)
     if ((h - h0) / dist > 0.9 || slope(x, z) > 1.1) return false // mountains are walls
@@ -383,7 +400,7 @@ export class Controller {
   /** a move in the air: anything higher than the feet stops it (a cliff, the side of a stone); trees and walls still push */
   private airStep(dx: number, dz: number) {
     const o = this.pushOut(this.pos.x + dx, this.pos.z + dz, 0.34)
-    if (Math.hypot(o.x, o.z) > WORLD.walk + 26 && !this.inCorridor?.(o.x, o.z)) return false
+    if (edgeR(o.x, o.z) > WORLD.edge + 24 && !this.inCorridor?.(o.x, o.z)) return false
     if (height(o.x, o.z) > this.pos.y + 0.2) return false
     this.pos.x = o.x; this.pos.z = o.z; return true
   }
@@ -427,6 +444,7 @@ export class Controller {
   update(dt0: number, input: Input, camYaw: number): AvatarFrame {
     const dt = Math.max(1e-4, Math.min(dt0, 1 / 20)) // the first frame can arrive with a zero or negative step
     this.t += dt
+    this.diveIn = input.lift ?? 0
     this.lastPos.copy(this.pos)
 
     if (this.flyPhase !== 'none') return this.flyStep(dt, input, camYaw)
@@ -506,7 +524,8 @@ export class Controller {
     }
     const dvx = Math.sin(this.speedDir) * wantSpeed, dvz = Math.cos(this.speedDir) * wantSpeed
     let ex = dvx - this.vx, ez = dvz - this.vz
-    const el = Math.hypot(ex, ez), lim = (this.air ? AIR_ACC : wantSpeed > this.speed ? ACCEL : DECEL) * dt
+    const slip = !this.air && this.ice?.(this.pos.x, this.pos.z) ? (wantSpeed > 0 ? 0.28 : 0.08) : 1 // skating: a push builds speed slowly and it carries
+    const el = Math.hypot(ex, ez), lim = (this.air ? AIR_ACC : wantSpeed > this.speed ? ACCEL : DECEL) * dt * slip
     if (el > lim && el > 1e-9) { ex *= lim / el; ez *= lim / el }
     this.vx += ex; this.vz += ez
     this.speed = Math.hypot(this.vx, this.vz)
@@ -537,7 +556,12 @@ export class Controller {
         if (wl > g) this.ev.splash?.(this.pos.x, this.pos.z)
       }
     } else {
-      const gy = this.swimming ? waterLevel(this.pos.x, this.pos.z) : height(this.pos.x, this.pos.z)
+      if (this.swimming) { // diving: C (or the down pad) takes you under, Space brings you up; let go and you drift back up
+        const room = Math.max(0, waterLevel(this.pos.x, this.pos.z) - height(this.pos.x, this.pos.z) - 0.8)
+        this.dive += (this.diveIn < -0.3 ? 1.3 : this.diveIn > 0.3 ? -1.8 : -0.3) * dt
+        this.dive = Math.max(0, Math.min(room, this.dive))
+      } else this.dive = Math.max(0, this.dive - dt * 2)
+      const gy = this.swimming ? waterLevel(this.pos.x, this.pos.z) - this.dive : height(this.pos.x, this.pos.z)
       const wet = this.swimming || this.swimW > 0.01
       if (!wet && Math.abs(gy - this.pos.y) < 0.25) this.pos.y = gy // the root stays on the slope with no lag (foot IK in skinned.ts then plants each foot)
       else this.pos.y += (gy - this.pos.y) * (1 - Math.exp(-dt * (wet ? 7 : 18)))
@@ -612,7 +636,7 @@ export class Controller {
       const sd = this.velDir
       let nx = x + Math.sin(sd) * this.speed * dt, nz = z + Math.cos(sd) * this.speed * dt
       if (alt < TREE_TOP) { const o = this.pushOut(nx, nz, 0.7); nx = o.x; nz = o.z }
-      const r = Math.hypot(nx, nz), edge = WORLD.walk + 20
+      const r = edgeR(nx, nz), edge = WORLD.edge + 18 // the rounded-square edge scales like a radius
       if (r > edge) { nx *= edge / r; nz *= edge / r }
       if (this.noFly?.(nx, nz)) { nx = x; nz = z; this.vx *= -0.3; this.vz *= -0.3 } // the mountain's airspace: turned back at its edge
       this.pos.x = nx; this.pos.z = nz
@@ -684,7 +708,7 @@ export class Controller {
       }
     } else if (this.seat) {
       sw.rootPos(this.seat.slot, hd, this.pos); this.tilt = sw.angle
-      if (mag > 0.5 && sw !== this.boat && sw !== this.car && sw !== this.bike) this.leaveSeat() // in the boat the stick rows, in the car or on the bike it drives
+      if (mag > 0.5 && sw !== this.boat && sw !== this.car && sw !== this.bike && !(sw as { drives?: boolean }).drives) this.leaveSeat() // in the boat the stick rows, in the car or on the bike it drives
     }
     if (this.emote) { this.emote.t += dt; if (this.emote.t >= this.emote.d) this.emote = null }
   }

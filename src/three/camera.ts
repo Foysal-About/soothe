@@ -12,7 +12,7 @@ export interface CamColliders { canopies: Sphere[]; trunks: Solid[] }
  * How far a boom from `o` along the unit direction `u` can reach, up to `d`, before it enters foliage, a trunk or the
  * ground (or water). The caller keeps a little margin.
  */
-export function boomReach(o: THREE.Vector3, u: THREE.Vector3, d: number, col: CamColliders) {
+export function boomReach(o: THREE.Vector3, u: THREE.Vector3, d: number, col: CamColliders, under = false) {
   let hit = d
   const near = (x: number, z: number, r: number) => (x - o.x) ** 2 + (z - o.z) ** 2 < (d + r + 1) ** 2
   for (const c of col.canopies) {
@@ -33,7 +33,7 @@ export function boomReach(o: THREE.Vector3, u: THREE.Vector3, d: number, col: Ca
   }
   for (let i = 1; i <= 10; i++) { // terrain along the boom
     const t = (d * i) / 10, px = o.x + u.x * t, pz = o.z + u.z * t
-    if (o.y + u.y * t < Math.max(height(px, pz), waterLevel(px, pz)) + 0.3) { hit = Math.min(hit, t - d / 10); break }
+    if (o.y + u.y * t < Math.max(height(px, pz), under ? -Infinity : waterLevel(px, pz)) + 0.3) { hit = Math.min(hit, t - d / 10); break }
   }
   return hit
 }
@@ -51,6 +51,8 @@ export class OrbitCamera {
   indoor = 0; private ik = 0
   /** a zoom of its own indoors (closer and lower limits), kept apart from the outdoor one */
   distIn = 2.4
+  /** diving: the boom may follow you under the water */
+  under = false
   /** true while the player is mid-jump: the view then rises only a little with them, so the screen doesn't bounce */
   jumping = false; private baseY = NaN
   /** 0..1: lying on your back, the camera at your eyes looking up at the sky (drag to look around) */
@@ -92,11 +94,11 @@ export class OrbitCamera {
     const d = (1 + 2.2 * e) * this.dist * (posture === 'lie' ? 0.8 : 1) * (cs > 1 ? 1.1 : 1) * (1 + 0.3 * fly) * (1 + 0.75 * this.boost) * (1 + (this.distIn / this.dist - 1) * this.ik)
     const o = this.o.copy(this.pivot).addScaledVector(right, -0.45 * cs * (1 - this.boost))
     const u = this.u.set(-Math.sin(yw) * cy, Math.sin(pp), -Math.cos(yw) * cy) // from the pivot back toward the camera
-    const want = Math.max(1.0 - 0.3 * this.ik, Math.min(d, boomReach(o, u, d, this.col) - 0.3))
+    const want = Math.max(1.0 - 0.3 * this.ik, Math.min(d, boomReach(o, u, d, this.col, this.under) - 0.3))
     if (this.cineSnap) { this.cineSnap = false; this.camD = want } // start the swoop out there, not by letting the boom out
     this.camD += (want - this.camD) * (1 - Math.exp(-dt * (want < this.camD ? (e > 0 ? 4 : 14) : 1.8)))
     const c = this.camera.position.copy(o).addScaledVector(u, this.camD)
-    const floor = Math.max(height(c.x, c.z), waterLevel(c.x, c.z)) + 0.45 // never dips under the water
+    const floor = Math.max(height(c.x, c.z), this.under ? -Infinity : waterLevel(c.x, c.z)) + 0.45 // never dips under the water (unless you dived)
     if (c.y < floor) c.y = floor
     const lx = this.pivot.x - right.x * 0.45 * cs * (1 - this.boost), ly = this.pivot.y + 0.1 + Math.max(0, -0.05 - this.camPitch) * 9, // looking further up tilts the view, the boom stays above the ground
        lz = this.pivot.z - right.z * 0.45 * cs * (1 - this.boost)

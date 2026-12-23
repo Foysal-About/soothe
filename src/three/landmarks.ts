@@ -1,5 +1,6 @@
 import { BASE_CAMP, FORD_TRAIL, inRidge, ridgeDeck } from './ridge'
-import { HILLS, LAKES, POND, RIVER, RIVER_LEVEL, RIVER_W, ROADS, FIELDS, addWalk, height, pathDist, roadDist, setPad, setRaised, slope, waterDepth, waterLevel } from './terrain'
+import { COVE, TARN, snowK } from './outer'
+import { HILLS, LAKES, POND, RIVER, RIVER_LEVEL, RIVER_W, ROADS, FIELDS, cropAt, railDist, addWalk, height, pathDist, roadDist, setPad, setRaised, slope, waterDepth, waterLevel } from './terrain'
 
 /** Hand-placed spots that must be identical on every device. They depend only on the analytic terrain. */
 function findSwingSpot() {
@@ -254,10 +255,20 @@ export const inKeepClearAll = (x: number, z: number) => inKeepClear(x, z) || SCE
 export const NO_GRASS: ((x: number, z: number) => boolean)[] = []
 export function noGrass(x: number, z: number) {
   if (NO_GRASS.some((f) => f(x, z))) return true
+  if (x * x + z * z > 290 * 290 && outerBare(x, z)) return true
   if (inRidge(x, z)) return slope(x, z) > 0.7 || ridgeDeck(x, z) !== null // no grass on the cliffs (the tops and the valley keep theirs)
   if ((x - GARDEN.x) ** 2 + (z - GARDEN.z) ** 2 < 13 * 13) { const { lx, lz } = gardenLocal(x, z); if (gardenKind(lx, lz)) return true }
   if ((x - COTTAGE.x) ** 2 + (z - COTTAGE.z) ** 2 < (6.4 * COTTAGE_K) ** 2) return true
   { const l = cottageLocal(x, z); if (l.lx > -9.4 && l.lx < 4 && l.lz > -12.7 && l.lz < 3.4 && (l.lx < 0 || l.lz < -2)) return true } // the annex and back wing
   for (const s of SCENIC) if ((x - s.x) ** 2 + (z - s.z) ** 2 < (s.kind === 'lookout' ? 4.2 : 3.2) ** 2) return true // the lookout deck and the picnic blanket // the house, its porch and the lawn round it are a clean carpet of ground
   return BENCHES.some((b) => (x - b.x) ** 2 + (z - b.z) ** 2 < 1.6 * 1.6)
+}
+
+/** the outer regions' bare ground: snow, the frozen tarn, the lagoon's sand, the crop fields (not the pasture) and the railway bed */
+function outerBare(x: number, z: number) {
+  if (railDist(x, z) < 3.2) return true
+  if (x > 120 && z < -120) { if (Math.hypot(x - TARN.x, z - TARN.z) < TARN.r * 1.25) return true; if (snowK(x, z, height(x, z)) > 0.35) return true }
+  if (x < -150 && z < -150 && Math.hypot(x - COVE.x, z - COVE.z) < 140 && height(x, z) < COVE.level + 3.6) return true
+  const c = cropAt(x, z); if (c && c.kind !== 5) return true
+  return false
 }

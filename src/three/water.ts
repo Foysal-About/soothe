@@ -17,8 +17,8 @@ export function buildWater(sun: THREE.Vector3, horizon: THREE.Color, zenith: THR
   }])
   uniforms.uRipples.value = ripples // merge() copies; keep the live array
   // PART 1 draws only the pond, PART 2 only the river: the two meshes overlap near the outlet, and drawing that water twice would darken it
-  const make = (part: number) => new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, fog: true, uniforms, defines: { PART: part },
+  const make = (part: number, sea = false) => new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, fog: true, uniforms, defines: sea ? { PART: part, SEA: 1 } : { PART: part },
     vertexShader: /* glsl */ `
       attribute float aDepth; attribute vec2 aFlow; varying vec3 vW; varying float vDepth; varying vec2 vFlow; uniform float uTime;
       #include <fog_pars_vertex>
@@ -79,6 +79,9 @@ export function buildWater(sun: THREE.Vector3, horizon: THREE.Color, zenith: THR
         float glint = pow(max(dot(R, normalize(uSun)), 0.0), 36.0) * step(0.93, fract(sin(dot(floor(q * 9.0 + g * 40.0), vec2(41.3, 289.1))) * 43758.5453)) * 1.4 * fine * (1.0 - uNight);
         float dm = smoothstep(0.0, 1.7, vDepth);
         vec3 body = mix(uShallow, uDeep, dm);
+        #ifdef SEA
+        body = mix(vec3(0.52, 0.93, 0.84), vec3(0.05, 0.52, 0.66), dm * 0.85); // a warm lagoon: turquoise over the sand, clear enough to see the reef
+        #endif
         vec3 col = mix(body, sky, fres) + uGlow * (spec + glint);
         // foam: a lace line at the very edge, bands rolling in over the shallows, streaks on fast water, rings round splashes
         float sn = soft(q), edge = smoothstep(0.09, 0.0, vDepth);
@@ -87,13 +90,17 @@ export function buildWater(sun: THREE.Vector3, horizon: THREE.Color, zenith: THR
         float streak = min(1.0, fl) * smoothstep(0.62, 0.92, sin(dot(q, across) * 5.0 + sn * 5.0) * 0.5 + 0.5) * (1.0 - smoothstep(0.15, 0.9, vDepth)) * 0.6;
         float foam = clamp(edge * 0.85 + bands * 0.5 + streak + ringFoam * 0.45, 0.0, 1.0) * (0.55 + 0.45 * sn);
         col = mix(col, vec3(0.97, 0.99, 1.0) * (0.55 + 0.45 * uLight), foam * 0.75) * uLight;
+        #ifdef SEA
+        gl_FragColor = vec4(col, max(smoothstep(0.0, 0.08, vDepth) * mix(0.42, 0.86, dm), foam * 0.85 * step(0.0, vDepth)));
+        #else
         gl_FragColor = vec4(col, max(smoothstep(0.0, 0.08, vDepth) * mix(0.68, 0.95, dm), foam * 0.85 * step(0.0, vDepth)));
+        #endif
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
         #include <fog_fragment>
       }`,
   })
-  const pondMat = make(1), riverMat = make(2), lakeMat = make(3) // PART 3: no cut at all (the lakes are their own bodies of water)
+  const pondMat = make(1), riverMat = make(2), lakeMat = make(3), seaMat = make(3, true) // PART 3: no cut at all (the lakes are their own bodies of water)
   void fogDensity
 
   const group = new THREE.Group()
@@ -109,7 +116,7 @@ export function buildWater(sun: THREE.Vector3, horizon: THREE.Color, zenith: THR
     const m = new THREE.Mesh(g, mat); m.frustumCulled = true; m.renderOrder = 2; group.add(m)
   }
   addGrid(POND.x, POND.z, POND.r * 1.55, 0.7)
-  for (const L of LAKES) addGrid(L.x, L.z, L.r * 2.4, 1.2, lakeMat, L.level)
+  for (const L of LAKES) addGrid(L.x, L.z, L.r * 2.4, L.r > 40 ? 1.6 : 1.2, L.sea ? seaMat : lakeMat, L.level)
   // river: one ribbon across the channel, so no water is drawn twice
   {
     const across = 2 * RIVER_W * 1.3, n = Math.ceil(across / 0.5) + 1, pos: number[] = [], dep: number[] = [], idx: number[] = [], flow: number[] = []

@@ -16,6 +16,7 @@ interface Look {
 const LOOKS: Record<SkyKind, Look> = {
   day: { horizon: '#e9f0e2', mid: '#9fd3f2', zenith: '#4d9be0', fog: '#d6e6ee', fogK: 1, sun: '#ffe1b0', sunI: 2.3, dir: [-0.55, 0.42, 0.62], glow: '#ffcc80', band: '#000000', hemiSky: '#cfe6ff', hemiGround: '#86a85a', hemiI: 1.7, grass: [1.04, 1, 0.9], tone: '#ffffff', stars: 0, water: 1, exp: 1 },
   sunset: { horizon: '#ffb673', mid: '#f0788f', zenith: '#3c4696', fog: '#f4b394', fogK: 1.1, sun: '#ff8a4a', sunI: 2.3, dir: [-0.55, 0.33, 0.62], glow: '#ff8440', band: '#ff5a38', hemiSky: '#ffc2b0', hemiGround: '#8a5f4c', hemiI: 1.1, grass: [1.02, 0.74, 0.6], tone: '#ffc4b0', stars: 0, water: 0.9, exp: 1.04 },
+  sunrise: { horizon: '#ffd2a1', mid: '#f6b3b8', zenith: '#7fa6d6', fog: '#f3d3c0', fogK: 1.25, sun: '#ffc27a', sunI: 2.0, dir: [-0.55, 0.26, 0.62], glow: '#ffcf8a', band: '#ff9f7a', hemiSky: '#ffe0cc', hemiGround: '#7d7a5c', hemiI: 1.15, grass: [0.98, 0.86, 0.78], tone: '#ffd9c4', stars: 0.15, water: 0.85, exp: 1.06 },
   night: { horizon: '#1d2a4a', mid: '#131d3c', zenith: '#050a1c', fog: '#18223e', fogK: 1.2, sun: '#a9bcff', sunI: 0.7, dir: [-0.4, 0.5, 0.6], glow: '#cfdcff', band: '#1a2a5c', hemiSky: '#5568a8', hemiGround: '#243044', hemiI: 0.75, grass: [0.34, 0.44, 0.6], tone: '#3b4a78', stars: 1, water: 0.5, exp: 1.22 },
 }
 const FLASH = new THREE.Color('#dfe6ff')

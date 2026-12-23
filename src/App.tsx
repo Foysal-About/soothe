@@ -2,8 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Game } from './three/game'
 import { AimPad } from './ui/AimPad'
 import { Joystick } from './ui/Joystick'
+import { HuntHud } from './ui/Hunt'
 import { FlightPad } from './ui/FlightPad'
 import { DrivePad } from './ui/DrivePad'
+import type { VehView } from './three/outerworld'
 import { Home } from './ui/Home'
 import { Login, Splash, UsernameSetup, type Panel } from './ui/Onboarding'
 import { AboutPanel, LeaveConfirm, PauseMenu, SettingsPanel } from './ui/Panels'
@@ -77,13 +79,15 @@ export default function App() {
   const [sw, setSw] = useState({ near: false, on: false, pal: false }) // contextual swing menu
   const [bt, setBt] = useState({ near: false, on: false, pal: false, rowing: false }) // contextual boat menu
   const [bk, setBk] = useState({ near: false, on: false, front: false, pal: false }) // the tandem
+  const [vh, setVh] = useState<VehView>({ near: null, on: null }) // the helicopter, jeep, tractor, motorboat, train, balloon
   const [cr, setCr] = useState({ near: false, on: false, drv: false, pal: false, kmh: 0, lights: false }) // contextual car menu
   const [bn, setBn] = useState({ i: -1, on: false, pal: false, bed: false }) // contextual bench menu
   const [flying, setFlying] = useState(false)
+  const [swim, setSwim] = useState(false) // swimming: the touch pads dive and surface
   const [night, setNight] = useState(false) // Nightfall is running
   const [nfStart, setNfStart] = useState(false)
   const [chained, setChained] = useState(false)
-  const [av, setAv] = useState<ActView | null>(null); const [actOpen, setActOpen] = useState(false); const fs = useFullscreen()
+  const [av, setAv] = useState<ActView | null>(null); const [actOpen, setActOpen] = useState(false); const [huntOpen, setHuntOpen] = useState(false); const fs = useFullscreen()
   const [pup, setPup] = useState({ near: false, fire: false, busy: false, follow: false, hold: false, house: false, inside: false, brew: false, cook: false }) // Paapie, the hearth and the house
   const [panel, setPanel] = useState<Panel | 'pause' | 'leave' | 'journal' | null>(null)
   const [myChar, setMyChar] = useState<CharId | null>(() => savedChar()) // the body I chose; null = my role's own
@@ -111,6 +115,7 @@ export default function App() {
       setCr((o) => (o.near === k.near && o.on === k.on && o.drv === k.drv && o.pal === k.pal && o.kmh === k.kmh && o.lights === k.lights ? o : k))
       const y = { near: g.bikeNear(), on: g.ctl.onBike, front: g.pedaling, pal: !!g.mp?.remote?.bikeSeat }
       setBk((o) => (o.near === y.near && o.on === y.on && o.front === y.front && o.pal === y.pal ? o : y))
+      { const v = g.travel.away ? { near: null, on: null } : g.outer.view(), j = JSON.stringify(v); setVh((o) => (JSON.stringify(o) === j ? o : v)) }
       { const v = g.adventure.view(), j = JSON.stringify(v); setAdv((o) => (o && JSON.stringify(o) === j ? o : v.inRegion && !g.travel.away ? v : null)); setHand(v.inRegion ? null : v.hand); setDrag(v.drag) } // off the mountain the hand chip sits under the partner pill
       { const v = g.hollow.view(g.ctl.pos, g.mp?.remote ? g.mp.name : null), j = JSON.stringify(v); setHol((o) => (o && JSON.stringify(o) === j ? o : v.inRegion && !g.horror.on && !g.travel.away ? v : null)) }
       { const v = g.travel.view(), j = JSON.stringify(v); setTv((o) => (o && JSON.stringify(o) === j ? o : v)) }
@@ -118,7 +123,7 @@ export default function App() {
       const ci = g.benchNear(), c = { i: ci, on: g.ctl.onBench, pal: ci >= 0 && g.partnerOnBench(ci), bed: ci >= 0 && g.benches[ci].spot.kind === 'kbed' }
       setBn((o) => (o.i === c.i && o.on === c.on && o.pal === c.pal && o.bed === c.bed ? o : c))
       if (g.acts) { const v = { ...g.actView(), folk: g.villagerNear() }, j = JSON.stringify(v); setAv((o) => (o && JSON.stringify(o) === j ? o : v)) }
-      setFlying(g.ctl.flying && g.ctl.flyPhase !== 'landing')
+      setFlying(g.ctl.flying && g.ctl.flyPhase !== 'landing'); setSwim(g.ctl.swimming)
       setChained(g.tether.on)
       const u = { near: g.pupNear(), fire: g.fireNear(), busy: g.paapie.fetching, follow: g.paapie.following, hold: g.holdingBall, house: g.houseNear(), inside: g.inHouse && !g.ctl.flying, brew: g.brewing, cook: g.cookBusy }
       setPup((o) => (o.near === u.near && o.fire === u.fire && o.busy === u.busy && o.follow === u.follow && o.hold === u.hold && o.house === u.house && o.inside === u.inside && o.brew === u.brew && o.cook === u.cook ? o : u))
@@ -314,6 +319,7 @@ export default function App() {
         <button className="chip" onClick={act(() => game.current?.toMountain())} aria-label="Lumen Ridge" title="Lumen Ridge"><Icon n="ridge" /><span className="lbl">Lumen Ridge</span></button>
         <button className="chip" onClick={act(() => game.current?.toHollow())} aria-label="Emerald Hollow" title="Emerald Hollow"><Icon n="leaf" /><span className="lbl">Emerald Hollow</span></button>
         {coupled && <button className="chip" aria-pressed={together} aria-expanded={together} aria-label="Together" onClick={() => setTogether(!together)}><Icon n="users" /><span className="lbl">Together</span></button>}
+        {!away && <button className="chip" aria-pressed={huntOpen} aria-label="Treasure hunt" title="Treasure hunt" onClick={() => setHuntOpen(!huntOpen)}><Icon n="map" /><span className="lbl">Treasure hunt</span></button>}
         {!away && <button className="chip" aria-pressed={actOpen} aria-label="Activities" title="Activities" onClick={() => setActOpen(!actOpen)}><Icon n="fire" /><span className="lbl">Activities</span></button>}
         <button className="chip" aria-label="Just watch" title="Just watch" onClick={() => { game.current?.ctl.cancel(); setQuiet(true); setMsg(null) }}><Icon n="eye" /><span className="lbl">Just watch</span></button>
       </nav>
@@ -321,7 +327,9 @@ export default function App() {
       <div className={`transition-opacity duration-700 ${ui ? 'opacity-100' : 'pointer-events-none opacity-0'}`}>
         <Joystick onMove={(x, y) => { if (game.current) { game.current.input.stick.x = x; game.current.input.stick.y = y } }} />
         {cr.on && cr.drv && <DrivePad kmh={cr.kmh} lights={cr.lights} onBrake={(v) => { if (game.current) game.current.input.lift = v }} onHorn={() => game.current?.horn()} onLights={() => game.current?.toggleLights()} />}
-        {!cr.on && <FlightPad flying={flying} onToggle={() => game.current?.toggleFlight()} onLift={(v) => { if (game.current) game.current.input.lift = v }} onJump={pup.hold ? undefined : () => game.current?.jump()} />}
+        {!cr.on && !vh.on && swim && <FlightPad flying altOnly onToggle={() => {}} onLift={(v) => { if (game.current) game.current.input.lift = v }} />}
+        {!cr.on && !vh.on && !swim && <FlightPad flying={flying} onToggle={() => game.current?.toggleFlight()} onLift={(v) => { if (game.current) game.current.input.lift = v }} onJump={pup.hold ? undefined : () => game.current?.jump()} />}
+        {vh.on?.driver && vh.on.kind === 1 && <FlightPad flying altOnly onToggle={() => {}} onLift={(v) => { if (game.current) game.current.input.lift = v }} />}
       </div>
 
       {coupled && ui && (
@@ -357,7 +365,19 @@ export default function App() {
         </div>
       )}
 
-      {ui && !sw.near && !sw.on && !bt.near && !bt.on && !cr.on && (bk.near || bk.on) && (
+      {ui && (vh.near || vh.on) && !cr.on && !bk.on && (
+        <div className="absolute left-1/2 top-[24%] flex -translate-x-1/2 flex-col items-center gap-2" role="group" aria-label={vh.on?.name ?? vh.near?.name}>
+          {vh.on ? <>
+            <div className="flex gap-2">
+              <button className="chip" disabled={!vh.on.canLeave} onClick={() => game.current?.outer.leave()}>{vh.on.kind === 1 ? 'Climb out' : vh.on.kind === 8 ? 'Step off' : 'Get out'}</button>
+              {vh.on.kind === 1 && <button className="chip" aria-pressed={vh.on.cockpit} onClick={() => game.current?.outer.toggleCockpit()}>{vh.on.cockpit ? 'Outside view' : 'Cockpit view'}</button>}
+            </div>
+            <span className="rounded-full bg-cream/90 px-3 py-1 text-center text-xs font-semibold text-moss">{vh.on.hint}{vh.on.driver && vh.on.speed > 0 ? ` · ${vh.on.speed} km/h` : ''}</span>
+          </> : <button className="chip" disabled={!!vh.near!.note} onClick={act(() => game.current?.outer.board())}>{vh.near!.note || (vh.near!.pal ? `Join ${sit} in the ${vh.near!.name.toLowerCase()}` : vh.near!.driver ? `Take the ${vh.near!.name.toLowerCase()}` : `Ride the ${vh.near!.name.toLowerCase()}`)}</button>}
+        </div>
+      )}
+
+      {ui && !vh.near && !vh.on && !sw.near && !sw.on && !bt.near && !bt.on && !cr.on && (bk.near || bk.on) && (
         <div className="absolute left-1/2 top-[24%] flex -translate-x-1/2 flex-col items-center gap-2" role="group" aria-label="Tandem bicycle">
           {bk.on ? <>
             <div className="flex gap-2">
@@ -421,6 +441,7 @@ export default function App() {
         </div>
       )}
 
+      {ui && started && !away && game.current && <HuntHud game={game.current} open={huntOpen} onClose={() => setHuntOpen(false)} />}
       {ui && actOpen && av && game.current && <ActivityMenu v={av} g={game.current} pupNear={pup.near} folk={av.folk} inside={av.inside} onClose={() => setActOpen(false)} />}
       {ui && av && av.fish !== 'idle' && !actOpen && <div className="absolute left-1/2 top-[24%] -translate-x-1/2"><button className="chip" onClick={() => game.current?.fish()}>{av.fish === 'bite' ? '🎣 Reel in now!' : '🎣 Reel in'}</button></div>}
       {ui && av && av.fire && av.fireNear && !actOpen && <div className="absolute bottom-[34%] left-1/2 -translate-x-1/2"><button className="chip" disabled={av.toasting} onClick={() => game.current?.toast()}>🍡 {av.toasting ? 'Toasting…' : 'Toast a marshmallow'}</button></div>}

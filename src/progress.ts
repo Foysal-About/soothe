@@ -1,6 +1,7 @@
 // Lightweight progression, saved in localStorage only: collectibles, fish, garden, memories. No currency, no timers.
 import { useSyncExternalStore } from 'react'
 import { REALMS } from './three/realms'
+import { REGION_DEFS } from './three/regions/defs'
 
 export interface Plant { x: number; z: number; kind: number; water: number } // water: 0..3 watering stages
 /** a journal entry: written by hand, or kept automatically for a shared moment (`img`: a small JPEG thumbnail of a photo) */
@@ -12,8 +13,10 @@ export interface Progress {
   places: string[] // named places visited
   finds: string[] // discoveries in the destinations, `realm:spot`
   home: number // cottage light tone 0..3
+  souvenirs: string[] // keys from SOUVENIRS (hunt.ts), one per finished daily treasure hunt
+  hunt: { day: number; stage: number } // today's treasure hunt, so a reload keeps your place
 }
-export const EMPTY: Progress = { found: [], fish: {}, plants: [], notes: [], count: { marshmallow: 0, tea: 0, fire: 0, photo: 0, pup: 0, talk: 0, bloom: 0, rainbow: 0, befriend: 0 }, seen: [], places: [], finds: [], home: 0 }
+export const EMPTY: Progress = { found: [], fish: {}, plants: [], notes: [], count: { marshmallow: 0, tea: 0, fire: 0, photo: 0, pup: 0, talk: 0, bloom: 0, rainbow: 0, befriend: 0 }, seen: [], places: [], finds: [], home: 0, souvenirs: [], hunt: { day: 0, stage: 0 } }
 const KEY = 'soothe-progress'
 const num = (v: unknown, d = 0) => (typeof v === 'number' && isFinite(v) ? v : d)
 
@@ -34,6 +37,8 @@ export function cleanProgress(raw: unknown): Progress {
     places: [...new Set(arr(o.places).filter((s): s is string => typeof s === 'string').map((s) => s.slice(0, 30)))].slice(0, 80),
     finds: [...new Set(arr(o.finds).filter((s): s is string => typeof s === 'string' && /^[a-z]+:[a-z0-9-]+$/i.test(s)).map((s) => s.slice(0, 48)))].slice(0, 300),
     home: Math.max(0, Math.min(3, Math.floor(num(o.home)))),
+    souvenirs: [...new Set(arr(o.souvenirs).filter((s): s is string => typeof s === 'string' && /^[a-z]{2,16}$/.test(s)))].slice(0, 40),
+    hunt: { day: Math.max(0, Math.floor(num((o.hunt as Record<string, unknown> | undefined)?.day))), stage: Math.max(0, Math.min(5, Math.floor(num((o.hunt as Record<string, unknown> | undefined)?.stage)))) },
   }
 }
 
@@ -64,12 +69,13 @@ export function update(f: (p: Progress) => Progress) {
 export const useProgress = () => useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f) } }, getProgress)
 
 export const SPECIES = ['rabbit', 'deer', 'duck']
-export const FISH_TOTAL = 9, COLLECT_TOTAL = 24
+export const FISH_TOTAL = 9, COLLECT_TOTAL = 24 // the old waters' fish (the badge); the lagoon's three have their own
 export interface Badge { id: string; name: string; hint: string; done: (p: Progress) => boolean }
 const fishKinds = (p: Progress) => Object.keys(p.fish).length
 export const BADGES: Badge[] = [
   { id: 'first-fish', name: 'First catch', hint: 'Catch a fish.', done: (p) => fishKinds(p) >= 1 },
   { id: 'angler', name: 'Patient angler', hint: 'Catch 5 kinds of fish.', done: (p) => fishKinds(p) >= 5 },
+  { id: 'sea-fish', name: 'Reef keeper', hint: 'Catch the three fish of the Palm Cove lagoon.', done: (p) => ['Blue tang', 'Sunset wrasse', 'Pearl angelfish'].every((n) => p.fish[n]) },
   { id: 'all-fish', name: 'The whole pond', hint: `Catch all ${FISH_TOTAL} kinds.`, done: (p) => fishKinds(p) >= FISH_TOTAL },
   { id: 'star-6', name: 'Sharp eyes', hint: 'Find 6 star shells.', done: (p) => p.found.length >= 6 },
   { id: 'star-all', name: 'Shell collector', hint: `Find all ${COLLECT_TOTAL} star shells.`, done: (p) => p.found.length >= COLLECT_TOTAL },
@@ -86,10 +92,15 @@ export const BADGES: Badge[] = [
   { id: 'pup', name: 'Good friend', hint: 'Treat or brush Paapie 5 times.', done: (p) => p.count.pup >= 5 },
   { id: 'travel', name: 'Wanderers', hint: 'Visit every destination.', done: (p) => REALMS.every((r) => p.places.includes(r.name)) },
   { id: 'find-10', name: 'Curious', hint: 'Make 10 discoveries.', done: (p) => p.finds.length >= 10 },
+  { id: 'far-corners', name: 'Far corners', hint: 'Make every discovery in Hayfield, Long Mere, Frostcrown and Palm Cove.', done: (p) => REGION_DEFS.every((r) => r.spots.every((s) => s.kind !== 'find' || p.finds.includes(`${r.key}:${s.key}`))) },
+  { id: 'grand-tour', name: 'Grand tour', hint: 'Take in the view from each region\'s best seat: Hayfield, Long Mere, Frostcrown and Palm Cove.', done: (p) => ['farm', 'mere', 'frost', 'cove'].every((k) => p.finds.includes(`tour:${k}`)) },
+  { id: 'four-corners', name: 'Four corners', hint: 'Visit Hayfield, Long Mere, Frostcrown and Palm Cove.', done: (p) => ['Hayfield', 'Long Mere', 'Frostcrown', 'Palm Cove'].every((n) => p.places.includes(n)) },
   { id: 'find-all', name: 'Seen it all', hint: 'Make every discovery in every destination.', done: (p) => REALMS.every((r) => r.spots.every((s) => s.kind !== 'find' || p.finds.includes(`${r.key}:${s.key}`))) },
   { id: 'starbloom', name: 'Starbloom', hint: 'Find a rare starbloom while it is open.', done: (p) => p.count.bloom >= 1 },
   { id: 'starbloom-5', name: 'Bloom chaser', hint: 'Find 5 starblooms.', done: (p) => p.count.bloom >= 5 },
   { id: 'rainbow', name: 'After the rain', hint: 'See a rainbow.', done: (p) => p.count.rainbow >= 1 },
   { id: 'gentle', name: 'Gentle friend', hint: 'Keep low and still until a deer or rabbit comes to you.', done: (p) => p.count.befriend >= 1 },
+  { id: 'treasure', name: 'Treasure hunters', hint: 'Finish a daily treasure hunt.', done: (p) => p.souvenirs.length >= 1 },
+  { id: 'souvenir-7', name: 'Cabinet of wonders', hint: 'Collect 7 different souvenirs.', done: (p) => p.souvenirs.length >= 7 },
   { id: 'note', name: 'Dear diary', hint: 'Write a memory.', done: (p) => p.notes.length >= 1 },
 ]

@@ -66,3 +66,12 @@ test('the destination is a small whole number and optional', () => {
   expect(cleanState(base)?.rg).toBeUndefined()
   expect(cleanEvent({ t: 'e', n: 'ruse', d: { x: 4, z: 2 } })?.n).toBe('ruse')
 })
+
+describe('vehicle fields', () => {
+  test('seat and pose survive, clamped', () => {
+    const s = cleanState({ ...ok, vk: 1, vs: 2, vq: 1, vx: 999, vy: 500, vz: -12, vw: 0.5, vv: 99, vp: 3, vr: -3, va: 1 })!
+    expect(s.vk).toBe(1); expect(s.vs).toBe(2); expect(s.vx).toBe(460); expect(s.vy).toBe(200); expect(s.vv).toBe(40); expect(s.vp).toBe(1.5); expect(s.vr).toBe(-1.5)
+  })
+  test('junk is dropped', () => { const s = cleanState({ ...ok, vk: 'x', vq: 2 })!; expect(s.vk).toBeUndefined(); expect(s.vq).toBeUndefined() })
+  test('new events pass', () => expect(cleanEvent({ n: 'rotor', d: { x: 1 } })?.n).toBe('rotor'))
+})

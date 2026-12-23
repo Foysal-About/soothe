@@ -4,7 +4,7 @@ import { sound } from '../audio/sound'
 import type { NetState } from '../net/state'
 import type { Ball } from './ball'
 import { COTTAGE, COTTAGE_K, cottageLocal, cottageWorld, inCottage } from './landmarks'
-import { WORLD, height, slope, waterDepth } from './terrain'
+import { WORLD, edgeR, height, slope, waterDepth } from './terrain'
 import type { Solid } from './vegetation'
 
 const clamp = THREE.MathUtils.clamp
@@ -161,7 +161,7 @@ export class Paapie {
 
   /* ---------------------------------------------------------------- the brain ---------------------------------------------------------------- */
   private valid(x: number, z: number) {
-    if (Math.hypot(x, z) > WORLD.walk - 8) return false
+    if (edgeR(x, z) > WORLD.edge - 8) return false
     if (waterDepth(x, z) > 0.12 || slope(x, z) > 0.5) return false
     const l = cottageLocal(x, z); if (l.lx > -9.4 && l.lx < 4 && l.lz > -12.7 && l.lz < 3.4 && (l.lx < -2 || l.lz < -2)) return false // the annex and back wing
     return Math.hypot(x - COTTAGE.x, z - COTTAGE.z) / COTTAGE_K >= 5.4 // the house is for following into
@@ -358,7 +358,7 @@ export class Paapie {
       const step = this.speed * dt
       let nx = this.pos.x + Math.sin(this.yaw) * step, nz = this.pos.z + Math.cos(this.yaw) * step
       for (const s of this.solids) { const dx = nx - s.x, dz = nz - s.z, m = s.r + 0.24; if (dx * dx + dz * dz < m * m) { const d = Math.hypot(dx, dz) || 0.001; nx = s.x + (dx / d) * m; nz = s.z + (dz / d) * m } }
-      if (waterDepth(nx, nz) < 0.2 && Math.hypot(nx, nz) < WORLD.walk && Math.abs(height(nx, nz) - this.pos.y) < Math.max(step, 0.01) * 1.2) { this.pos.x = nx; this.pos.z = nz } else this.speed = 0
+      if (waterDepth(nx, nz) < 0.2 && edgeR(nx, nz) < WORLD.edge && Math.abs(height(nx, nz) - this.pos.y) < Math.max(step, 0.01) * 1.2) { this.pos.x = nx; this.pos.z = nz } else this.speed = 0
     }
     // stuck (a hedge, a fence line, the far side of the water)? count it, so the brain can give up on the goal
     if (goal && want > 0.5) {

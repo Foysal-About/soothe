@@ -8,7 +8,7 @@ const Wing = () => (
 )
 
 /** The wing button beside the stick, and on the other side a jump button on foot or (while flying) hold-to-climb / hold-to-descend pads. */
-export function FlightPad({ flying, onToggle, onLift, onJump }: { flying: boolean; onToggle: () => void; onLift: (v: number) => void; onJump?: () => void }) {
+export function FlightPad({ flying, onToggle, onLift, onJump, altOnly }: { flying: boolean; onToggle: () => void; onLift: (v: number) => void; onJump?: () => void; /** only the climb/descend pads (the helicopter) */ altOnly?: boolean }) {
   const held = useRef<number | null>(null)
   const hold = (v: number) => ({
     onPointerDown: (e: React.PointerEvent) => { e.currentTarget.setPointerCapture(e.pointerId); held.current = e.pointerId; onLift(v) },
@@ -19,10 +19,10 @@ export function FlightPad({ flying, onToggle, onLift, onJump }: { flying: boolea
   })
   return (
     <>
-      <button
+      {!altOnly && <button
         onClick={onToggle} aria-pressed={flying} aria-label={flying ? 'Land' : 'Take flight (F)'} title={flying ? 'Land (F)' : 'Fly (F)'}
         className={`fly-btn absolute bottom-[max(1.1rem,env(safe-area-inset-bottom))] left-[calc(1rem+132px)] grid h-12 w-12 touch-none place-items-center rounded-full shadow-[0_8px_22px_-10px_rgba(47,74,54,.5)] transition-colors sm:left-[calc(2rem+148px)] sm:h-14 sm:w-14 ${flying ? 'bg-moss text-cream' : 'bg-cream/85 text-moss'}`}
-      ><Wing /></button>
+      ><Wing /></button>}
       {!flying && onJump && (
         <button
           className="fly-btn absolute bottom-[max(1.1rem,env(safe-area-inset-bottom))] right-4 grid h-14 w-14 touch-none select-none place-items-center rounded-full bg-cream/60 text-moss shadow-[0_8px_22px_-10px_rgba(47,74,54,.5)] backdrop-blur-sm active:bg-moss active:text-cream sm:right-8 [@media(max-height:500px)]:h-12 [@media(max-height:500px)]:w-12"

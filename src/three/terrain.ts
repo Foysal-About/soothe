@@ -1,9 +1,13 @@
 import * as THREE from 'three'
 import { fbm, mix, smoothstep } from './noise'
 import { RB, inRidge, ridgeCarve, ridgeDeck, ridgeFlat, ridgeRise, ridgeWater } from './ridge'
+import { ALPENROSE, COVE, EDGE, FARMSTEAD, MERE, MOUNTAIN_ROAD_PTS, OBSERVATORY, RAIL_PTS, RIM, STATIONS, TARN, edgeR, outerIsland, outerShape, snowK, FARM, FROST } from './outer'
+export { EDGE, edgeR, beyondEdge, STATIONS } from './outer'
 
-/** Everything the world needs to know about the shape of the land. All distances in metres. */
-export const WORLD = { size: 900, walk: 300 }
+/** Everything the world needs to know about the shape of the land. All distances in metres.
+ *  `walk` is the old circle (placement searches still use it, so nothing old moves); the walkable edge is now the
+ *  rounded square `edge` (see outer.ts and `beyondEdge`). */
+export const WORLD = { size: 900, walk: 300, edge: EDGE }
 /** the original meadow: its layout (trees, landmarks, the river table) is kept exactly as it was before the world grew */
 export const CORE = 138
 export const POND = { x: 48, z: -34, r: 15 }
@@ -57,19 +61,27 @@ function distToPoly(poly: P2[], x: number, z: number) {
 export const pathDist = (x: number, z: number) => Math.min(...PATHS.map((p) => distToPoly(p, x, z)))
 
 /** the land before water is carved out; `ring` is how far out the mountain wall begins */
-function hLand(x: number, z: number, hills: number, m0: number, m1: number) {
-  const r = Math.hypot(x, z)
+function hLand(x: number, z: number, hills: number, m0: number, m1: number, square = false) {
+  const r = Math.hypot(x, z), e = square ? edgeR(x, z) : r
   let h = (fbm(x * 0.008 + 10, z * 0.008 + 10, 3) - 0.45) * 14 + (fbm(x * 0.03, z * 0.03, 2) - 0.5) * 1.6
   for (let i = 0; i < hills; i++) { const b = HILLS[i]; const d = Math.hypot(x - b.x, z - b.z) / b.r; h += b.h * Math.exp(-d * d * 1.2) }
   h *= smoothstep(0, 28, r)
-  const m = smoothstep(m0, m1, r)
+  const m = smoothstep(m0, m1, e)
   const ridge = 1 - Math.abs(2 * fbm(x * 0.012 + 3, z * 0.012 + 3, 4) - 1)
   return h + m * (18 + ridge * 44) + m * m * 40
 }
 /** how the meadow looked before the expansion: only the river's level table is computed from it, so the boat route never moves */
 const hLegacy = (x: number, z: number) => hLand(x, z, OLD_HILLS, 150, 235)
-/** the world as it is now: the old meadow, open countryside beyond it, mountains only at the far rim */
-const hBase = (x: number, z: number) => hLand(x, z, HILLS.length, 330, 420)
+/** the world as it is now: the old meadow, open countryside beyond it, the new regions in the corners, mountains only at the far rim */
+const hShaped = (x: number, z: number) => outerShape(x, z, hLand(x, z, HILLS.length, RIM.m0, RIM.m1, true))
+/** level pads eased into the outer land (the observatory shoulder, Alpenrose, the farmstead, the frozen tarn, the stations) */
+const FLATS: { x: number; z: number; r: number; blend: number; y: number }[] = []
+function addFlat(x: number, z: number, r: number, blend: number, y = hShaped(x, z)) { FLATS.push({ x, z, r, blend, y }); return y }
+function hBase(x: number, z: number) {
+  let h = hShaped(x, z)
+  for (const f of FLATS) { const d = Math.hypot(x - f.x, z - f.z); if (d < f.r + f.blend) h = d <= f.r ? f.y : mix(f.y, h, smoothstep(f.r, f.r + f.blend, d)) }
+  return h
+}
 
 const POND_LEVEL = hLegacy(POND.x, POND.z) - 0.35
 
@@ -88,8 +100,9 @@ function hNoStream(x: number, z: number) {
   for (const L of LAKES) { // the two big lakes of the countryside: the same shape of basin, a little wider
     if ((x - L.x) ** 2 + (z - L.z) ** 2 > (L.r * 2.8) ** 2) continue
     const lt = lakeT(L, x, z)
-    const lf = h + (L.level + 0.35 - h) * (1 - smoothstep(1, 2.1, lt)) * 0.85
-    const lb = L.level + 0.35 - 2.4 * (1 - smoothstep(0.25, 1.25, lt))
+    let lf = h + (L.level + 0.35 - h) * (1 - smoothstep(1, 2.1, lt)) * 0.85
+    if (L.tight && lt > 1.0) lf = Math.max(lf, L.level + 0.3 - 0.3 * smoothstep(1.7, 2.5, lt) - 2.5 * smoothstep(2.2, 2.8, lt)) // a dry bank: low ground beyond the shore never fills
+    const lb = L.level + 0.35 - (L.depth ?? 2.4) * (1 - smoothstep(0.25, 1.25, lt))
     h = mix(lf, lb, 1 - smoothstep(0.9, 1.5, lt))
   }
   return h
@@ -122,7 +135,7 @@ for (let i = 0; i < RIVER.length - 1; i++) {
 export const RIVER_S = RS, RIVER_LEVEL = RL
 
 /** the countryside's lakes. West: the river runs into it, so it holds the river's final level. East: a quiet mountain lake. */
-export interface Lake { x: number; z: number; r: number; ph: number; level: number; name: string }
+export interface Lake { x: number; z: number; r: number; ph: number; level: number; name: string; /** basin depth below the shore flat (default 2.4) */ depth?: number; /** a warm sea lagoon (turquoise water) */ sea?: boolean; /** water only inside its own basin, never in low ground beyond the shore (the new lakes near the edge) */ tight?: boolean }
 const lakeT = (L: Lake, x: number, z: number) => { const a = Math.atan2(z - L.z, x - L.x); return Math.hypot(x - L.x, z - L.z) / (L.r * (1 + 0.16 * Math.sin(3 * a + L.ph) + 0.1 * Math.sin(5 * a + L.ph * 1.7 + 2))) }
 export const LAKES: Lake[] = [
   { x: -163, z: -138, r: 30, ph: 0.7, level: RL[RL.length - 1], name: 'Willow Lake' },
@@ -158,6 +171,27 @@ const PAD = { x: 0, z: 0, y: 0, r: 0, blend: 0 }
 export function setPad(x: number, z: number, y: number, r: number, blend: number) { PAD.x = x; PAD.z = z; PAD.y = y; PAD.r = r; PAD.blend = blend }
 import { REALM } from './realmLand'
 export { REALM }
+/** lines cut level into the outer land: the railway bed and the upper mountain road (registered at the end of this module) */
+interface Grade { pts: P2[]; y: number[]; w: number; blend: number; grid: Map<number, number[]>; inner: number }
+const GRADES: Grade[] = []
+function gradeNear(g: Grade, x: number, z: number) {
+  const l = g.grid.get(Math.floor(x / 16) * 4096 + Math.floor(z / 16)); if (!l) return null
+  let best = 1e9, y = 0
+  for (const i of l) {
+    const [ax, az] = g.pts[i], [bx, bz] = g.pts[i + 1], dx = bx - ax, dz = bz - az
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1))), d = Math.hypot(x - (ax + dx * t), z - (az + dz * t))
+    if (d < best) { best = d; y = g.y[i] + (g.y[i + 1] - g.y[i]) * t }
+  }
+  return { d: best, y }
+}
+function graded(x: number, z: number, h: number) {
+  for (const g of GRADES) {
+    const n = gradeNear(g, x, z); if (!n || n.d > g.w + g.blend) continue
+    const k = (1 - smoothstep(g.w, g.w + g.blend, n.d)) * smoothstep(g.inner, g.inner + 25, Math.hypot(x, z))
+    h = mix(h, n.y, k)
+  }
+  return h
+}
 /** the ground itself, without any bridge deck over it (what the terrain mesh is built from) */
 export function landHeight(x: number, z: number) {
   if (REALM.land) return REALM.land.height(x, z)
@@ -166,7 +200,8 @@ export function landHeight(x: number, z: number) {
     const k = ridgeFlat(x, z); if (k > 0) h = mix(h, RB, k)
     h = ridgeCarve(x, z, Math.max(h, ridgeRise(x, z)))
   }
-  h = islandRise(x, z, h)
+  if (GRADES.length && (x * x + z * z > 280 * 280)) h = graded(x, z, h) // the railway bed and the mountain road, cut level into the outer hills
+  h = outerIsland(x, z, islandRise(x, z, h))
   if (!PAD.r) return h
   const d = Math.hypot(x - PAD.x, z - PAD.z); if (d >= PAD.r + PAD.blend) return h
   return d <= PAD.r ? PAD.y : mix(PAD.y, h, smoothstep(PAD.r, PAD.r + PAD.blend, d))
@@ -180,11 +215,19 @@ function raisedAt(x: number, z: number, base: number) {
   const d = Math.hypot(Math.max(Math.abs(r) - RAISED.hw, 0), Math.max(Math.abs(f) - RAISED.hl, 0)); if (d >= RAISED.m) return -Infinity
   return base + (RAISED.y - base) * (1 - d / RAISED.m)
 }
+/** flat walkable boards over water or air (jetties, the pier, the treehouse floor): a rectangle `hl` long (along yaw) and `hw` wide, top at y */
+const DECKS: { x: number; z: number; s: number; c: number; hl: number; hw: number; y: number }[] = []
+export function addDeck(x: number, z: number, yaw: number, hl: number, hw: number, y: number) { DECKS.push({ x, z, s: Math.sin(yaw), c: Math.cos(yaw), hl, hw, y }) }
+function boardAt(x: number, z: number) {
+  let y = -Infinity
+  for (const d of DECKS) { const dx = x - d.x, dz = z - d.z; if (Math.abs(dx * d.s + dz * d.c) <= d.hl && Math.abs(dx * d.c - dz * d.s) <= d.hw && d.y > y) y = d.y }
+  return y
+}
 /** where you can stand: the ground, or a bridge deck over it */
 export function height(x: number, z: number) {
   if (REALM.land) return REALM.land.height(x, z)
   const h = landHeight(x, z), d = ridgeDeck(x, z)
-  return Math.max(h, deckAt(x, z), d ? d.y : -Infinity, RAISED.on ? raisedAt(x, z, h) : -Infinity)
+  return Math.max(h, deckAt(x, z), d ? d.y : -Infinity, RAISED.on ? raisedAt(x, z, h) : -Infinity, DECKS.length ? boardAt(x, z) : -Infinity)
 }
 function rawHeight(x: number, z: number) {
   const h = hNoStream(x, z), r = riverAt(x, z)
@@ -200,7 +243,7 @@ export function waterLevel(x: number, z: number) {
   if (REALM.land) return REALM.land.water(x, z)
   if (inRidge(x, z)) { const w = ridgeWater(x, z); if (w > -1e5) return w }
   if (pondT(x, z) < 1.8) return POND_LEVEL
-  for (const L of LAKES) if ((x - L.x) ** 2 + (z - L.z) ** 2 < (L.r * 1.6) ** 2 && lakeT(L, x, z) < 1.8) return L.level
+  for (const L of LAKES) if ((x - L.x) ** 2 + (z - L.z) ** 2 < (L.r * 1.6) ** 2 && lakeT(L, x, z) < (L.tight ? 1.3 : 1.8)) return L.level
   const r = riverAt(x, z)
   if (r && r.d < RIVER_W * 1.3) return r.lv
   return -Infinity
@@ -266,6 +309,7 @@ export const ROADS: P2[][] = (() => {
   ])
   return [spur, loop]
 })()
+ROADS.push(roadSpline(MOUNTAIN_ROAD_PTS)) // up from the loop to Alpenrose and the observatory
 export const ROAD_W = 3.2 // half-width
 /** extra footpaths: from the old paths' ends and the roads to lookouts, picnic spots and the footbridge. Kept apart from PATHS so the old land is unchanged. */
 export const WALKS: P2[][] = []
@@ -348,6 +392,72 @@ export function gridIndex(x: number, seg: number) {
   return (Math.min(1, Math.max(-1, u)) + 1) / 2 * seg
 }
 
+/* ---------------- the outer ring: new lakes, level pads, the railway and the mountain road ---------------- */
+LAKES.push(
+  { x: MERE.x, z: MERE.z, r: MERE.r, ph: 0.4, level: hBase(MERE.x, MERE.z) - 0.6, name: 'Long Mere', depth: 3.2, tight: true },
+  { x: COVE.x, z: COVE.z, r: COVE.r, ph: 2.6, level: COVE.level, name: 'Palm Cove lagoon', depth: COVE.depth, sea: true, tight: true },
+)
+export const OBS_Y = addFlat(OBSERVATORY.x, OBSERVATORY.z, OBSERVATORY.r, 10)
+addFlat(ALPENROSE.x, ALPENROSE.z, ALPENROSE.r * 0.8, 14)
+export const TARN_Y = addFlat(TARN.x, TARN.z, TARN.r * 1.15, 26) + 0.05 // a wide blend: the shore eases up to the ice, so it can be walked onto
+addFlat(FARMSTEAD.x, FARMSTEAD.z, 20, 12)
+function makeGrade(pts: P2[], w: number, blend: number, inner: number, lift = 0): Grade {
+  const w0 = w
+  const S = [0]; for (let i = 1; i < pts.length; i++) S.push(S[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]))
+  const raw = pts.map(([x, z]) => Math.max(landHeight(x, z), waterLevel(x, z) + 1.2)) // over water the bed stays above it
+  const wet = pts.map(([x, z]) => { let w = -Infinity; for (let k = 0; k < 8; k++) { const a = k * 0.785; w = Math.max(w, waterLevel(x + Math.cos(a) * (w0 + blend), z + Math.sin(a) * (w0 + blend))) } return w + 1.0 })
+  const y = raw.map((_, i) => { let a = 0, wt = 0; for (let j = 0; j < raw.length; j++) { const d = S[j] - S[i]; if (Math.abs(d) < 60) { const k = Math.exp(-d * d / 500); a += raw[j] * k; wt += k } } return Math.max(a / wt, wet[i]) + lift }) // never a trench the water could fill
+  const grid = new Map<number, number[]>(), reach = w + blend
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [ax, az] = pts[i], [bx, bz] = pts[i + 1]
+    for (let cx = Math.floor((Math.min(ax, bx) - reach) / 16); cx <= Math.floor((Math.max(ax, bx) + reach) / 16); cx++)
+      for (let cz = Math.floor((Math.min(az, bz) - reach) / 16); cz <= Math.floor((Math.max(az, bz) + reach) / 16); cz++) { const k = cx * 4096 + cz; let l = grid.get(k); if (!l) grid.set(k, (l = [])); l.push(i) }
+  }
+  return { pts, y, w, blend, grid, inner }
+}
+/** the railway, splined: points, distance along it and the level of its bed */
+export const RAIL: P2[] = spline(RAIL_PTS, 12)
+export const RAIL_S: number[] = [0]
+for (let i = 1; i < RAIL.length; i++) RAIL_S.push(RAIL_S[i - 1] + Math.hypot(RAIL[i][0] - RAIL[i - 1][0], RAIL[i][1] - RAIL[i - 1][1]))
+export const RAIL_LEN = RAIL_S[RAIL_S.length - 1]
+const railGrade = makeGrade(RAIL, 2.6, 7, 0, 0.15)
+GRADES.push(railGrade, makeGrade(ROADS[2], ROAD_W + 0.6, 6, 300))
+{ // a footpath from the observatory shoulder down to Glass Tarn, cut level into the crags
+  const tarnPath: P2[] = spline([[OBSERVATORY.x - 3, OBSERVATORY.z - 8], [276, -298], [271, -309], [TARN.x + 2, TARN.z + TARN.r * 0.9]], 8)
+  addWalk([[OBSERVATORY.x - 3, OBSERVATORY.z - 8], [276, -298], [271, -309], [TARN.x + 2, TARN.z + TARN.r * 0.9]]); GRADES.push(makeGrade(tarnPath, 1.8, 5, 300))
+}
+export const RAIL_Y = railGrade.y
+/** where the rail is at distance s along it (clamped to the line): position on the bed and the heading */
+export function railAt(s: number, out = { x: 0, y: 0, z: 0, yaw: 0 }) {
+  s = Math.max(0, Math.min(RAIL_LEN, s))
+  let lo = 0, hi = RAIL_S.length - 1
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (RAIL_S[m] <= s) lo = m; else hi = m }
+  const t = (s - RAIL_S[lo]) / (RAIL_S[hi] - RAIL_S[lo] || 1), a = RAIL[lo], b = RAIL[hi]
+  out.x = a[0] + (b[0] - a[0]) * t; out.z = a[1] + (b[1] - a[1]) * t; out.y = RAIL_Y[lo] + (RAIL_Y[hi] - RAIL_Y[lo]) * t; out.yaw = Math.atan2(b[0] - a[0], b[1] - a[1])
+  return out
+}
+/** distance to the railway's middle line (99 far away) */
+export const railDist = (x: number, z: number) => gradeNear(railGrade, x, z)?.d ?? 99
+{ // stations: the nearest point of the line to each name's spot
+  const near = (x: number, z: number) => { let b = 0, bd = 1e9; RAIL.forEach((p, i) => { const d = Math.hypot(p[0] - x, p[1] - z); if (d < bd) { bd = d; b = i } }); return RAIL_S[b] }
+  for (const [key, name, x, z] of [['hayfield', 'Hayfield', -262, 266], ['brookside', 'Brookside Halt', 0, 328], ['mere', 'Long Mere', 240, 258], ['alpenrose', 'Alpenrose', 238, -234]] as const) {
+    const s0 = Math.max(14, Math.min(RAIL_LEN - 14, near(x, z))), p = railAt(s0)
+    STATIONS.push({ key, name, s: s0, x: p.x, z: p.z, yaw: p.yaw })
+  }
+}
+/** 0..1 how much of the farm's patchwork of crops is under x,z (0 on lanes, the farmstead, roads and the railway) */
+export function cropAt(x: number, z: number) {
+  if (x > -120 || z < 120) return null
+  const d = Math.hypot(x - FARM.x, z - FARM.z); if (d > FARM.r * 0.86) return null
+  if (Math.hypot(x - FARMSTEAD.x, z - FARMSTEAD.z) < 34 || railDist(x, z) < 6 || roadDist(x, z) < 6 || walkDist(x, z) < 2.5) return null
+  const c = Math.cos(0.35), s = Math.sin(0.35), u = x * c - z * s, v = x * s + z * c, cu = Math.floor(u / 28), cv = Math.floor(v / 19)
+  const fu = u / 28 - cu, fv = v / 19 - cv
+  if (fu < 0.05 || fu > 0.95 || fv < 0.07 || fv > 0.93) return null // grassy lanes between the fields
+  const hsh = Math.abs(Math.sin(cu * 12.9898 + cv * 78.233) * 43758.5453) % 1
+  return { kind: Math.floor(hsh * 6), u: fu, v: fv, cu, cv }
+}
+export const CROPS = ['wheat', 'corn', 'lavender', 'plowed', 'sunflower', 'pasture'] as const
+
 const C = (h: string) => new THREE.Color(h)
 export function buildTerrain(seg: number) {
   const g = new THREE.PlaneGeometry(2, 2, seg, seg)
@@ -375,9 +485,33 @@ export function buildTerrain(seg: number) {
     if (hk > 0) { tmp.lerp(jungle, hk * 0.62); tmp.lerp(dirt, (1 - smoothstep(0.8, 2.3, pd)) * Math.min(1, hk * 3)) } // deep jungle floor, a red-brown trail
     const mt = smoothstep(30, 62, y) + smoothstep(0.7, 1.3, sl)
     tmp.lerp(rock, Math.min(0.85, mt * 0.7)).lerp(peak, smoothstep(70, 110, y))
+    if (x * x + z * z > 270 * 270) outerTint(tmp, x, z, y, sl, wd)
     col[i * 3] = tmp.r; col[i * 3 + 1] = tmp.g; col[i * 3 + 2] = tmp.b
   }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3))
   g.computeVertexNormals()
   return g
 }
+const T = { snow: C('#eef2f7'), snowB: C('#d5dfea'), ice: C('#bcd8e8'), sand: C('#ecdcaa'), wetSand: C('#c9b27c'), reef: C('#3fb7a8'), ballast: C('#8a7f70'),
+  crops: [C('#d9be5c'), C('#5f9a35'), C('#8f7fc4'), C('#8a6743'), C('#d6b13a'), C('#79b552')], alp: C('#7cc35a'), tmp: C('#000') }
+/** the outer regions' ground colours: snow above the line on Frostcrown, ice on the tarn, sand round the lagoon, crops, ballast */
+function outerTint(c: THREE.Color, x: number, z: number, y: number, sl: number, wl: number) {
+  const sk = snowK(x, z, y) * (1 - smoothstep(0.95, 1.4, sl))
+  if (sk > 0) c.lerp(T.tmp.copy(T.snow).lerp(T.snowB, smoothstep(0.4, 1, sl)), sk)
+  if (Math.hypot(x - TARN.x, z - TARN.z) < TARN.r * 1.08 + Math.sin(Math.atan2(z - TARN.z, x - TARN.x) * 3) * 1.5) c.copy(T.ice)
+  if (x > 120 && z < -120 && Math.hypot(x - ALPENROSE.x, z - ALPENROSE.z) < 70 && sk < 0.3) c.lerp(T.alp, 0.35 * (1 - Math.hypot(x - ALPENROSE.x, z - ALPENROSE.z) / 70))
+  if (x < -150 && z < -150) { // Palm Cove: dry sand above the water, a pale reef floor under it
+    const d = Math.hypot(x - COVE.x, z - COVE.z)
+    if (d < 150) {
+      const dry = 1 - smoothstep(COVE.level + 2.2, COVE.level + 4.2, y), k = 1 - smoothstep(110, 150, d)
+      if (y < COVE.level) c.copy(T.reef).lerp(T.sand, smoothstep(-4.5, -0.4, y - COVE.level) * 0.75)
+      else c.lerp(y < COVE.level + 0.5 ? T.wetSand : T.sand, dry * k)
+    }
+  }
+  const cr = cropAt(x, z)
+  if (cr && wl < -1e5) c.lerp(T.crops[cr.kind], cr.kind === 5 ? 0.3 : 0.82)
+  if (railDist(x, z) < 2.9) c.lerp(T.ballast, 0.85)
+}
+/** the walk limit is a rounded square now: how far past it a point is (negative inside) */
+export const pastEdge = (x: number, z: number) => edgeR(x, z) - EDGE
+export { FROST }

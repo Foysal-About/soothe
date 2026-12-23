@@ -202,6 +202,46 @@ class Sound {
     this.water.gain.setTargetAtTime(WATER * k * k, this.ctx.currentTime, 0.6)
   }
 
+  /** a songbird's little phrase (voice 0..2), quieter with distance */
+  chirp(dist: number, voice = 0) {
+    const ctx = this.ctx; if (!ctx || this.scene !== 'world' || dist > 40) return
+    const vol = 0.045 * (1 - dist / 40) ** 2, notes = 2 + Math.floor(Math.random() * 4), base = [3200, 2500, 4100][voice % 3]
+    for (let i = 0; i < notes; i++) {
+      const t0 = ctx.currentTime + i * (0.09 + Math.random() * 0.05), f0 = base * (0.85 + Math.random() * 0.35)
+      const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.setValueAtTime(f0, t0); o.frequency.exponentialRampToValueAtTime(f0 * (voice === 1 ? 0.7 : 1.35), t0 + 0.07)
+      const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), t0 + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.08)
+      o.connect(g); g.connect(this.sfxBus); o.start(t0); o.stop(t0 + 0.1)
+    }
+  }
+
+  /** the outer regions' sound beds: surf at Palm Cove, wind on Frostcrown (each 0..1), built on first use */
+  private beds: { surf: GainNode; wind: GainNode; lfo: GainNode; roar: GainNode } | null = null
+  /** surf and wind beds, plus `roar`: the balloon's burner (0..1, already scaled by distance) */
+  zones(surf: number, wind: number, roar = 0) {
+    const ctx = this.ctx; if (!ctx) return
+    if (!this.beds) {
+      if (surf <= 0.001 && wind <= 0.001 && roar <= 0.001) return
+      const len = ctx.sampleRate * 4, buf = ctx.createBuffer(1, len, ctx.sampleRate), d = buf.getChannelData(0); let last = 0
+      for (let i = 0; i < len; i++) { last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02; d[i] = last * 3.5 } // brown noise
+      const mk = (type: BiquadFilterType, f: number, q: number) => { const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true; const fl = ctx.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q; const g = ctx.createGain(); g.gain.value = 0; src.connect(fl); fl.connect(g); g.connect(this.sfxBus); src.start(); return { g, fl } }
+      const surf0 = mk('lowpass', 700, 0.4), wind0 = mk('bandpass', 420, 0.7), roar0 = mk('lowpass', 260, 0.9)
+      const lfo = ctx.createOscillator(); lfo.frequency.value = 0.11; const lg = ctx.createGain(); lg.gain.value = 0; lfo.connect(lg); lg.connect(surf0.g.gain); lfo.start() // waves: the surf swells and falls
+      const w2 = ctx.createOscillator(); w2.frequency.value = 0.07; const wg = ctx.createGain(); wg.gain.value = 160; w2.connect(wg); wg.connect(wind0.fl.frequency); w2.start() // gusts sweep the wind's pitch
+      this.beds = { surf: surf0.g, wind: wind0.g, lfo: lg, roar: roar0.g }
+    }
+    const t = ctx.currentTime
+    this.beds.surf.gain.setTargetAtTime(0.05 * surf, t, 0.8); this.beds.lfo.gain.setTargetAtTime(0.04 * surf, t, 0.8); this.beds.wind.gain.setTargetAtTime(0.06 * wind, t, 1.2); this.beds.roar.gain.setTargetAtTime(0.16 * roar, t, 0.15)
+  }
+
+  /** the little train's steam whistle (two notes over a hiss), quieter with distance */
+  toot(dist: number) {
+    const ctx = this.ctx; if (!ctx || this.scene !== 'world' || dist > 160) return
+    const vol = 0.09 * (1 - dist / 160) ** 2, t0 = ctx.currentTime, dur = 1.1
+    const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), t0 + 0.06); g.gain.setValueAtTime(Math.max(0.0002, vol), t0 + dur - 0.25); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur)
+    const lo = ctx.createBiquadFilter(); lo.type = 'lowpass'; lo.frequency.value = 2200; lo.connect(g); g.connect(this.sfxBus)
+    for (const f of [466, 587, 698]) { const o = ctx.createOscillator(); o.type = 'triangle'; o.frequency.setValueAtTime(f * 0.97, t0); o.frequency.linearRampToValueAtTime(f, t0 + 0.12); o.connect(lo); o.start(t0); o.stop(t0 + dur + 0.05) }
+  }
+
   /** Paapie: a small synthesized yip ('yip': one, 'happy': two quick ones); quieter with distance */
   pup(kind: 'yip' | 'happy', dist: number) {
     const ctx = this.ctx; if (!ctx || this.scene !== 'world' || dist > 30) return
@@ -294,6 +334,47 @@ class Sound {
     const t0 = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'sine'; o.frequency.setValueAtTime(120, t0); o.frequency.exponentialRampToValueAtTime(45, t0 + 0.25)
     g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.18 * Math.max(0.2, strength), t0 + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.3)
     o.connect(g); g.connect(this.sfxBus); o.start(t0); o.stop(t0 + 0.35)
+  }
+
+  /** helicopter: low noise chopped by the blades plus a turbine whine; vol 0..1 (0 = silent, nothing built), rate 0..1 (rotor speed and load) */
+  private rot: { g: GainNode; lfo: OscillatorNode; chop: GainNode; lo: BiquadFilterNode; whine: OscillatorNode; wg: GainNode } | null = null
+  rotor(vol: number, rate: number) {
+    const ctx = this.ctx; if (!ctx || !this.sfxBus) return
+    if (!this.rot) {
+      if (vol < 0.01) return
+      const g = ctx.createGain(); g.gain.value = 0; g.connect(this.sfxBus)
+      const nb = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate), d = nb.getChannelData(0); let last = 0
+      for (let i = 0; i < d.length; i++) { last = (last + 0.04 * (Math.random() * 2 - 1)) / 1.04; d[i] = last * 4 }
+      const ns = ctx.createBufferSource(); ns.buffer = nb; ns.loop = true
+      const lo = ctx.createBiquadFilter(); lo.type = 'lowpass'; lo.frequency.value = 300
+      const chop = ctx.createGain(); chop.gain.value = 0.5 // the blade slap: the noise level swings with an LFO at blade rate
+      const lfo = ctx.createOscillator(); lfo.type = 'sawtooth'; lfo.frequency.value = 10; const lg = ctx.createGain(); lg.gain.value = 0.5; lfo.connect(lg); lg.connect(chop.gain)
+      const whine = ctx.createOscillator(); whine.type = 'triangle'; whine.frequency.value = 900; const wg = ctx.createGain(); wg.gain.value = 0
+      ns.connect(lo); lo.connect(chop); chop.connect(g); whine.connect(wg); wg.connect(g); ns.start(); lfo.start(); whine.start()
+      this.rot = { g, lfo, chop, lo, whine, wg }
+    }
+    const r = this.rot, t = ctx.currentTime, on = this.scene === 'world' ? vol : 0
+    r.g.gain.setTargetAtTime(on * 0.16, t, 0.2)
+    r.lfo.frequency.setTargetAtTime(6 + rate * 14, t, 0.3); r.lo.frequency.setTargetAtTime(180 + rate * 420, t, 0.3)
+    r.whine.frequency.setTargetAtTime(500 + rate * 900, t, 0.4); r.wg.gain.setTargetAtTime(0.05 * rate, t, 0.4)
+  }
+  /** small engines (jeep, tractor, motorboat): one shared graph, timbre by kind; vol 0..1 (0 = silent), rate 0..1 (revs) */
+  private mot: { g: GainNode; o: OscillatorNode; o2: OscillatorNode; lo: BiquadFilterNode } | null = null
+  motor(vol: number, rate: number, kind: 'jeep' | 'tractor' | 'boat') {
+    const ctx = this.ctx; if (!ctx || !this.sfxBus) return
+    if (!this.mot) {
+      if (vol < 0.01) return
+      const g = ctx.createGain(); g.gain.value = 0; g.connect(this.sfxBus)
+      const lo = ctx.createBiquadFilter(); lo.type = 'lowpass'; lo.frequency.value = 500; lo.connect(g)
+      const o = ctx.createOscillator(); o.type = 'sawtooth'; const o2 = ctx.createOscillator(); o2.type = 'square'
+      const g2 = ctx.createGain(); g2.gain.value = 0.35; o.connect(lo); o2.connect(g2); g2.connect(lo); o.start(); o2.start()
+      this.mot = { g, o, o2, lo }
+    }
+    const m = this.mot, t = ctx.currentTime, on = this.scene === 'world' ? vol : 0
+    const [f0, span, cut, lvl] = kind === 'tractor' ? [22, 26, 280, 0.08] : kind === 'boat' ? [48, 80, 900, 0.05] : [32, 70, 520, 0.06]
+    const f = f0 + rate * span
+    m.o.frequency.setTargetAtTime(f, t, 0.08); m.o2.frequency.setTargetAtTime(f * (kind === 'tractor' ? 0.5 : 1.5), t, 0.08)
+    m.lo.frequency.setTargetAtTime(cut + rate * cut, t, 0.1); m.g.gain.setTargetAtTime(on * lvl * (0.6 + 0.4 * rate), t, 0.15)
   }
 
   /** a sheep somewhere nearby: quieter with distance, panned to where it is relative to the camera */

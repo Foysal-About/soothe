@@ -1,10 +1,14 @@
 import { useEffect, useState } from 'react'
 import { addPage, markRead, refreshJournal, removePage, useJournal } from '../net/journal'
 import { Modal } from './Panels'
-import { BADGES, COLLECT_TOTAL, FISH_TOTAL, update, useProgress } from '../progress'
+import { BADGES, COLLECT_TOTAL, update, useProgress } from '../progress'
 import { FISH } from '../three/activities'
 import type { ActView } from '../three/activities'
 import { REALMS } from '../three/realms'
+import { REGION_DEFS } from '../three/regions/defs'
+/** every place with discoveries: the destinations, then the outer regions of home */
+const FIND_PLACES = [...REGION_DEFS, ...REALMS]
+import { SOUVENIRS } from '../three/hunt'
 
 /** Journal: what you have found, badges, and memories: ones you write, shared moments kept on both screens, and photo thumbnails. Saved on this device. */
 /** the pages you both write: stored with your world, so they are there on any device and on your partner's */
@@ -40,11 +44,13 @@ export function JournalPanel({ onClose, shared = false }: { onClose: () => void;
       {tab === 'together' && shared && <Together />}
       {tab === 'found' && <section className="grid gap-3 rounded-2xl bg-cream/95 p-4 text-sm text-moss">
         <p><b>Star shells</b> · {p.found.length}/{COLLECT_TOTAL}. Hidden across the countryside; the Activities panel tells you warm or cold.</p>
-        <p className="font-semibold">Fish · {Object.keys(p.fish).length}/{FISH_TOTAL}</p>
+        <p className="font-semibold">Fish · {Object.keys(p.fish).length}/{Object.values(FISH).flat().length}</p>
         {Object.entries(FISH).map(([body, list]) => <div key={body}><p className="text-xs uppercase tracking-wide opacity-60">{body}</p>
           <ul className="grid grid-cols-3 gap-1">{list.map((f) => <li key={f.name} className={p.fish[f.name] ? '' : 'opacity-35'}>{p.fish[f.name] ? `${f.name} ×${p.fish[f.name]}` : '???'}{f.rare ? ' ✦' : ''}</li>)}</ul></div>)}
-        <p className="font-semibold">Discoveries · {p.finds.length}/{REALMS.reduce((n, r) => n + r.spots.filter((s) => s.kind === 'find').length, 0)}</p>
-        {REALMS.map((r) => { const all = r.spots.filter((s) => s.kind === 'find'); return <div key={r.id}><p className="text-xs uppercase tracking-wide opacity-60">{r.name}</p>
+        <p className="font-semibold">Souvenirs · {p.souvenirs.length}/{SOUVENIRS.length}</p>
+        <ul className="grid grid-cols-2 gap-1 text-xs">{SOUVENIRS.map((s) => <li key={s.key} className={p.souvenirs.includes(s.key) ? '' : 'opacity-35'} title={p.souvenirs.includes(s.key) ? s.note : 'From a daily treasure hunt'}>{p.souvenirs.includes(s.key) ? `${s.icon} ${s.name}` : '???'}</li>)}</ul>
+        <p className="font-semibold">Discoveries · {FIND_PLACES.reduce((n, r) => n + r.spots.filter((q) => q.kind === 'find' && p.finds.includes(`${r.key}:${q.key}`)).length, 0)}/{FIND_PLACES.reduce((n, r) => n + r.spots.filter((s) => s.kind === 'find').length, 0)}</p>
+        {FIND_PLACES.map((r) => { const all = r.spots.filter((s) => s.kind === 'find'); return <div key={r.key}><p className="text-xs uppercase tracking-wide opacity-60">{r.name}</p>
           <ul className="grid grid-cols-2 gap-1 text-xs">{all.map((s) => <li key={s.key} className={p.finds.includes(`${r.key}:${s.key}`) ? '' : 'opacity-35'}>{p.finds.includes(`${r.key}:${s.key}`) ? s.label : '???'}</li>)}</ul></div> })}
         <p className="text-xs opacity-70">Places: {p.places.length}{p.places.length ? ` (${p.places.join(', ')})` : ''} · Wildlife seen: {p.seen.length ? p.seen.join(', ') : 'none yet'} · Garden: {p.plants.length} flowers · Fires lit: {p.count.fire} · Marshmallows: {p.count.marshmallow} · Tea: {p.count.tea}</p>
       </section>}

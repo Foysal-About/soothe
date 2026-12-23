@@ -20,6 +20,14 @@ export class Ambient {
   private nearSpots: THREE.Vector3[] = []
   private m4 = new THREE.Matrix4(); private q = new THREE.Quaternion(); private e = new THREE.Euler(); private one = new THREE.Vector3(1, 1, 1); private p = new THREE.Vector3()
 
+  /** under the water: no butterflies, pollen or falling leaves (they come back the moment you surface) */
+  private submerged = false
+  setSubmerged(on: boolean) {
+    if (on === this.submerged) return
+    this.submerged = on
+    for (const b of this.butterflies) b.g.visible = !on
+    this.pollen.visible = this.leaves.visible = !on
+  }
   constructor(scene: THREE.Scene, mobile: boolean) {
     this.scene = scene
     const R = rng(42), wm = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, color: '#ffffff' })

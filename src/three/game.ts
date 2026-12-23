@@ -8,7 +8,7 @@ import type { Multiplayer, RemotePlayer } from './multiplayer'
 import { Controller, type Events } from './controller'
 import { POSTURES } from '../character/pose'
 import { HORIZON, SUN_DIR, ZENITH, buildSky } from './sky'
-import { LAKES, POND, ROADS, RIVER_W, WORLD, buildTerrain, height, jungleK, riverAt, waterDepth, waterLevel } from './terrain'
+import { LAKES, POND, ROADS, RIVER_W, WORLD, edgeR, buildTerrain, height, jungleK, riverAt, waterDepth, waterLevel } from './terrain'
 import { Ghost, type Body, type GhostCtx } from './ghost'
 import { nearSite } from './horror/sites'
 import { Horror } from './horror/horror'
@@ -47,8 +47,10 @@ import { getProgress, remember, update as updateProgress } from '../progress'
 import { Travel } from './travel'
 import { WorldEvents } from './events'
 import { PhotoDof } from './dof'
+import { Hunt, SOUVENIRS } from './hunt'
 import { CAVES, Caves, arrival, type CaveSite } from './caves'
 import { REALM } from './terrain'
+import { OuterWorld } from './outerworld'
 
 const FOG = 0.0034
 /** metres from x,z to the nearest open water (pond or river), roughly; far away reads as 40 */
@@ -80,6 +82,12 @@ export class Game {
   carOwner: 'me' | 'remote' | 'none' = 'none'
   /** the tandem beside the cottage, run the same way as the car: whoever rode in front last */
   readonly bike = new Bike()
+  /** the outer ring: streamed regions, the helicopter and the other vehicles, helipads (outerworld.ts) */
+  outer!: OuterWorld
+  get fleet() { return this.outer.fleet }
+  get regions() { return this.outer.regions }
+  /** the outer vehicle I sit in and my seat, or null */
+  get vehMe() { return this.outer?.me ?? null }
   bikeOwner: 'me' | 'remote' | 'none' = 'none'
   private camBoost = 0; private lastLook = 0; private fovX = 0; private baseFov = 58
   readonly flock = new Flock()
@@ -95,6 +103,7 @@ export class Game {
   horror!: Horror
   /** plant density for this device */
   quality!: Quality
+  private grassFar0 = 72
   /** a short camera shake (seconds) */
   shake(k: number) { this.shakeT = Math.max(this.shakeT, k) }
   paapie!: Paapie
@@ -103,6 +112,8 @@ export class Game {
   readonly wild = new Wildlife()
   private zone: string | null = null; private zoneT = 0
   readonly acts = new Activities((t) => this.ctl.ev.message?.(t))
+  /** today's treasure hunt (the same for everyone that day; progress shared in `ht`) */
+  readonly hunt = new Hunt(getProgress().hunt)
   /** the Hidden Grotto and the old passage under the meadow */
   readonly caves = new Caves()
   /** rainbows and rare starblooms, from the wall clock and the shared weather (no network) */
@@ -170,7 +181,7 @@ export class Game {
     this.renderer.toneMappingExposure = 1.0
 
     const q: Quality = mobile ? { grass: 0.55, trees: 0.6, flowers: 0.6, grassFar: 48 } : { grass: 1, trees: 1, flowers: 1, grassFar: 72 }
-    this.quality = q
+    this.quality = q; this.grassFar0 = q.grassFar
     this.scene.fog = new THREE.FogExp2(new THREE.Color('#d6e6ee'), FOG)
     this.scene.background = HORIZON
 
@@ -231,8 +242,20 @@ export class Game {
     this.ctl.solids = [...this.veg.solids, ...this.village.solids, ...this.hollow.solids, this.swing.solid, ...garden.solids, ...this.benches.flatMap((b) => b.solids), ...this.cottage.solids, ...this.caves.solids]; this.paapie.solids = this.ctl.solids; this.paapie.onHeart = (p) => this.ambient.spawnHeart(p); this.ctl.swing = this.swing; this.ctl.boat = this.boat; this.ctl.car = this.car; this.car.solids = this.ctl.solids; this.parkCar(); this.ctl.bike = this.bike; this.bike.solids = this.ctl.solids; this.parkBike(); this.ctl.bigTrees = this.veg.bigTrees
     this.ctl.ev = { ...ev, step: (side, power, wet) => { if (this.avatar.footfall === undefined) { sound.step(wet ? 'water' : 'grass', side, power, 0); if (wet) this.water.splash(this.ctl.pos.x, this.ctl.pos.z, 0.25 + power * 0.3) } }, splash: (x, z) => { this.water.splash(x, z, 1.8); setTimeout(() => this.water.ripple(x, z, 1.2), 160) }, ripple: (x, z, s) => { this.water.ripple(x, z, s); ev.ripple?.(x, z, s) }, heart: (p) => { this.spawnHeart(p); ev.heart?.(p) } }
 
-    this.scene.add(this.acts.group, this.wild.group, this.village.group, this.events.group, this.caves.group); this.homeExtra.push(this.caves.group); this.wild.onSeen = (s) => { if (!getProgress().seen.includes(s)) { updateProgress((p) => { p.seen.push(s); return p }); this.ctl.ev.message?.(`You spotted a ${s}. Added to the journal.`) } }; this.cottage.setTone(getProgress().home)
+    this.scene.add(this.acts.group, this.wild.group, this.village.group, this.events.group, this.caves.group, this.hunt.group); this.homeExtra.push(this.caves.group, this.hunt.group);
+    this.hunt.onSay = (s) => this.ctl.ev.message?.(s)
+    this.hunt.onOpen = (sv, day) => { // both screens: the souvenir goes in the journal (once per day)
+      if (getProgress().hunt.day === day && getProgress().hunt.stage >= 5) return
+      const had = getProgress().souvenirs.includes(sv.key)
+      updateProgress((p) => { if (!had) p.souvenirs.push(sv.key); p.hunt = { day, stage: 5 }; return p })
+      const d = this.hunt.digSpot; this.spawnHeart(this.tmp.set(d.x, height(d.x, d.z) + 1, d.z)); sound.chime('soft')
+      const pal = this.mp?.remote?.live ? this.mp.name : ''
+      remember(`${pal ? `A treasure hunt with ${pal}` : 'A treasure hunt'}: ${sv.icon} ${sv.name}${had ? ' (another one!)' : ''}.`)
+    }
+    this.wild.onSeen = (s) => { if (!getProgress().seen.includes(s)) { updateProgress((p) => { p.seen.push(s); return p }); this.ctl.ev.message?.(`You spotted a ${s}. Added to the journal.`) } }; this.cottage.setTone(getProgress().home)
     this.wild.onSplash = (x, z, k) => this.water.splash(x, z, k)
+    this.wild.setTrees(this.veg.canopies, this.veg.bigTrees) // songbirds land in the treetops, squirrels live round the big trees
+    this.wild.onChirp = (x, y, z, k) => sound.chirp(this.camera.position.distanceTo(this.tmp.set(x, y, z)), k)
     this.wild.onFriend = (sp, at) => { // a shy animal came right up to you
       this.spawnHeart(this.tmp.set(at.x, at.y + (sp === 'deer' ? 1.6 : 0.6), at.z)); updateProgress((p) => { p.count.befriend++; return p })
       const pal = this.mp?.remote?.live ? this.mp.name : ''
@@ -255,6 +278,7 @@ export class Game {
       Object.assign(t.style, { font: 'italic 600 clamp(22px, 4.2vw, 42px) Lora, Georgia, serif', color: '#3c5a43', letterSpacing: '0.03em', textAlign: 'center', padding: '0 16px' })
       v.setAttribute('aria-hidden', 'true'); v.appendChild(t); canvas.insertAdjacentElement('afterend', v)
     }
+    this.outer = new OuterWorld(this)
     this.ro.observe(canvas)
     this.applyQuality()
     this.raf = requestAnimationFrame(this.loop)
@@ -264,7 +288,7 @@ export class Game {
   private click(e: PointerEvent) {
     const r = this.canvas.getBoundingClientRect()
     this.ray.setFromCamera(this.ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), this.camera)
-    if (this.ctl.inCar || this.ctl.onBike) { if (e.pointerType === 'mouse' && !this.input.locked) this.canvas.requestPointerLock?.(); return }
+    if (this.ctl.inCar || this.ctl.onBike || this.ctl.inVehicle) { if (e.pointerType === 'mouse' && !this.input.locked) this.canvas.requestPointerLock?.(); return }
     if (this.ray.intersectObject(this.avatar.root, true).length) return this.ctl.tap()
     // march along the ray to find where the tap meets the ground
     for (let d = 2; d < 120; d += 0.6) {
@@ -276,9 +300,15 @@ export class Game {
 
   /** Quality setting: resolution and shadows change live (the plant counts are fixed when the world is built) */
   private applyQuality() {
-    const q = this.qual = getSettings().quality
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, q === 'low' ? 1 : q === 'high' ? 2 : this.lowQuality ? 1.5 : 2))
-    this.sun.castShadow = q !== 'low'
+    const q = this.qual = getSettings().quality, mob = this.lowQuality
+    // tier: resolution, shadow map and reach, grass distance (plant counts are fixed at build)
+    const T = { low: { pr: 1, sm: 0, ext: 22, gf: 0.7 }, medium: { pr: 1.25, sm: 1024, ext: 24, gf: 0.85 }, high: { pr: 2, sm: 2048, ext: 30, gf: 1 }, ultra: { pr: 2.5, sm: 4096, ext: 42, gf: 1.35 },
+      auto: mob ? { pr: 1.5, sm: 1024, ext: 22, gf: 1 } : { pr: 2, sm: 2048, ext: 30, gf: 1 } }[q]
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, T.pr))
+    this.sun.castShadow = T.sm > 0
+    if (T.sm && this.sun.shadow.mapSize.x !== T.sm) { this.sun.shadow.mapSize.set(T.sm, T.sm); this.sun.shadow.map?.dispose(); this.sun.shadow.map = null }
+    const sc = this.sun.shadow.camera as THREE.OrthographicCamera; sc.left = -T.ext; sc.right = T.ext; sc.top = T.ext; sc.bottom = -T.ext; sc.updateProjectionMatrix()
+    this.quality.grassFar = this.grassFar0 * T.gf
     this.resize()
   }
 
@@ -287,6 +317,7 @@ export class Game {
     this.travel.reset(); this.mp?.dispose(); this.mp = null; this.picnic.clear(); this.hollow.reset(); this.adventure = new Adventure(this); this.tether.reset(); this.ctl.held = null; this.horror.quit(false)
     this.ball.hide(); this.aim.on = false; this.throwing = false; this.aimRing.visible = this.aimDots.visible = false; this.paapie.setAuthority(true)
     this.charId = null; this.setRig(new Avatar()); this.teleport(0, 0, 2.1); this.car.v = 0; this.carOwner = 'none'; this.parkCar(); this.bikeOwner = 'none'; this.parkBike(); sound.engine(0, 0, 0, 0)
+    this.outer.reset()
     this.ctl.quiet = false; this.mySlot = 0
     this.input.hold(true)
     if (document.pointerLockElement) document.exitPointerLock()
@@ -326,10 +357,10 @@ export class Game {
   homeObjects(): THREE.Object3D[] {
     return [...this.homeExtra, this.veg.group, this.water.group, this.car.group, this.car.effects, this.bike.group, this.swing.group, this.boat.group, this.boat.dock, this.flock.group,
       this.hollow.group, ...this.ghost.parts, ...this.benches.map((b) => b.group), this.cottage.group, this.paapie.group, this.ball.mesh, this.acts.group, this.wild.group,
-      this.village.group, this.horror.root, this.aimRing, this.aimDots]
+      this.village.group, this.horror.root, this.aimRing, this.aimDots, ...this.outer.objects]
   }
   /** the sky from the settings, with the weather a destination always has (snow in the peaks) */
-  applySky() { const s = getSettings(); this.atmo.set(s.sky, this.travel.weather ?? s.weather) }
+  applySky() { const s = getSettings(); this.atmo.set(s.sky, this.travel.weather ?? (this.travel.away ? null : this.outer?.weather) ?? s.weather) }
   /** a café pours a mug straight into a hand */
   giveMug(who: 'me' | 'pal') { this.cottage.coffee.give(who) }
 
@@ -369,7 +400,7 @@ export class Game {
   }
   /** wings on or off (the F key and the wing button) */
   toggleFlight() {
-    if (!this.input.active || this.rowing || this.ctl.inCar || this.ctl.onBike || this.frozen > 0) return
+    if (!this.input.active || this.rowing || this.ctl.inCar || this.ctl.onBike || this.ctl.inVehicle || this.frozen > 0) return
     if (this.horror.on) { this.ctl.ev.message?.('No wings tonight. Run.'); return }
     this.adventure?.beforeFlight()
     this.ctl.toggleFlight()
@@ -440,7 +471,7 @@ export class Game {
   /** E: the mountain's current interaction if there is one, else a wave */
   interact() { if (this.horror?.interact()) return; if (this.travel.away) { const i = this.travel.near(); if (i >= 0 && this.travel.info!.spots[i].kind === 'use') { this.travel.use(i); return } } if (!this.adventure?.interact()) this.ctl.wave() }
   /** letter keys the input does not handle itself (Nightfall's L, R, T, V) */
-  key(k: string) { this.horror?.key(k) }
+  key(k: string) { if (k === 'v' && !this.horror?.on && this.outer.toggleCockpit()) return; this.horror?.key(k) }
   /** Q: offer your hand, take theirs, or let go */
   hand() { this.adventure?.hand() }
 
@@ -477,6 +508,7 @@ export class Game {
     } else if (s.fl && s.y - height(s.x, s.z) > 2) { c.liftOff(); c.pos.y = s.y }
   }
   ripple(x: number, z: number, s = 1) { this.water.ripple(x, z, s) }
+  splash(x: number, z: number, s = 1) { this.water.splash(x, z, s) }
   /** photo mode: draw one frame and read it back straight away (the canvas does not keep its picture between frames) */
   private dof: PhotoDof | null = null
   photo(): Promise<Blob | null> {
@@ -540,6 +572,16 @@ export class Game {
       { k: 'wait', d: 2.0 }, { k: 'emote', n: 'reach', d: 3.0, fx: () => c.ev.message?.('The kettle sings. A slow pour over the grounds...') },
       { k: 'wait', d: 0.9 }, { k: 'emote', n: 'reach', d: 1.0, fx: () => setTimeout(() => c.ev.message?.('A warm cup of coffee, just for you.'), 900) })
   }
+  /** the treasure hunt card: clue, warmth, and whether you can dig or open right now */
+  huntView() { const r = this.mp?.remote, pal = r && r.live && r.here ? r.pos : null; return this.travel.away ? null : this.hunt.view(this.ctl.pos, pal, this.mp?.name ?? null) }
+  /** kneel at the X and dig the chest up */
+  digTreasure() {
+    const c = this.ctl, d = this.hunt.digSpot; if (c.flying || c.seat) return
+    c.cancel(); c.queue.push({ k: 'walk', x: d.x, z: d.z, r: 0.6 }, { k: 'post', p: 'crouch' }, { k: 'emote', n: 'reach', d: 2.2, fx: () => c.ev.message?.('Digging… the spade hits wood.') }, { k: 'post', p: 'stand' })
+    setTimeout(() => { if (Math.hypot(c.pos.x - d.x, c.pos.z - d.z) < 2.5) { this.hunt.dig(); this.mp?.sendNow() } }, 2600)
+  }
+  openTreasure() { if (this.hunt.open(!(this.mp?.remote?.live && this.mp.remote.here))) this.mp?.sendNow() }
+  static readonly SOUVENIRS = SOUVENIRS
   get cookBusy() { return this.cottage.cooking.busy }
   /** walk to the hob and cook (pancakes or soup); when it is done the meal is laid on the dining table */
   cook(dish: Dish) {
@@ -612,7 +654,7 @@ export class Game {
     const c = this.ctl, cy = this.cam.camYaw, a = this.aim
     let dx = Math.sin(cy) * a.y - Math.cos(cy) * a.x, dz = Math.cos(cy) * a.y + Math.sin(cy) * a.x; const dl = Math.hypot(dx, dz) || 1; dx /= dl; dz /= dl
     let d = 3 + 11 * Math.min(1, Math.hypot(a.x, a.y))
-    for (let k = 0; k < 8; k++) { const x = c.pos.x + dx * d, z = c.pos.z + dz * d; if (waterDepth(x, z) < 0.1 && !inCottage(x, z) && Math.hypot(x, z) < WORLD.walk + 2) break; d *= 0.8 }
+    for (let k = 0; k < 8; k++) { const x = c.pos.x + dx * d, z = c.pos.z + dz * d; if (waterDepth(x, z) < 0.1 && !inCottage(x, z) && edgeR(x, z) < WORLD.edge + 2) break; d *= 0.8 }
     return out.set(c.pos.x + dx * d, 0, c.pos.z + dz * d)
   }
   private cupA = new THREE.Vector3(); private cupB = new THREE.Vector3()
@@ -702,7 +744,7 @@ export class Game {
   }
 
   private step(dt: number, t: number) {
-    this.input.flying = this.ctl.flying
+    this.input.flying = this.ctl.flying || this.outer.piloting || this.ctl.swimming // at the helicopter's controls and swimming, Space and C go up and down
     const inp = this.horror.move(this.input.read(), dt), away = this.travel.away // away: in a destination, the meadow's systems rest
     windU.uTime.value = t
     windU.uWind.value = 0.55 + 0.35 * Math.sin(t * 0.17) + 0.15 * Math.sin(t * 0.53 + 2) + this.atmo.storm * (0.7 + 0.3 * Math.sin(t * 0.9))
@@ -731,13 +773,14 @@ export class Game {
       this.bike.duo = (this.ctl.onBike ? 1 : 0) + (r?.bikeSeat ? 1 : 0) === 2
       this.bike.update(dt, this.pedaling ? { throttle: inp.y, steer: inp.x } : null, this.bikeOwner !== 'remote')
     }
+    if (!away) this.outer.pre(dt, inp) // the helicopter and the other vehicles move before anyone sitting in them is placed
     this.mp?.update(dt)
     const rem = this.mp?.remote, rower = inBoat ? (this.rowing ? this.ctl.seat!.slot : rem?.boatSlot ?? 0) : rem?.inBoat ? rem.boatSlot : 0
     this.boat.rowSlot = rower
     this.boat.riders = (this.ctl.inBoat ? 1 : 0) + (this.mp?.remoteInBoat ? 1 : 0)
     if (!away) this.boat.update(dt, t)
     this.tether.follow()
-    const walk = inBoat || this.ctl.inCar || this.ctl.onBike || this.frozen > 0 ? { x: 0, y: 0, run: false, lift: 0 } : this.tether.pre(this.adventure.pre(dt, inp, this.cam.camYaw), this.cam.camYaw)
+    const walk = inBoat || this.ctl.inCar || this.ctl.onBike || this.ctl.inVehicle || this.frozen > 0 ? { x: 0, y: 0, run: false, lift: 0 } : this.tether.pre(this.adventure.pre(dt, inp, this.cam.camYaw), this.cam.camYaw)
     const frame = this.ctl.update(dt, walk as typeof inp, this.cam.camYaw)
     this.adventure.post(dt, frame)
     this.tether.post(dt, frame)
@@ -758,6 +801,7 @@ export class Game {
       if (this.ctl.flying) cf.putDown('me')
       cf.update(dt, { me: this.handPos(this.avatar, this.ctl.pos, this.ctl.yaw, this.cupA), pal: live ? this.handPos(r.rig, r.pos, r.yaw, this.cupB) : null }, { me: this.ctl.yaw, pal: r?.yaw ?? 0 }) }
     if (!away) { this.cottage.cooking.update(dt); this.mealCheck() }
+    if (!away) { const st = this.hunt.stage; this.hunt.update(dt, t, this.ctl.pos); if (this.hunt.stage !== st) { const s = this.hunt.stage, day = this.hunt.day; if (s < 5) updateProgress((p) => { p.hunt = { day, stage: s }; return p }); this.mp?.sendNow() } }
     if (!away) this.caves.update(dt, t, this.ctl.pos, !!this.ctl.seat || this.ctl.flying || this.frozen > 0 || !!this.ctl.held, (to) => this.passage(to), (msg, place) => {
       this.ctl.ev.message?.(msg)
       if (place && !getProgress().places.includes(place)) updateProgress((p) => { p.places.push(place); return p })
@@ -800,8 +844,8 @@ export class Game {
     else if (this.ctl.inWater && this.ctl.moving && Math.floor(t * 3) !== Math.floor((t - dt) * 3)) this.water.ripple(this.ctl.pos.x, this.ctl.pos.z, 0.7)
 
     { // chase camera: swings in behind the car when you are not looking around, pulls back and widens with speed
-      const inCar = this.ctl.inCar, veh = inCar ? this.car : this.ctl.onBike ? this.bike : null
-      this.camBoost += ((inCar ? 1 : veh ? 0.35 : 0) - this.camBoost) * (1 - Math.exp(-dt * 2.2)); this.cam.boost = this.camBoost
+      const inCar = this.ctl.inCar, ov = this.outer.me?.v as (Ride & { speed?: number; v?: number }) | undefined, veh: { yaw: number; speed: number; v: number } | null = inCar ? this.car : this.ctl.onBike ? this.bike : ov ? { yaw: ov.yaw, speed: ov.speed ?? 0, v: ov.v ?? 0 } : null
+      this.camBoost += ((inCar ? 1 : ov ? this.outer.camBoost() : veh ? 0.35 : 0) - this.camBoost) * (1 - Math.exp(-dt * 2.2)); this.cam.boost = this.camBoost
       if (veh && performance.now() - this.lastLook > 1600) {
         const k = 1 - Math.exp(-dt * (0.9 + Math.min(1.6, veh.speed / 10)))
         this.cam.yaw += angDiff(this.cam.yaw, veh.yaw + (veh.v < -1 ? Math.PI : 0)) * k; this.cam.pitch += (0.24 - this.cam.pitch) * k * 0.7
@@ -821,7 +865,9 @@ export class Game {
     this.avatar.root.visible = this.cam.sky < 0.7 // seen from inside your own head: hide the body
     this.cam.indoor = (this.inHouse || (!away && this.caves.k > 0.5)) && !this.ctl.flyW ? 1 : 0
     this.cam.jumping = this.ctl.air && !this.ctl.flying
+    this.cam.under = this.ctl.dive > 0.4
     this.cam.update(dt, this.ctl.pos, this.ctl.posture, this.avatar.height, this.ctl.flyW)
+    if (!away) this.outer.camera(dt) // the helicopter's cockpit view, the observatory telescope
     if (this.shakeT > 0) { this.shakeT -= dt; const a = this.shakeT * 0.3; this.camera.position.x += (Math.random() - 0.5) * a; this.camera.position.y += (Math.random() - 0.5) * a; this.camera.position.z += (Math.random() - 0.5) * a }
 
     // sun + shadows follow the player
@@ -846,8 +892,14 @@ export class Game {
       this.horror.update(dt, t, auth)
       sound.ghost(this.ghost.visible ? Math.max(0, 1 - this.ghost.pos.distanceTo(this.ctl.pos) / 32) : 0) }
     this.atmo.update(dt, this.camera.position)
+    { // under the water: a blue-green haze closes in (the atmosphere sets the fog again each frame, so this only lasts while you are down there)
+      const c = this.camera.position, wl = waterLevel(c.x, c.z), f = this.scene.fog as THREE.FogExp2
+      this.ambient.setSubmerged(c.y < wl - 0.05)
+      if (c.y < wl - 0.05) { const L = LAKES.find((q) => (c.x - q.x) ** 2 + (c.z - q.z) ** 2 < (q.r * 1.6) ** 2); f.color.set(L?.sea ? '#3fb3b4' : '#2f6f78'); f.density = L?.sea ? 0.045 : 0.09; this.scene.background = f.color }
+      else if (this.scene.background !== HORIZON) this.scene.background = HORIZON
+    }
     this.seasons(dt, away)
-    { const st = getSettings(); this.events.update(dt, t, { cam: this.camera.position, me: this.ctl.pos, away, flying: this.ctl.flying, sky: st.sky, weather: this.travel.weather ?? st.weather }) }
+    { const st = getSettings(); this.events.update(dt, t, { cam: this.camera.position, me: this.ctl.pos, away, flying: this.ctl.flying, sky: st.sky, weather: this.travel.weather ?? this.outer.weather ?? st.weather }) }
     if ((this.coupleT -= dt) <= 0) { // a quiet heart now and then while you share the blanket
       this.coupleT = 9; const r = this.mp?.remote, k = this.picnic
       if (k.visible && r && r.status === 'online' && this.ctl.posture === 'sit' && Math.hypot(this.ctl.pos.x - k.x, this.ctl.pos.z - k.z) < 1.8 && Math.hypot(r.pos.x - k.x, r.pos.z - k.z) < 1.8)
@@ -860,6 +912,7 @@ export class Game {
     this.sky.update(t, dt, this.camera.position, windU.uWind.value)
     this.ambient.update(dt, t, this.ctl.pos, away ? this.travel.scene?.flowers ?? [] : this.veg.flowerSpots, windU.uWind.value)
     if (!away) this.acts.update(dt, t, this.ctl.pos, this.ctl.faceYaw, this.nightK, this.cottage.inside)
+    if (!away) this.outer.post(dt, t); else sound.zones(0, 0)
     if (this.ctl.seat || this.ctl.flying) this.acts.stopFishing()
     this.autoSky()
   }
@@ -929,7 +982,7 @@ export class Game {
   private autoSky() {
     const s = getSettings(); if (!s.cycle || performance.now() - this.cycleT < 2000) return
     this.cycleT = performance.now()
-    const sky = (['day', 'day', 'sunset', 'night'] as const)[Math.floor(Date.now() / 120000) % 4]
+    const sky = (['sunrise', 'day', 'day', 'sunset', 'night'] as const)[Math.floor(Date.now() / 120000) % 5] // dawn after every night
     if (sky !== s.sky) setSettings({ sky })
   }
 

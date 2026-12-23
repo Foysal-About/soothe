@@ -83,49 +83,119 @@ export type Mood = number
 const fleeK = (m: Mood) => (m >= 2 ? 1.35 : m >= 1 ? 0.75 : m >= 0.5 ? 0.35 : 0)
 
 /** small songbirds that peck about in a flock, burst up when someone comes close, wheel round and land again a little way off */
-const FLOCKS = 4, PER = 7, BIRD_SLOT = 90
+const FLOCKS = 6, PER = 7, BIRD_SLOT = 90
+/** a foliage sphere birds can land on (the vegetation's canopy spheres) */
+export interface Perch { x: number; y: number; z: number; r: number }
+/** each flock is one species: a tint over the shared sparrow body (sparrow, bluebird, goldfinch, blackbird, robin, sparrow) */
+const SPECIES = [[1, 1, 1], [0.55, 0.78, 1.6], [1.45, 1.25, 0.45], [0.38, 0.38, 0.44], [1.15, 0.8, 0.7], [0.95, 0.9, 0.82]]
 class Birds {
   readonly group = new THREE.Group()
+  /** where flocks may settle in the trees (set by the game from the vegetation) */
+  perches: Perch[] = []
   private body: THREE.InstancedMesh; private wings: THREE.InstancedMesh
-  private flocks = Array.from({ length: FLOCKS }, () => ({ from: new THREE.Vector2(), to: new THREE.Vector2(), off: new THREE.Vector2(), t: 1, slot: -1, at: new THREE.Vector2() }))
+  private flocks = Array.from({ length: FLOCKS }, () => ({ from: new THREE.Vector2(), to: new THREE.Vector2(), off: new THREE.Vector2(), t: 1, slot: -1, at: new THREE.Vector2(), perch: null as Perch | null, was: null as Perch | null }))
   private m4 = new THREE.Matrix4(); private q = new THREE.Quaternion(); private e = new THREE.Euler(); private v = new THREE.Vector3(); private s = new THREE.Vector3()
+  onChirp?: (x: number, y: number, z: number, kind: number) => void
+  private chirpT = 2
   constructor() {
     const n = FLOCKS * PER
-    this.body = new THREE.InstancedMesh(part(blob(0.045, '#7a5a3e', 0, 0.05, 0, 0.9, 0.85, 1.4), blob(0.032, '#c96a3a', 0, 0.06, 0.05), blob(0.012, '#e9b23e', 0, 0.06, 0.085, 0.8, 0.6, 1.4)), mat, n)
+    this.body = new THREE.InstancedMesh(part(blob(0.045, '#7a5a3e', 0, 0.05, 0, 0.9, 0.85, 1.4), blob(0.032, '#c96a3a', 0, 0.06, 0.05), blob(0.012, '#e9b23e', 0, 0.06, 0.085, 0.8, 0.6, 1.4), blob(0.02, '#5a4230', 0, 0.06, -0.075, 0.6, 0.3, 1.6)), mat, n)
     const wg = new THREE.BufferGeometry(); wg.setAttribute('position', new THREE.Float32BufferAttribute([0, 0.06, 0.02, 0.13, 0.06 + 0.06, -0.01, 0, 0.06, -0.04, 0, 0.06, 0.02, -0.13, 0.06 + 0.06, -0.01, 0, 0.06, -0.04], 3)); wg.computeVertexNormals()
-    this.wings = new THREE.InstancedMesh(wg, new THREE.MeshLambertMaterial({ color: '#5f4632', side: THREE.DoubleSide }), n)
+    this.wings = new THREE.InstancedMesh(wg, new THREE.MeshLambertMaterial({ color: '#ffffff', side: THREE.DoubleSide }), n)
+    const c = new THREE.Color(), wc = new THREE.Color('#5f4632')
+    for (let i = 0; i < n; i++) { const t = SPECIES[Math.floor(i / PER) % SPECIES.length]; this.body.setColorAt(i, c.setRGB(t[0], t[1], t[2])); this.wings.setColorAt(i, c.copy(wc).multiply(new THREE.Color(t[0], t[1], t[2]))) }
     this.body.frustumCulled = this.wings.frustumCulled = false; this.group.add(this.body, this.wings)
   }
-  /** the flock's shared feeding spot for a 90 s slot (the same on both screens) */
-  private home(f: number, slot: number, out: THREE.Vector2) { const h = dry(700 + f * 131 + (slot % 997) * 7, 25, 220) ?? { x: f * 9, z: -f * 9 }; return out.set(h.x, h.z) }
+  /** the flock's shared spot for a 90 s slot (the same on both screens): about half the time a treetop, else a patch of ground */
+  private home(f: number, slot: number, out: THREE.Vector2): Perch | null {
+    if (this.perches.length && hash(f * 3 + 1, slot) < 0.5) { const c = this.perches[Math.floor(hash(f + 11, slot * 7 + 3) * this.perches.length) % this.perches.length]; out.set(c.x, c.z); return c }
+    const h = dry(700 + f * 131 + (slot % 997) * 7, 25, f >= 4 ? 330 : 220) ?? { x: f * 9, z: -f * 9 }; out.set(h.x, h.z); return null
+  }
+  /** the height a bird stands at: on the ground, or on top of the canopy it landed in */
+  private base(P: Perch | null, x: number, z: number) {
+    if (!P) return height(x, z)
+    const d2 = (x - P.x) ** 2 + (z - P.z) ** 2, r = P.r * 0.95
+    return P.y + Math.sqrt(Math.max(0, r * r - d2)) * 0.92
+  }
   update(wall: number, dt: number, people: THREE.Vector3[], moods: Mood[], night: number) {
     this.group.visible = night < 0.6; if (!this.group.visible) return
     const slot = Math.floor(wall / BIRD_SLOT)
     this.flocks.forEach((F, f) => {
-      if (F.slot < 0) { F.slot = slot; this.home(f, slot, F.to); F.from.copy(F.to) }
-      if (slot !== F.slot) { F.slot = slot; F.from.copy(F.at); this.home(f, slot, F.to); F.off.set(0, 0); F.t = 0 } // the flock moves on together
+      if (F.slot < 0) { F.slot = slot; F.perch = this.home(f, slot, F.to); F.was = F.perch; F.from.copy(F.to) }
+      if (slot !== F.slot) { F.slot = slot; F.from.copy(F.at); F.was = F.perch; F.perch = this.home(f, slot, F.to); F.off.set(0, 0); F.t = 0 } // the flock moves on together
       const cx = F.to.x + F.off.x, cz = F.to.y + F.off.y
-      if (F.t >= 1) people.forEach((p, i) => { // startled: off they go, landing 10 to 16 m away from whoever it was
-        const d = Math.hypot(p.x - cx, p.z - cz), r = (moods[i] ?? 1) >= 2 ? 9 : (moods[i] ?? 1) >= 1 ? 5 : 2.2
-        if (d < r && F.t >= 1) { F.from.set(cx, cz); const a = Math.atan2(cz - p.z, cx - p.x) + (hash(f, wall) - 0.5) * 1.2, k = 10 + hash(wall, f) * 6; F.off.set(cx + Math.cos(a) * k - F.to.x, cz + Math.sin(a) * k - F.to.y); if (waterDepth(F.to.x + F.off.x, F.to.y + F.off.y) > 0.01) F.off.set(0, 0); F.t = 0 }
+      if (F.t >= 1) people.forEach((p, i) => { // startled: off they go, landing on the ground 10 to 16 m away from whoever it was (birds up a tree mind less)
+        const m = moods[i] ?? 1, d = Math.hypot(p.x - cx, p.z - cz), r = F.perch ? (m >= 2 ? 7 : m >= 1 ? 2.5 : 0) : m >= 2 ? 9 : m >= 1 ? 5 : 2.2
+        if (d < r && F.t >= 1) {
+          F.from.set(cx, cz); F.was = F.perch; F.perch = null
+          const a = Math.atan2(cz - p.z, cx - p.x) + (hash(f, wall) - 0.5) * 1.2, k = 10 + hash(wall, f) * 6; F.off.set(cx + Math.cos(a) * k - F.to.x, cz + Math.sin(a) * k - F.to.y)
+          if (waterDepth(F.to.x + F.off.x, F.to.y + F.off.y) > 0) F.off.set(0, 0)
+          F.t = 0
+        }
       })
       F.t = Math.min(1, F.t + dt / 4.5)
       const tx = F.to.x + F.off.x, tz = F.to.y + F.off.y, e = sm(F.t)
       F.at.set(F.from.x + (tx - F.from.x) * e, F.from.y + (tz - F.from.y) * e)
       const flying = F.t < 1, lift = Math.sin(Math.PI * F.t) * 6
+      const spread = F.perch && !flying ? Math.min(1, F.perch.r / 2.4) : 1
       for (let b = 0; b < PER; b++) {
-        const i = f * PER + b, ox = (hash(i, 1) - 0.5) * 3, oz = (hash(i, 2) - 0.5) * 3, wob = flying ? 1.4 : 0
+        const i = f * PER + b, ox = (hash(i, 1) - 0.5) * 3 * spread, oz = (hash(i, 2) - 0.5) * 3 * spread, wob = flying ? 1.4 : 0
         const x = F.at.x + ox * (flying ? 0.6 : 1) + Math.sin(wall * 2.3 + i) * wob, z = F.at.y + oz * (flying ? 0.6 : 1) + Math.cos(wall * 2.1 + i) * wob
         const hop = flying ? 0 : Math.max(0, Math.sin(wall * 5 + i * 1.7)) ** 8 * 0.08 // little hops while pecking
-        const y = height(x, z) + lift * (0.8 + 0.4 * hash(i, 3)) + hop
+        const y0 = flying ? this.base(F.was, F.from.x + ox, F.from.y + oz) * (1 - e) + this.base(F.perch, tx + ox, tz + oz) * e : this.base(F.perch, x, z)
+        const y = y0 + lift * (0.8 + 0.4 * hash(i, 3)) + hop
         const yaw = flying ? Math.atan2(tx - F.from.x, tz - F.from.y) + Math.sin(wall * 2 + i) * 0.4 : hash(i, Math.floor(wall / 2.5)) * 6.28
-        const peck = flying ? 0 : Math.max(0, Math.sin(wall * 3.3 + i * 2.1)) ** 6 * 0.6
+        const peck = flying || F.perch ? 0 : Math.max(0, Math.sin(wall * 3.3 + i * 2.1)) ** 6 * 0.6
         this.m4.compose(this.v.set(x, y, z), this.q.setFromEuler(this.e.set(peck, yaw, 0)), this.s.setScalar(1)); this.body.setMatrixAt(i, this.m4)
-        const flap = flying ? Math.sin(wall * 38 + i) : -0.7 // folded on the ground
+        const flap = flying ? Math.sin(wall * 38 + i) : -0.7 // folded when settled
         this.m4.compose(this.v, this.q, this.s.set(1, flap, 1)); this.wings.setMatrixAt(i, this.m4)
       }
     })
     this.body.instanceMatrix.needsUpdate = this.wings.instanceMatrix.needsUpdate = true
+    // song: now and then a settled flock near someone sings
+    if ((this.chirpT -= dt) <= 0) {
+      this.chirpT = 1.2 + Math.random() * 2.6
+      const p = people[0], F = p && this.flocks.find((q) => q.t >= 1 && Math.hypot(q.at.x - p.x, q.at.y - p.z) < 40)
+      if (F) { const f = this.flocks.indexOf(F); this.onChirp?.(F.at.x, this.base(F.perch, F.at.x, F.at.y), F.at.y, f % 3) }
+    }
+  }
+}
+
+/** squirrels: each lives round one big tree, forages on the ground, scampers up the trunk, sits on a branch and comes down
+ *  again, all from the wall clock (the same on both screens); a person running close sends it up its tree at once (locally) */
+class Squirrels {
+  readonly group = new THREE.Group()
+  private list: { root: THREE.Group; tail: THREE.Object3D; tree: Perch & { tr: number }; i: number; scare: number }[] = []
+  setTrees(trees: (Perch & { tr: number })[]) {
+    if (this.list.length || !trees.length) return
+    const fur = '#9a5a32', geo = part(blob(0.08, fur, 0, 0.09, 0, 0.8, 0.8, 1.3), blob(0.055, fur, 0, 0.14, 0.1), blob(0.012, '#1d1612', 0.03, 0.16, 0.14), blob(0.012, '#1d1612', -0.03, 0.16, 0.14), blob(0.015, fur, 0.025, 0.2, 0.09, 0.6, 1.5, 0.6), blob(0.015, fur, -0.025, 0.2, 0.09, 0.6, 1.5, 0.6), blob(0.04, '#e8d8c0', 0, 0.08, 0.06, 0.9, 0.9, 0.9))
+    const tailG = part(blob(0.06, '#a8683c', 0, 0.12, -0.02, 0.8, 1.9, 0.9))
+    for (let i = 0; i < Math.min(8, trees.length); i++) {
+      const tree = trees[Math.floor(hash(i, 501) * trees.length) % trees.length], root = new THREE.Group()
+      root.add(new THREE.Mesh(geo, mat)); const tail = new THREE.Mesh(tailG, mat); tail.position.set(0, 0.06, -0.1); root.add(tail)
+      this.group.add(root); this.list.push({ root, tail, tree, i, scare: 0 })
+    }
+  }
+  update(wall: number, dt: number, people: THREE.Vector3[], moods: Mood[], night: number) {
+    this.group.visible = night < 0.6; if (!this.group.visible) return
+    for (const S of this.list) {
+      const T = S.tree, P = 24, k = Math.floor(wall / P + S.i * 0.37), f = wall / P + S.i * 0.37 - k // a 24 s cycle: forage, run in, climb, sit, climb down
+      const g = height(T.x, T.z), top = Math.max(1.5, T.y - T.r * 0.7 - g)
+      if (people.some((p, j) => (moods[j] ?? 1) >= 1 && Math.hypot(p.x - T.x, p.z - T.z) < ((moods[j] ?? 1) >= 2 ? 9 : 4))) S.scare = Math.min(1, S.scare + dt * 2.5); else S.scare = Math.max(0, S.scare - dt * 0.15)
+      const a = hash(k, S.i + 9) * 6.28, far = 1.6 + hash(S.i, k) * 3.5, fx = T.x + Math.cos(a) * far, fz = T.z + Math.sin(a) * far
+      const tr = T.tr + 0.12, side = a + Math.PI / 2, tx = T.x + Math.cos(a) * tr, tz = T.z + Math.sin(a) * tr
+      let x = fx, z = fz, y = height(fx, fz), yaw = hash(S.i, Math.floor(wall * 0.6)) * 6.28, pitch = 0, climb = 0
+      if (f < 0.4 && S.scare < 0.5) { const hop = Math.max(0, Math.sin(wall * 9 + S.i)) ** 4 * 0.06; y += hop; if (hash(S.i, Math.floor(wall)) > 0.6) { S.tail.rotation.x = Math.sin(wall * 6) * 0.3 } }
+      else { // to the trunk and up it (scared: straight up)
+        const up = S.scare >= 0.5 ? 1 : f < 0.48 ? 0 : f < 0.58 ? (f - 0.48) / 0.1 : f < 0.85 ? 1 : 1 - (f - 0.85) / 0.15
+        const run = S.scare >= 0.5 ? 1 : sm((f - 0.4) / 0.08)
+        x = fx + (tx - fx) * run; z = fz + (tz - fz) * run; climb = up
+        y = height(x, z) + up * top; yaw = run < 1 ? Math.atan2(tx - fx, tz - fz) : side
+        pitch = up > 0 && up < 1 ? -Math.PI / 2 * (f < 0.85 || S.scare >= 0.5 ? 1 : -1) : 0
+      }
+      S.root.position.set(x, y, z); S.root.rotation.set(pitch, yaw, 0, 'YXZ'); S.root.visible = climb < 1 || top < 6
+      S.tail.rotation.z = Math.sin(wall * 2 + S.i) * 0.15
+    }
   }
 }
 
@@ -162,7 +232,15 @@ export class Wildlife {
   onSeen?: (species: string) => void
   /** a deer or rabbit came all the way to you while you kept low and still */
   onFriend?: (species: string, at: THREE.Vector3) => void
-  private birds = new Birds(); private leaps = new Leaps()
+  private birds = new Birds(); private leaps = new Leaps(); private squirrels = new Squirrels()
+  /** the treetops birds may land in, and the big trees squirrels live round (the game hands over the vegetation's canopies) */
+  setTrees(canopies: Perch[], trunks: { x: number; z: number; r: number }[]) {
+    this.birds.perches = canopies.filter((c, i) => i % 3 === 0 && c.r > 1.1 && Math.hypot(c.x, c.z) < 300)
+    const big = trunks.map((t) => { const c = canopies.find((q) => Math.abs(q.x - t.x) < 0.01 && Math.abs(q.z - t.z) < 0.01); return c ? { ...c, tr: t.r } : null }).filter((c): c is Perch & { tr: number } => !!c && Math.hypot(c.x, c.z) < 120)
+    this.squirrels.setTrees(big)
+  }
+  /** a flock sang (x, y, z, voice 0..2) */
+  set onChirp(f: ((x: number, y: number, z: number, k: number) => void) | undefined) { this.birds.onChirp = f }
   /** a fish leapt: ripple the water there */
   set onSplash(f: ((x: number, z: number, s: number) => void) | undefined) { this.leaps.onSplash = f }
 
@@ -173,7 +251,7 @@ export class Wildlife {
     const duckG = part(blob(0.13, '#f1e9d6', 0, 0.08, 0, 0.9, 0.7, 1.4), blob(0.07, '#2f7a5a', 0, 0.22, 0.14), blob(0.03, '#f0a030', 0, 0.21, 0.22, 1, 0.6, 1.4), blob(0.07, '#f1e9d6', 0, 0.12, -0.17, 0.7, 0.8, 1))
     for (let i = 0; i < 5; i++) { const root = new THREE.Group(); root.add(new THREE.Mesh(duckG, mat)); root.traverse((o) => { o.castShadow = true }); this.ducks.push({ root, ph: hash(i, 9) * 6.28, r: 4 + hash(i, 10) * (POND.r - 7), w: (0.05 + hash(i, 11) * 0.05) * (i % 2 ? 1 : -1) }); this.group.add(root) }
     this.setupFolk()
-    this.group.add(this.birds.group, this.leaps.fish)
+    this.group.add(this.birds.group, this.leaps.fish, this.squirrels.group)
   }
 
   private add(w: Walker) { this.walkers.push(w); this.group.add(w.root) }
@@ -212,7 +290,7 @@ export class Wildlife {
   /** wall: shared seconds. people: players' positions, moods: how each one moves (see Mood). night 0..1: rabbits go to ground, deer lie down. */
   update(wall: number, dt: number, people: THREE.Vector3[], night: number, moods: Mood[] = []) {
     const hidden = night > 0.6
-    this.birds.update(wall, dt, people, moods, night); this.leaps.update(wall, people)
+    this.birds.update(wall, dt, people, moods, night); this.leaps.update(wall, people); this.squirrels.update(wall, dt, people, moods, night)
     this.walkers.forEach((w, i) => {
       w.lie += ((hidden ? 1 : 0) - w.lie) * (1 - Math.exp(-dt * 1.2))
       if (w.spec.hop) { w.root.visible = !hidden; if (hidden) return }

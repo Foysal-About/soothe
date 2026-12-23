@@ -1,9 +1,9 @@
 // The few settings the player can change. Saved in localStorage; read by the game, the sound graph and the UI.
 import { useSyncExternalStore } from 'react'
 
-export type Quality = 'auto' | 'low' | 'high'
-export type SkyKind = 'day' | 'sunset' | 'night'
-export const SKY_KINDS: SkyKind[] = ['day', 'sunset', 'night']
+export type Quality = 'auto' | 'low' | 'medium' | 'high' | 'ultra'
+export type SkyKind = 'day' | 'sunset' | 'night' | 'sunrise'
+export const SKY_KINDS: SkyKind[] = ['day', 'sunset', 'night', 'sunrise'] // index is the wire value (`sk`, the `weather` event's z): append only
 export type Weather = 'clear' | 'rain' | 'snow' | 'mist' | 'storm'
 export const WEATHERS: Weather[] = ['clear', 'rain', 'snow', 'mist', 'storm'] // index is the wire value of the `weather` event: append only
 export type Season = 'summer' | 'spring' | 'autumn' | 'winter' | 'auto'
@@ -19,11 +19,11 @@ const clamp = (v: unknown, lo: number, hi: number, d: number) => (typeof v === '
 export function clean(raw: unknown): Settings {
   const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
   return {
-    quality: o.quality === 'low' || o.quality === 'high' ? o.quality : 'auto',
+    quality: ['low', 'medium', 'high', 'ultra'].includes(o.quality as string) ? o.quality as Quality : 'auto',
     music: clamp(o.music, 0, 1, DEFAULTS.music),
     sound: clamp(o.sound, 0, 1, DEFAULTS.sound),
     look: clamp(o.look, LOOK_RANGE[0], LOOK_RANGE[1], DEFAULTS.look),
-    sky: o.sky === 'sunset' || o.sky === 'night' ? o.sky : 'day',
+    sky: o.sky === 'sunset' || o.sky === 'night' || o.sky === 'sunrise' ? o.sky : 'day',
     cycle: o.cycle === true,
     autoCam: o.autoCam !== false, // the camera eases behind you while you walk with the stick (on unless turned off)
     season: SEASONS.includes(o.season as Season) ? o.season as Season : 'summer',

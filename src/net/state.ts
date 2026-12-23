@@ -25,6 +25,8 @@ export interface NetState { x: number; y: number; z: number; yaw: number; sp: nu
   kb?: number; ke?: number
   /** sky (SKY_KINDS index), weather (WEATHERS index), day cycle on, and the sky change counter: the higher counter wins */
   sk?: number; wx?: number; cy?: number; sn?: number; ss?: number
+  /** today's treasure hunt: (day % 1000) * 8 + stage, the higher stage wins (hunt.ts) */
+  ht?: number
   /** when it was saved (seconds since 1970): set by the server or the dummy backend, so the newer of two saved states wins */
   at?: number
   /** Lumen Ridge: what I am doing on the mountain (0 none, 1 climb, 2 rope, 3 holding the rope, 4 giving a boost, 5 pull-up), how far along the wall or rope, offering a hand,
@@ -33,7 +35,10 @@ export interface NetState { x: number; y: number; z: number; yaw: number; sp: nu
   /** my end of the chain is locked (1) */
   ch?: number
   /** the destination I am in (src/three/realms; 0 or absent = the home meadow) */
-  rg?: number }
+  rg?: number
+  /** any other vehicle (src/three/vehicles: 1 helicopter, 2 jeep, 3 tractor, 4 motorboat, 8 train, 9 balloon): the one I sit in and my seat (1..8),
+   *  and, from whoever drove one last, which one the pose describes and the pose itself (x, y, z, heading, speed, pitch, roll, spare channel) */
+  vk?: number; vs?: number; vq?: number; vx?: number; vy?: number; vz?: number; vw?: number; vv?: number; vp?: number; vr?: number; va?: number }
 export interface Member { userId: string; display: string; role: Role | null; appearance: Look | null; status: Presence; state: NetState | null }
 /** username is null until a Google player has chosen one; the dummy backend and old accounts always have it */
 export interface Me { user: { id: string; name: string; display: string; username?: string | null; avatar?: string | null; /** the body they last chose, kept with the account (real backend) */ cid?: CharId | null }; world: { id: string; code: string; members: Member[]; myRole: Role | null } | null }
@@ -60,7 +65,9 @@ export const EVENTS = ['wave', 'heart', 'hug', 'breathe', 'sunset', 'push', 'kis
   // caves (append only): `cave` = took the passage holding hands or chained (x index in CAVES)
   'cave',
   // shared journal (append only): `jnote` = I wrote or took out a page (no text: the partner fetches)
-  'jnote']
+  'jnote',
+  // vehicles (append only): `rotor` = the helicopter's engine started (x 1) or stopped (x 0); `toot` = the train whistle, `burner` = the balloon's burner
+  'rotor', 'toot', 'burner', 'telescope']
 
 /** Anything arriving from the other browser is clamped and whitelisted before it touches the scene. */
 export function cleanState(s: unknown): NetState | null {
@@ -83,6 +90,9 @@ export function cleanState(s: unknown): NetState | null {
     ...(typeof o.gs === 'number' ? { gs: Math.floor(num(o.gs, 0, 7) ?? 0), gx: num(o.gx, -460, 460) ?? 0, gz: num(o.gz, -460, 460) ?? 0, gt: o.gt === 1 ? 1 : 0 } : {}),
     ...(typeof o.sn === 'number' ? { sn: Math.floor(num(o.sn, 0, 1e9) ?? 0), sk: Math.floor(num(o.sk, 0, 7) ?? 0), wx: Math.floor(num(o.wx, 0, 15) ?? 0), cy: o.cy === 1 ? 1 : 0, ...(typeof o.ss === 'number' ? { ss: Math.floor(num(o.ss, 0, 7) ?? 0) } : {}) } : {}),
     ...(typeof o.rg === 'number' ? { rg: Math.floor(num(o.rg, 0, 15) ?? 0) } : {}),
+    ...(typeof o.vk === 'number' && o.vk >= 1 ? { vk: Math.floor(num(o.vk, 1, 15) ?? 1), vs: Math.floor(num(o.vs, 1, 8) ?? 1) } : {}),
+    ...(typeof o.vq === 'number' && o.vq >= 1 && typeof o.vx === 'number' && typeof o.vz === 'number' ? { vq: Math.floor(num(o.vq, 1, 15) ?? 1), vx: num(o.vx, -460, 460) ?? 0, vy: num(o.vy, -50, 200) ?? 0, vz: num(o.vz, -460, 460) ?? 0, vw: num(o.vw, -10, 10) ?? 0, vv: num(o.vv, -40, 40) ?? 0, vp: num(o.vp, -1.5, 1.5) ?? 0, vr: num(o.vr, -1.5, 1.5) ?? 0, va: num(o.va, -2, 2) ?? 0 } : {}),
+    ...(typeof o.ht === 'number' ? { ht: Math.floor(num(o.ht, 0, 7999) ?? 0) } : {}),
     ...(typeof o.at === 'number' ? { at: num(o.at, 0, 1e11) ?? 0 } : {}),
     ...(typeof o.kb === 'number' ? { kb: Math.floor(num(o.kb, 0, 4095) ?? 0), ke: Math.floor(num(o.ke, 0, 1e6) ?? 0) } : {}),
     ...(typeof o.cx === 'number' && typeof o.cz === 'number' ? { cx: num(o.cx, -460, 460) ?? 0, cz: num(o.cz, -460, 460) ?? 0, cw: num(o.cw, -1e4, 1e4) ?? 0, cv: num(o.cv, -40, 40) ?? 0, cs: num(o.cs, -1, 1) ?? 0, cb: o.cb ? 1 : 0 } : {}),

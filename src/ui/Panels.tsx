@@ -36,9 +36,11 @@ function Slider({ label, value, min = 0, max = 1, onChange }: { label: string; v
 const QUALITY: { id: Quality; name: string; hint: string }[] = [
   { id: 'auto', name: 'Auto', hint: 'Balanced; lowers itself if the device struggles.' },
   { id: 'low', name: 'Low', hint: 'Lower resolution, no shadows. Gentlest on a phone.' },
+  { id: 'medium', name: 'Medium', hint: 'Shadows at a softer resolution; a good middle for newer phones.' },
   { id: 'high', name: 'High', hint: 'Sharper picture and shadows.' },
+  { id: 'ultra', name: 'Ultra', hint: 'Crisp shadows over a wider area, grass reaching further. For strong computers.' },
 ]
-const SKIES: [SkyKind, string][] = [['day', 'Day'], ['sunset', 'Sunset'], ['night', 'Night']]
+const SKIES: [SkyKind, string][] = [['sunrise', 'Sunrise'], ['day', 'Day'], ['sunset', 'Sunset'], ['night', 'Night']]
 const SEASON: [Season, string][] = [['spring', 'Spring'], ['summer', 'Summer'], ['autumn', 'Autumn'], ['winter', 'Winter'], ['auto', 'Calendar']]
 const WEATHER: [Weather, string][] = [['clear', 'Clear'], ['rain', 'Rain'], ['snow', 'Snow'], ['mist', 'Mist'], ['storm', 'Storm']]
 const KEYS: [string, string][] = [
@@ -68,7 +70,7 @@ export function SettingsPanel({ onClose, me, onMe }: { onClose: () => void; me?:
     <Modal title="Settings" onClose={onClose}>
       <fieldset className="grid gap-2">
         <legend className="mb-1 text-sm font-semibold text-moss/80">Graphics quality</legend>
-        <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Graphics quality">
+        <div className="grid grid-cols-3 gap-2 sm:grid-cols-5" role="radiogroup" aria-label="Graphics quality">
           {QUALITY.map((q) => <button key={q.id} role="radio" aria-checked={s.quality === q.id} aria-pressed={s.quality === q.id} className="chip" onClick={() => setSettings({ quality: q.id })}>{q.name}</button>)}
         </div>
         <p className="text-xs text-moss/60">{QUALITY.find((q) => q.id === s.quality)!.hint}</p>

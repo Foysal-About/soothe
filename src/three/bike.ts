@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import type { Ride } from './boat'
 import { inCottage } from './landmarks'
-import { ROAD_W, WORLD, height, roadDist, slope, waterDepth } from './terrain'
+import { ROAD_W, WORLD, edgeR, height, roadDist, slope, waterDepth } from './terrain'
 import type { Solid } from './vegetation'
 
 /**
@@ -122,7 +122,7 @@ export class Bike implements Ride {
     this.yaw += angDiff(this.yaw, s.yaw) * k; this.v += (s.v - this.v) * k; this.steer += (s.steer - this.steer) * k
   }
 
-  private blocked(x: number, z: number) { return Math.hypot(x, z) > WORLD.walk + 14 || waterDepth(x, z) > 0.45 || slope(x, z) > 0.62 || inCottage(x, z) }
+  private blocked(x: number, z: number) { return edgeR(x, z) > WORLD.edge + 14 || waterDepth(x, z) > 0.45 || slope(x, z) > 0.62 || inCottage(x, z) }
 
   /** throttle: W pedals, S brakes (and walks it back slowly); steer: A/D. Null input: it rolls to a stop */
   update(dt: number, input: { throttle: number; steer: number } | null, riding: boolean) {

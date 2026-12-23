@@ -1,13 +1,14 @@
 import * as THREE from 'three'
 import { VILLAGE } from './village'
-import { ISLANDS } from './terrain'
+import { ISLANDS, RAIL, STATIONS } from './terrain'
+import { OBSERVATORY, REGIONS } from './outer'
 import { BENCHES, COTTAGE, COTTAGE_K, DOCK, GARDEN, PASTURE, SCENIC, SWING, gardenKind, gardenLocal } from './landmarks'
 import { BRIDGES, ROADS, ROAD_W, WALKS, WORLD, gridIndex, waterLevel } from './terrain'
 
 const GARDEN_TINT: Record<number, string> = { 1: '#e6d8b4', 2: '#e889a8', 3: '#d8344c', 4: '#3b6f36' }
 
 /** world metres covered by the map image, centred on 0,0; +x is right, +z is down (north is -z) */
-export const MAP_SPAN = 640
+export const MAP_SPAN = 800 // the whole walkable rounded square (±372) and a little rim
 
 /**
  * Paints the world once into a canvas, straight from the baked terrain mesh: its vertex colours (grass, paths,
@@ -48,6 +49,8 @@ export function bakeMap(geo: THREE.BufferGeometry, trees: { x: number; z: number
     x.strokeStyle = col; x.lineWidth = Math.max(2, wd * sc)
     for (const r of ROADS) { x.beginPath(); r.forEach(([a, b], i) => (i ? x.lineTo(pxm(a), pxm(b)) : x.moveTo(pxm(a), pxm(b)))); x.stroke() }
   }
+  x.strokeStyle = '#6d5a4a'; x.lineWidth = Math.max(1.5, 1.8 * sc); x.setLineDash([4, 3]) // the railway
+  x.beginPath(); RAIL.forEach(([rx, rz], i) => (i ? x.lineTo(pxm(rx), pxm(rz)) : x.moveTo(pxm(rx), pxm(rz)))); x.stroke(); x.setLineDash([])
   x.strokeStyle = '#b98757'; x.lineWidth = Math.max(2, 2.6 * sc) // bridges
   for (const b of BRIDGES) { x.beginPath(); x.moveTo(pxm(b.ax), pxm(b.az)); x.lineTo(pxm(b.bx), pxm(b.bz)); x.stroke() }
   x.fillStyle = 'rgba(38,84,48,.55)'
@@ -57,7 +60,7 @@ export function bakeMap(geo: THREE.BufferGeometry, trees: { x: number; z: number
   x.save(); x.translate(px(COTTAGE.x), px(COTTAGE.z)); x.rotate(-COTTAGE.yaw); x.scale(COTTAGE_K, COTTAGE_K); x.fillStyle = '#8a5a3c'; x.fillRect(-8.3 * scale, -11.5 * scale, 11.1 * scale, 13.8 * scale); x.fillStyle = '#7d4b3d'; x.fillRect(-8.3 * scale, -0.2 * scale, 11.1 * scale, 0.4 * scale); x.restore() // the cottage
   // the edge of the walkable meadow
   x.strokeStyle = 'rgba(251,244,228,.35)'; x.lineWidth = 1.5; x.setLineDash([5, 5])
-  x.beginPath(); x.arc(px(0), px(0), WORLD.walk * scale, 0, 6.283); x.stroke(); x.setLineDash([])
+  x.beginPath(); for (let i = 0; i <= 160; i++) { const a = (i / 160) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a), k = WORLD.edge / Math.pow(Math.abs(c) ** 8 + Math.abs(s) ** 8, 1 / 8); if (i) x.lineTo(px(c * k), px(s * k)); else x.moveTo(px(c * k), px(s * k)) } x.stroke(); x.setLineDash([]) // the rounded-square edge
   return c
 }
 
@@ -70,4 +73,7 @@ export const PLACES = [
   { x: VILLAGE.x, z: VILLAGE.z, label: 'Lindenbrook', icon: '⌂' },
   ...ISLANDS.map((i) => ({ x: i.x, z: i.z, label: i.name, icon: '◒' })),
   ...SCENIC.map((s) => ({ x: s.x, z: s.z, label: s.name.replace(' picnic', ''), icon: s.icon })),
+  ...REGIONS.map((r) => ({ x: r.x, z: r.z, label: r.name, icon: r.key === 'frost' ? '❄' : r.key === 'farm' ? '✾' : r.key === 'mere' ? '≈' : '☀' })),
+  ...STATIONS.map((s) => ({ x: s.x, z: s.z, label: `${s.name} station`, icon: '▤' })),
+  { x: OBSERVATORY.x, z: OBSERVATORY.z, label: 'Observatory', icon: '✧' },
 ]

@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { Ride } from './boat'
-import { BRIDGES, ROAD_W, WORLD, deckAt, height, landHeight, roadDist, slope, waterDepth } from './terrain'
+import { BRIDGES, ROAD_W, WORLD, edgeR, deckAt, height, landHeight, roadDist, slope, waterDepth } from './terrain'
 import type { Solid } from './vegetation'
 
 /**
@@ -362,7 +362,7 @@ export class Car implements Ride {
   /* ------------------------------------------------------------------ driving ------------------------------------------------------------------ */
   private onRoad(x: number, z: number) { return roadDist(x, z) < ROAD_W + 0.8 || deckAt(x, z) > landHeight(x, z) + 0.3 }
   private blocked(x: number, z: number) {
-    if (Math.hypot(x, z) > WORLD.walk + 14 || waterDepth(x, z) > 0.8) return true
+    if (edgeR(x, z) > WORLD.edge + 14 || waterDepth(x, z) > 0.8) return true
     for (const b of BRIDGES) if (b.kind === 'foot') { const dx = x - b.ax, dz = z - b.az, t = (dx * (b.bx - b.ax) + dz * (b.bz - b.az)) / (b.len * b.len); if (t > -0.03 && t < 1.03 && Math.abs(-dx * (b.bz - b.az) / b.len + dz * (b.bx - b.ax) / b.len) < b.w / 2 + 1.7) return true }
     return false
   }

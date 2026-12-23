@@ -12,9 +12,10 @@ export const FISH: Record<string, Fish[]> = {
   Pond: [{ name: 'Silver minnow' }, { name: 'Golden carp' }, { name: 'Moon koi', rare: true }],
   River: [{ name: 'River trout' }, { name: 'Dusk perch' }, { name: 'Glass eel', rare: true }],
   Lake: [{ name: 'Willow bream' }, { name: 'Mirror pike' }, { name: 'Lantern fish', rare: true }],
+  Sea: [{ name: 'Blue tang' }, { name: 'Sunset wrasse' }, { name: 'Pearl angelfish', rare: true }],
 }
 export const FISH_NAMES = Object.values(FISH).flat().map((f) => f.name)
-const bodyAt = (x: number, z: number) => (Math.hypot(x - POND.x, z - POND.z) < POND.r + 8 ? 'Pond' : LAKES.some((L) => Math.hypot(x - L.x, z - L.z) < L.r * 1.4) ? 'Lake' : 'River')
+const bodyAt = (x: number, z: number) => { if (Math.hypot(x - POND.x, z - POND.z) < POND.r + 8) return 'Pond'; const L = LAKES.find((q) => Math.hypot(x - q.x, z - q.z) < q.r * 1.4); return L ? (L.sea ? 'Sea' : 'Lake') : 'River' }
 const BLOOMS = ['#f2a0b8', '#f7d65a', '#fff4f0', '#b99be8', '#ef7d6a']
 const SPOTS = (() => { // 24 star shell spots: dry, walkable, outside the ridge, fixed seed so both partners hunt the same shells
   const r = rnd(4242), out: THREE.Vector3[] = ISLANDS.map((i) => { const x = i.x + i.r * 0.2; return new THREE.Vector3(x, height(x, i.z) + 0.6, i.z) }) // one on every island
