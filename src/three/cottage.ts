@@ -5,6 +5,7 @@ import { rng } from './noise'
 import { buildAnnex, buildWing } from './annex'
 import { buildGameRoom } from './gameroom'
 import { Coffee } from './coffee'
+import { Cooking } from './cooking'
 import { height, pathDist } from './terrain'
 import type { Quality, Solid } from './vegetation'
 
@@ -336,6 +337,8 @@ export class Cottage {
 
   /** the coffee corner on the kitchen island (see coffee.ts) */
   readonly coffee = new Coffee()
+  /** pancakes or soup on the hob, served at the dining table (see cooking.ts) */
+  readonly cooking = new Cooking()
   private pendulum!: THREE.Object3D
 
   /** old-fashioned wooden pieces: a rocking chair by the fire, a grandfather clock in the hall, and the kitchen island's coffee corner.
@@ -380,12 +383,18 @@ export class Cottage {
       }
       const kl = new THREE.PointLight('#ffc98a', 1.4, 7, 1.8); G.add(at(kl, isl.x, 2.1 / COTTAGE_KV, isl.z)); this.kitchenLight = kl
     }
+    metric(Cottage.HOB.x, 0.925, Cottage.HOB.z).add(this.cooking.hob) // on the induction hob in the kitchen run (annex.ts)
+    metric(Cottage.TABLE.x, 0.8, Cottage.TABLE.z).add(this.cooking.table) // on the dining table
     void part
   }
   private kitchenLight!: THREE.PointLight
   /** where you stand to brew (east side of the island), and the point you face */
   static readonly COFFEE_AT = { x: -5.95, z: 0.7 }
   static readonly COFFEE_FACE = { x: -6.6, z: 0.62 }
+  /** the hob's middle, where you stand to cook, and the dining table's middle (house units, like everything here) */
+  static readonly HOB = { x: -5.9, z: -1.85 }
+  static readonly COOK_AT = { x: -5.9, z: -1.22 }
+  static readonly TABLE = { x: -5.0, z: 0.1 }
 
   private flowerGarden(q: Quality, R: () => number) {
     const stems: THREE.Matrix4[] = [], blooms: { m: THREE.Matrix4; c: THREE.Color }[] = []

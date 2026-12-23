@@ -21,7 +21,7 @@ export const AMBIENT: GhostProfile = { horror: false, hunt: GHOST.HUNT, chase: G
 /** one of the two of you, as the brain sees it */
 export interface Body { p: THREE.Vector3; s: number; yaw: number; speed: number; light: boolean; hide: number; frozen: boolean; safe: boolean }
 type Pt = { x: number; z: number }
-export interface GhostCtx { bodies: Body[]; night: number; hides?: Pt[]; flare?: Pt | null; decoy?: Pt | null; route?: Pt | null; force?: 'hunt' | 'ambush' | null }
+export interface GhostCtx { bodies: Body[]; night: number; hides?: Pt[]; /** circles that block its sight (walls, closed doors, trunks), not its hearing */ blockers?: { x: number; z: number; r: number }[]; flare?: Pt | null; decoy?: Pt | null; route?: Pt | null; force?: 'hunt' | 'ambush' | null }
 export interface GhostEvents { appear(slot: number): void; chase(slot: number): void; boo(slot: number): void; lost(): void; state?(s: GhostState, prev: GhostState, slot: number): void }
 
 const angDiff = (a: number, b: number) => Math.atan2(Math.sin(b - a), Math.cos(b - a))
@@ -170,13 +170,27 @@ export class Ghost {
       }
       const noise = b.speed > 3.5 ? 1 : b.speed > 2.4 ? 0.45 : b.speed > 0.5 ? 0.15 : 0
       const hearR = 34 * noise * pf.hear, seeR = (b.light ? 30 : 8) * pf.see
-      if (d < seeR) { this.aware[b.s] = 2; this.last = { x: b.p.x, z: b.p.z }; this.lastT = this.t }
+      if (d < seeR && (d < 1.6 || !this.blocked(b.p, c.blockers))) { this.aware[b.s] = 2; this.last = { x: b.p.x, z: b.p.z }; this.lastT = this.t }
       else if (d < hearR) {
         this.aware[b.s] = Math.min(2, this.aware[b.s] + 0.55)
         const e = d * 0.15; this.last = { x: b.p.x + rnd(-e, e), z: b.p.z + rnd(-e, e) }; this.lastT = this.t // a sound: roughly from there
       } else this.aware[b.s] = Math.max(0, this.aware[b.s] - 0.2)
       if (this.aware[b.s] >= 2 && this.state !== G.HUNT) { this.target = b.s; this.seen.push({ x: b.p.x, z: b.p.z }); if (this.seen.length > 10) this.seen.shift() }
     }
+  }
+
+  /** is the straight line from it to p cut by a wall, a closed door or a trunk? (circles that hold either end do not count) */
+  blocked(p: Pt, bl?: { x: number; z: number; r: number }[]) {
+    if (!bl) return false
+    const ax = this.pos.x, az = this.pos.z, dx = p.x - ax, dz = p.z - az, L = dx * dx + dz * dz; if (L < 1e-6) return false
+    const x0 = Math.min(ax, p.x), x1 = Math.max(ax, p.x), z0 = Math.min(az, p.z), z1 = Math.max(az, p.z)
+    for (const c of bl) {
+      if (c.x + c.r < x0 || c.x - c.r > x1 || c.z + c.r < z0 || c.z - c.r > z1) continue
+      if ((c.x - ax) ** 2 + (c.z - az) ** 2 < c.r * c.r || (c.x - p.x) ** 2 + (c.z - p.z) ** 2 < c.r * c.r) continue
+      const t = Math.max(0, Math.min(1, ((c.x - ax) * dx + (c.z - az) * dz) / L)), ex = ax + dx * t - c.x, ez = az + dz * t - c.z
+      if (ex * ex + ez * ez < c.r * c.r * 0.8) return true
+    }
+    return false
   }
 
   /** where to look next while searching: a well-used hiding place nearby, a place it found you before, a cell where you keep running */

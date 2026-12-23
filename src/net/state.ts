@@ -24,7 +24,7 @@ export interface NetState { x: number; y: number; z: number; yaw: number; sp: nu
   /** Heart Peak (retired, ignored): kept so older saved states still pass */
   kb?: number; ke?: number
   /** sky (SKY_KINDS index), weather (WEATHERS index), day cycle on, and the sky change counter: the higher counter wins */
-  sk?: number; wx?: number; cy?: number; sn?: number
+  sk?: number; wx?: number; cy?: number; sn?: number; ss?: number
   /** when it was saved (seconds since 1970): set by the server or the dummy backend, so the newer of two saved states wins */
   at?: number
   /** Lumen Ridge: what I am doing on the mountain (0 none, 1 climb, 2 rope, 3 holding the rope, 4 giving a boost, 5 pull-up), how far along the wall or rope, offering a hand,
@@ -54,7 +54,13 @@ export const EVENTS = ['wave', 'heart', 'hug', 'breathe', 'sunset', 'push', 'kis
   // Nightfall (append only)
   'hstart', 'hquit', 'hdoor', 'hfire', 'hlever', 'hflare', 'hdecoy', 'hend', 'hping', 'htree', 'hslam', 'hfake', 'hforce',
   // destinations (append only): `ruse` = a realm spot used (x spot index, z realm id)
-  'ruse']
+  'ruse',
+  // home (append only): `cook` = started a dish (x index in DISHES)
+  'cook',
+  // caves (append only): `cave` = took the passage holding hands or chained (x index in CAVES)
+  'cave',
+  // shared journal (append only): `jnote` = I wrote or took out a page (no text: the partner fetches)
+  'jnote']
 
 /** Anything arriving from the other browser is clamped and whitelisted before it touches the scene. */
 export function cleanState(s: unknown): NetState | null {
@@ -75,7 +81,7 @@ export function cleanState(s: unknown): NetState | null {
     ...(typeof o.ac === 'number' ? { am: Math.floor(num(o.am, 0, 5) ?? 0), aq: num(o.aq, 0, 8) ?? 0, hh: o.hh ? 1 : 0, ...(o.dg ? { dg: 1 } : {}), ac: Math.floor(num(o.ac, 0, 6) ?? 0), ...(o.rd ? { rd: 1 } : {}) } : {}),
     ...(typeof o.hs === 'number' ? { hs: Math.floor(num(o.hs, 0, 399) ?? 0), hd: Math.floor(num(o.hd, 0, 2) ?? 0), hm: Math.floor(num(o.hm, 0, 0xfffffff) ?? 0), hi: Math.floor(num(o.hi, 0, 0xffff) ?? 0), hp: Math.floor(num(o.hp, 0, 63) ?? 0), he: Math.floor(num(o.he, 0, 5) ?? 0) } : {}),
     ...(typeof o.gs === 'number' ? { gs: Math.floor(num(o.gs, 0, 7) ?? 0), gx: num(o.gx, -460, 460) ?? 0, gz: num(o.gz, -460, 460) ?? 0, gt: o.gt === 1 ? 1 : 0 } : {}),
-    ...(typeof o.sn === 'number' ? { sn: Math.floor(num(o.sn, 0, 1e9) ?? 0), sk: Math.floor(num(o.sk, 0, 7) ?? 0), wx: Math.floor(num(o.wx, 0, 15) ?? 0), cy: o.cy === 1 ? 1 : 0 } : {}),
+    ...(typeof o.sn === 'number' ? { sn: Math.floor(num(o.sn, 0, 1e9) ?? 0), sk: Math.floor(num(o.sk, 0, 7) ?? 0), wx: Math.floor(num(o.wx, 0, 15) ?? 0), cy: o.cy === 1 ? 1 : 0, ...(typeof o.ss === 'number' ? { ss: Math.floor(num(o.ss, 0, 7) ?? 0) } : {}) } : {}),
     ...(typeof o.rg === 'number' ? { rg: Math.floor(num(o.rg, 0, 15) ?? 0) } : {}),
     ...(typeof o.at === 'number' ? { at: num(o.at, 0, 1e11) ?? 0 } : {}),
     ...(typeof o.kb === 'number' ? { kb: Math.floor(num(o.kb, 0, 4095) ?? 0), ke: Math.floor(num(o.ke, 0, 1e6) ?? 0) } : {}),

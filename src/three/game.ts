@@ -12,7 +12,7 @@ import { LAKES, POND, ROADS, RIVER_W, WORLD, buildTerrain, height, jungleK, rive
 import { Ghost, type Body, type GhostCtx } from './ghost'
 import { nearSite } from './horror/sites'
 import { Horror } from './horror/horror'
-import { buildVegetation, windU, type Quality, type Solid } from './vegetation'
+import { buildVegetation, seasonize, windU, type Quality, type Solid } from './vegetation'
 import { buildWater } from './water'
 import { Swing } from './swing'
 import { Boat, type Ride } from './boat'
@@ -27,23 +27,27 @@ import { Adventure } from './adventure'
 import { Tether } from './tether'
 import { inRidge, ridgeWaterDist } from './ridge'
 import { Cottage } from './cottage'
+import { COOK_T, DISHES, type Dish } from './cooking'
 import { Paapie } from './paapie'
 import { Ball } from './ball'
 import { sound } from '../audio/sound'
 import { bakeMap } from './minimap'
 import { buildNature, loadNature } from './nature'
 import { OrbitCamera } from './camera'
-import { Input } from './input'
+import { Input, buzz } from './input'
 import { Ambient } from './ambient'
-import { SKY_KINDS, WEATHERS, getSettings, onSettings, setSettings, type Settings } from '../settings'
+import { SKY_KINDS, WEATHERS, getSettings, onSettings, seasonNow, setSettings, type Settings } from '../settings'
 import { Atmosphere } from './atmosphere'
 import { Picnic } from './picnic'
 import { Hollow, HOLLOW_EDGE, HOLLOW_GATE } from './hollow'
 import { Activities, type ActView } from './activities'
 import { Wildlife } from './wildlife'
 import { Village, ZONES, zoneAt } from './village'
-import { getProgress, update as updateProgress } from '../progress'
+import { getProgress, remember, update as updateProgress } from '../progress'
 import { Travel } from './travel'
+import { WorldEvents } from './events'
+import { PhotoDof } from './dof'
+import { CAVES, Caves, arrival, type CaveSite } from './caves'
 import { REALM } from './terrain'
 
 const FOG = 0.0034
@@ -99,6 +103,16 @@ export class Game {
   readonly wild = new Wildlife()
   private zone: string | null = null; private zoneT = 0
   readonly acts = new Activities((t) => this.ctl.ev.message?.(t))
+  /** the Hidden Grotto and the old passage under the meadow */
+  readonly caves = new Caves()
+  /** rainbows and rare starblooms, from the wall clock and the shared weather (no network) */
+  readonly events = new WorldEvents({
+    say: (s) => this.ctl.ev.message?.(s),
+    found: (k, p) => {
+      updateProgress((s) => { s.count[k]++; return s })
+      if (k === 'bloom') { this.spawnHeart(this.tmp.set(p.x, p.y + 1, p.z)); sound.chime('soft'); remember(this.mp?.remote?.live ? `We found a starbloom with ${this.mp.name}.` : 'Found a starbloom, open for just a few minutes.') }
+    },
+  })
   nightK = 0; private throwing = false
   private aim = { on: false, x: 0, y: 0 }
   private aimRing!: THREE.Mesh; private aimDots!: THREE.Points; private aimPos!: THREE.BufferAttribute
@@ -129,6 +143,7 @@ export class Game {
       boat: { x: this.boat.group.position.x, z: this.boat.group.position.z, yaw: this.boat.yaw },
       car: { x: this.car.x, z: this.car.z, yaw: this.car.yaw }, driving: this.ctl.inCar,
       sheep: this.flock.group.children.map((c) => c.position),
+      bloom: this.events.bloomSpot,
     }
   }
   mySlot = 0 // bf 0, gf 1: which end of the plank is theirs
@@ -161,6 +176,7 @@ export class Game {
 
     this.sky = buildSky(); this.scene.add(this.sky.group)
     const terrain = new THREE.Mesh(buildTerrain(mobile ? 240 : 340), new THREE.MeshLambertMaterial({ vertexColors: true }))
+    ;(terrain.material as THREE.Material).onBeforeCompile = (sh) => seasonize(sh, true) // the meadow floor turns gold in autumn and white in winter
     this.terrainGeo = terrain.geometry
     terrain.receiveShadow = true; this.scene.add(terrain); this.homeExtra.push(terrain)
     this.veg = buildVegetation(q); this.scene.add(this.veg.group)
@@ -170,7 +186,7 @@ export class Game {
     { const wp = buildWorldProps(mobile).group; this.homeExtra.push(wp); this.scene.add(wp, this.car.group, this.car.effects, this.bike.group) }
     this.bike.onBump = (s) => sound.thump(s * 0.6)
     this.car.setEnvironment(carEnvironment(this.renderer, SUN_DIR))
-    this.car.onSplash = (x, z, s) => this.water.ripple(x, z, s)
+    this.car.onSplash = (x, z, s) => this.water.splash(x, z, s)
     this.car.onBump = (s) => sound.thump(s)
     this.scene.add(this.avatar.root, this.swing.group, this.boat.group, this.boat.dock, this.flock.group)
 
@@ -186,7 +202,7 @@ export class Game {
     this.ambient = new Ambient(this.scene, mobile) // butterflies, falling leaves, pollen, hearts
     this.ctl.butterflies = this.ambient.butterflyPos
     this.atmo = new Atmosphere({ scene: this.scene, sun: this.sun, hemi: this.hemi, sky: this.sky, water: this.water, grass: this.veg.grassTint, fogBase: FOG, mood: (n) => { this.ambient.setMood(n); this.picnic.setNight(n); this.cottage?.setNight(n); this.nightK = n } }, mobile)
-    this.atmo.snap(getSettings().sky, getSettings().weather); this.skyKey = `${getSettings().sky}|${getSettings().weather}`
+    this.atmo.snap(getSettings().sky, getSettings().weather); this.skyKey = `${getSettings().sky}|${getSettings().weather}|${getSettings().cycle}|${getSettings().season}`
     // the camera stays out of the leaves, the trunks and the swing's tree (all fixed, so gathered once)
     this.hollow = new Hollow(q, nearSite); this.scene.add(this.hollow.group); this.ghost.attach(this.scene)
     { const say = (s: string) => { if (jungleK(this.ctl.pos.x, this.ctl.pos.z) > 0.2) this.ctl.ev.message?.(s) }, who = () => this.mp?.name ?? 'your person'
@@ -198,7 +214,7 @@ export class Game {
         lost: () => say(this.horror.on ? 'It lost your trail. Keep quiet.' : 'It lost you. Phew.'),
       } }
     this.horror = new Horror(this)
-    this.cam = new OrbitCamera(this.camera, { canopies: [...this.veg.canopies, ...this.swing.canopySpheres()], trunks: [...this.veg.solids, ...this.village.solids, ...this.hollow.solids, this.swing.solid] })
+    this.cam = new OrbitCamera(this.camera, { canopies: [...this.veg.canopies, ...this.swing.canopySpheres()], trunks: [...this.veg.solids, ...this.village.solids, ...this.hollow.solids, this.swing.solid, ...this.caves.solids] })
 
     this.ctl.yaw = this.ctl.faceYaw = 2.1
     const garden = buildGarden(q); this.scene.add(garden.group, ...this.benches.map((b) => b.group)); this.homeExtra.push(garden.group)
@@ -212,11 +228,19 @@ export class Game {
     }
      this.veg.flowerSpots.push(...this.cottage.spots)
     const tulips = buildTulipPatches(q, this.veg.solids); this.scene.add(tulips.group); this.homeExtra.push(tulips.group); this.veg.flowerSpots.push(...tulips.spots) // and the wild tulips
-    this.ctl.solids = [...this.veg.solids, ...this.village.solids, ...this.hollow.solids, this.swing.solid, ...garden.solids, ...this.benches.flatMap((b) => b.solids), ...this.cottage.solids]; this.paapie.solids = this.ctl.solids; this.paapie.onHeart = (p) => this.ambient.spawnHeart(p); this.ctl.swing = this.swing; this.ctl.boat = this.boat; this.ctl.car = this.car; this.car.solids = this.ctl.solids; this.parkCar(); this.ctl.bike = this.bike; this.bike.solids = this.ctl.solids; this.parkBike(); this.ctl.bigTrees = this.veg.bigTrees
-    this.ctl.ev = { ...ev, step: (side, power, wet) => { if (this.avatar.footfall === undefined) sound.step(wet ? 'water' : 'grass', side, power, 0) }, splash: (x, z) => { this.water.ripple(x, z, 1.8); setTimeout(() => this.water.ripple(x, z, 1.2), 160) }, ripple: (x, z, s) => { this.water.ripple(x, z, s); ev.ripple?.(x, z, s) }, heart: (p) => { this.spawnHeart(p); ev.heart?.(p) } }
+    this.ctl.solids = [...this.veg.solids, ...this.village.solids, ...this.hollow.solids, this.swing.solid, ...garden.solids, ...this.benches.flatMap((b) => b.solids), ...this.cottage.solids, ...this.caves.solids]; this.paapie.solids = this.ctl.solids; this.paapie.onHeart = (p) => this.ambient.spawnHeart(p); this.ctl.swing = this.swing; this.ctl.boat = this.boat; this.ctl.car = this.car; this.car.solids = this.ctl.solids; this.parkCar(); this.ctl.bike = this.bike; this.bike.solids = this.ctl.solids; this.parkBike(); this.ctl.bigTrees = this.veg.bigTrees
+    this.ctl.ev = { ...ev, step: (side, power, wet) => { if (this.avatar.footfall === undefined) { sound.step(wet ? 'water' : 'grass', side, power, 0); if (wet) this.water.splash(this.ctl.pos.x, this.ctl.pos.z, 0.25 + power * 0.3) } }, splash: (x, z) => { this.water.splash(x, z, 1.8); setTimeout(() => this.water.ripple(x, z, 1.2), 160) }, ripple: (x, z, s) => { this.water.ripple(x, z, s); ev.ripple?.(x, z, s) }, heart: (p) => { this.spawnHeart(p); ev.heart?.(p) } }
 
-    this.scene.add(this.acts.group, this.wild.group, this.village.group); this.wild.onSeen = (s) => { if (!getProgress().seen.includes(s)) { updateProgress((p) => { p.seen.push(s); return p }); this.ctl.ev.message?.(`You spotted a ${s}. Added to the journal.`) } }; this.cottage.setTone(getProgress().home)
+    this.scene.add(this.acts.group, this.wild.group, this.village.group, this.events.group, this.caves.group); this.homeExtra.push(this.caves.group); this.wild.onSeen = (s) => { if (!getProgress().seen.includes(s)) { updateProgress((p) => { p.seen.push(s); return p }); this.ctl.ev.message?.(`You spotted a ${s}. Added to the journal.`) } }; this.cottage.setTone(getProgress().home)
+    this.wild.onSplash = (x, z, k) => this.water.splash(x, z, k)
+    this.wild.onFriend = (sp, at) => { // a shy animal came right up to you
+      this.spawnHeart(this.tmp.set(at.x, at.y + (sp === 'deer' ? 1.6 : 0.6), at.z)); updateProgress((p) => { p.count.befriend++; return p })
+      const pal = this.mp?.remote?.live ? this.mp.name : ''
+      this.ctl.ev.message?.(sp === 'deer' ? 'The deer steps close and sniffs your hand. Stay still…' : 'The rabbit hops right up to you, nose twitching.')
+      remember(pal ? `A ${sp} came right up to us, with ${pal}.` : `A ${sp} came right up to me.`)
+    }
     this.boat.onWake = (x, z, s) => this.water.ripple(x, z, s)
+    this.boat.onOar = (x, z, s) => { if (this.boat.distTo(this.camera.position.x, this.camera.position.z) < 60) this.water.splash(x, z, s) }
     this.flock.onBaa = (x, z) => { // heard from the camera: quieter far away, panned left or right
       const c = this.camera.position, dx = x - c.x, dz = z - c.z, d = Math.hypot(dx, dz) || 1, yaw = this.cam.camYaw
       sound.baa(Math.hypot(x - this.ctl.pos.x, z - this.ctl.pos.z), (dx * -Math.cos(yaw) + dz * Math.sin(yaw)) / d)
@@ -225,6 +249,12 @@ export class Game {
     this.ctl.inCorridor = (x, z) => !REALM.land && inRidge(x, z); this.ctl.noFly = (x, z) => !REALM.land && inRidge(x, z)
     this.input = new Input(canvas, { rotate: (dx, dy) => { this.lastLook = performance.now(); this.cam.rotate(dx, dy) }, horn: () => this.horn(), zoom: (dy) => this.cam.zoom(dy), click: (e) => this.click(e), wave: () => this.interact(), key: (k) => this.key(k), fly: () => this.toggleFlight(), jump: () => this.jump(), hand: () => this.hand(), drag: () => this.adventure?.drag() })
     this.unsub = onSettings(() => { const s = getSettings(); if (s.quality !== this.qual) this.applyQuality(); this.applySky(); this.shareSky(s) })
+    { // the veil for cinematic transitions: a cream wash with the place's name, over the canvas (under nothing that needs a tap)
+      const v = this.veil, t = document.createElement('span')
+      Object.assign(v.style, { position: 'absolute', inset: '0', background: 'radial-gradient(circle at 50% 45%, #fbf4e4, #eadcbd)', opacity: '0', pointerEvents: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: '5', transition: 'opacity .45s ease' })
+      Object.assign(t.style, { font: 'italic 600 clamp(22px, 4.2vw, 42px) Lora, Georgia, serif', color: '#3c5a43', letterSpacing: '0.03em', textAlign: 'center', padding: '0 16px' })
+      v.setAttribute('aria-hidden', 'true'); v.appendChild(t); canvas.insertAdjacentElement('afterend', v)
+    }
     this.ro.observe(canvas)
     this.applyQuality()
     this.raf = requestAnimationFrame(this.loop)
@@ -262,6 +292,36 @@ export class Game {
     if (document.pointerLockElement) document.exitPointerLock()
   }
 
+  private veil = document.createElement('div'); private cineOn = false
+  /**
+   * A cinematic transition: the screen washes to cream with the place's name, `run` moves you (it returns false if it
+   * could not), then the picture fades back while the camera cranes down from high and wide. Reduced motion skips the swoop.
+   */
+  cinematic(run: () => boolean | void, title = '', dark = false) {
+    if (this.cineOn) return; this.cineOn = true
+    const v = this.veil, t = v.firstElementChild as HTMLElement; t.textContent = title; t.style.color = dark ? '#e9e0c9' : '#3c5a43'
+    v.style.background = dark ? 'radial-gradient(circle at 50% 45%, #1a1f1c, #050605)' : 'radial-gradient(circle at 50% 45%, #fbf4e4, #eadcbd)'; v.style.transition = 'opacity .45s ease'; v.style.opacity = '1'
+    setTimeout(() => {
+      let ok = true
+      try { ok = !this.disposed && run() !== false } catch (e) { ok = false; console.warn('transition failed', e) }
+      if (ok && !matchMedia('(prefers-reduced-motion: reduce)').matches) this.cam.reveal()
+      setTimeout(() => { v.style.transition = 'opacity 1.2s ease'; v.style.opacity = '0'; this.cineOn = false }, ok && title ? 650 : 120)
+    }, 480)
+  }
+  /** a destination from the travel panel, with the transition */
+  travelTo(id: number, name: string) { this.cinematic(() => this.travel.go(id), name) }
+  /** through the old passage to the other cave (a partner holding your hand or chained to you comes along) */
+  private passage(to: CaveSite) {
+    this.cinematic(() => {
+      const a = arrival(to); this.teleport(a.x, a.z, a.yaw); this.mp?.sendNow()
+      if (this.tether.linked || this.adventure.holding) this.mp?.emit('cave', { x: CAVES.indexOf(to) })
+    }, to.name, true)
+  }
+  /** my partner took me through the passage by the hand */
+  partnerPassage(i: number) {
+    const to = CAVES[i]; if (!to || !(this.tether.linked || this.adventure.holding) || this.ctl.seat || this.travel.away) return
+    this.cinematic(() => { const a = arrival(to), k = this.mySlot ? 0.8 : -0.8; this.teleport(a.x + Math.cos(a.yaw) * k, a.z - Math.sin(a.yaw) * k, a.yaw); this.mp?.sendNow() }, to.name, true)
+  }
   /** the meadow's meshes: hidden while you are in a destination (Travel) */
   homeObjects(): THREE.Object3D[] {
     return [...this.homeExtra, this.veg.group, this.water.group, this.car.group, this.car.effects, this.bike.group, this.swing.group, this.boat.group, this.boat.dock, this.flock.group,
@@ -290,7 +350,7 @@ export class Game {
   /** swap the player's body (e.g. Momo -> the chosen BF/GF character) */
   setRig(rig: Rig) {
     this.scene.remove(this.avatar.root); this.avatar.dispose?.()
-    this.avatar = rig; this.scene.add(rig.root); this.ctl.legLen = rig.legLen
+    this.avatar = rig; rig.ground = height; this.scene.add(rig.root); this.ctl.legLen = rig.legLen
   }
   /** which body the player has on (sent to the partner); Momo counts as null */
   charId: CharId | null = null
@@ -303,7 +363,7 @@ export class Game {
   /** counts sky changes (a Lamport clock: a change taken from the partner adopts theirs), so the newest choice wins on both screens */
   skySeq = 0
   private shareSky(s: Settings) {
-    const key = `${s.sky}|${s.weather}|${s.cycle}`; if (key === this.skyKey) return
+    const key = `${s.sky}|${s.weather}|${s.cycle}|${s.season}`; if (key === this.skyKey) return
     this.skyKey = key
     if (key !== this.netSky) { this.skySeq++; this.mp?.emit('weather', { x: WEATHERS.indexOf(s.weather), z: SKY_KINDS.indexOf(s.sky) }) }
   }
@@ -331,7 +391,7 @@ export class Game {
   }
   /** the ghost reached me: a jolt, and I am frozen until my partner reaches me (or it carries me off when time runs out) */
   private scared() {
-    const c = this.ctl, pal = this.mp?.remote?.live; this.shakeT = 0.7
+    const c = this.ctl, pal = this.mp?.remote?.live; this.shakeT = 0.7; buzz([60, 40, 120])
     c.cancel(); c.emote = null; this.frozen = this.horror.on ? this.horror.freezeSecs() : pal ? 8 : 5
     c.ev.message?.(pal ? `Boo! The ghost froze you. Only ${this.mp!.name} can break the spell. Hurry!` : 'Boo! The ghost froze you. You cannot move…')
   }
@@ -343,7 +403,7 @@ export class Game {
       this.frozen -= dt
       if (live && near(r!.pos)) { this.frozen = 0; c.ev.message?.(`${who} broke the spell. Run!`); this.ambient.spawnHeart(this.tmp.set(c.pos.x, c.pos.y + 2, c.pos.z)); if (this.horror.on) this.horror.rescued() }
       else if (this.frozen <= 0 && this.horror.on) { this.frozen = 0; this.horror.carried() }
-      else if (this.frozen <= 0) { this.frozen = 0; this.teleport(HOLLOW_EDGE.x, HOLLOW_EDGE.z, HOLLOW_EDGE.yaw + Math.PI); c.ev.message?.('Too late. The ghost carried you off and dropped you at the edge of the jungle.'); this.mp?.sendNow() }
+      else if (this.frozen <= 0) { this.frozen = 0; this.cinematic(() => { this.teleport(HOLLOW_EDGE.x, HOLLOW_EDGE.z, HOLLOW_EDGE.yaw + Math.PI); c.ev.message?.('Too late. The ghost carried you off and dropped you at the edge of the jungle.'); this.mp?.sendNow() }, '', true) }
     }
     if (this.horror.on && live && !(this.horror.pflags & 8) && this.pFrozen > 0 && this.pFrozen < this.horror.freezeSecs() - 1) this.pFrozen = 0 // their screen says they are free
     if (this.pFrozen > 0) {
@@ -373,10 +433,10 @@ export class Game {
   tea() { this.acts.makeTea(this.cottage.inside) }
   plant() { this.acts.plant(this.ctl.pos, this.ctl.faceYaw) }
   waterFlowers() { this.acts.waterNearest(this.ctl.pos) }
-  toHollow() { if (!this.travel.go(0, undefined, true)) return; this.teleport(HOLLOW_GATE.x, HOLLOW_GATE.z, HOLLOW_GATE.yaw) }
-  toMountain() { if (!this.travel.go(0, undefined, true)) return; const c = Adventure.camp; this.teleport(c.x, c.z, c.yaw); this.loadRidge() }
-  /** Space on foot: a jump (in flight Space climbs, in the car it is the handbrake) */
-  jump() { if (this.input.active && !this.ctl.flying && !this.ctl.seat && !(this.frozen > 0)) { if (this.ctl.jump()) this.mp?.sendNow() } }
+  toHollow() { this.cinematic(() => { if (!this.travel.go(0, undefined, true)) return false; this.teleport(HOLLOW_GATE.x, HOLLOW_GATE.z, HOLLOW_GATE.yaw) }, 'Emerald Hollow') }
+  toMountain() { this.cinematic(() => { if (!this.travel.go(0, undefined, true)) return false; const c = Adventure.camp; this.teleport(c.x, c.z, c.yaw); this.loadRidge() }, 'Lumen Ridge') }
+  /** Space on foot: a jump (in flight Space climbs, in the car it is the handbrake; hiding in Nightfall it holds your breath) */
+  jump() { if (this.input.active && !this.ctl.flying && !this.ctl.seat && !(this.frozen > 0) && !this.horror.hiding) { if (this.ctl.jump()) { this.mp?.sendNow(); buzz(12) } } }
   /** E: the mountain's current interaction if there is one, else a wave */
   interact() { if (this.horror?.interact()) return; if (this.travel.away) { const i = this.travel.near(); if (i >= 0 && this.travel.info!.spots[i].kind === 'use') { this.travel.use(i); return } } if (!this.adventure?.interact()) this.ctl.wave() }
   /** letter keys the input does not handle itself (Nightfall's L, R, T, V) */
@@ -418,16 +478,19 @@ export class Game {
   }
   ripple(x: number, z: number, s = 1) { this.water.ripple(x, z, s) }
   /** photo mode: draw one frame and read it back straight away (the canvas does not keep its picture between frames) */
+  private dof: PhotoDof | null = null
   photo(): Promise<Blob | null> {
     const r = this.mp?.remote, c = this.ctl.pos
+    let focus = this.camera.position.distanceTo(this.tmp.set(c.x, c.y + this.avatar.height * 0.8, c.z)) // sharp on you, soft beyond
     if (r && r.rig.root.visible && Math.hypot(r.pos.x - c.x, r.pos.z - c.z) < 25) { // two of you: stand back and frame both
       const sep = Math.hypot(r.pos.x - c.x, r.pos.z - c.z), mx = (c.x + r.pos.x) / 2, mz = (c.z + r.pos.z) / 2, my = (c.y + r.pos.y) / 2 + 1.1
       const d = Math.max(3.6, sep * 1.1 + 2.8), cy = Math.cos(this.cam.camPitch), cp = this.camera.position
       cp.set(mx - Math.sin(this.cam.camYaw) * cy * d, my + Math.sin(this.cam.camPitch) * d, mz - Math.cos(this.cam.camYaw) * cy * d)
       cp.y = Math.max(cp.y, Math.max(height(cp.x, cp.z), waterLevel(cp.x, cp.z)) + 0.5); this.camera.lookAt(mx, my, mz) // the next frame puts the normal camera back
+      focus = cp.distanceTo(this.tmp.set(mx, my, mz))
     }
     this.adventure.onPhoto()
-    this.renderer.render(this.scene, this.camera)
+    try { (this.dof ??= new PhotoDof()).render(this.renderer, this.scene, this.camera, focus) } catch (e) { console.warn('photo blur failed', e); this.renderer.render(this.scene, this.camera) }
     return new Promise((done) => this.canvas.toBlob(done, 'image/png'))
   }
   /** what the contextual menu can offer right now */
@@ -476,6 +539,34 @@ export class Game {
       { k: 'emote', n: 'reach', d: 2.4, fx: () => { if (this.cottage.coffee.brew('me')) { this.mp?.emit('coffee', { x: 1 }); c.ev.message?.('Grinding the beans. It smells wonderful already.') } } },
       { k: 'wait', d: 2.0 }, { k: 'emote', n: 'reach', d: 3.0, fx: () => c.ev.message?.('The kettle sings. A slow pour over the grounds...') },
       { k: 'wait', d: 0.9 }, { k: 'emote', n: 'reach', d: 1.0, fx: () => setTimeout(() => c.ev.message?.('A warm cup of coffee, just for you.'), 900) })
+  }
+  get cookBusy() { return this.cottage.cooking.busy }
+  /** walk to the hob and cook (pancakes or soup); when it is done the meal is laid on the dining table */
+  cook(dish: Dish) {
+    const c = this.ctl, k = this.cottage.cooking; if (k.busy || c.flying) return
+    c.cancel(); c.queue.push({ k: 'post', p: 'stand' })
+    for (const [lx, lz] of this.kitchenRoute()) { const w = cottageWorld(lx, lz); c.queue.push({ k: 'walk', x: w.x, z: w.z, r: 0.35 }) }
+    const at = cottageWorld(Cottage.COOK_AT.x, Cottage.COOK_AT.z), f = cottageWorld(Cottage.HOB.x, Cottage.HOB.z)
+    const say = dish === 'pancakes' ? ['Batter in the pan. It sizzles.', 'Little bubbles. Time to flip...', 'A golden stack, warm and soft.'] : ['Carrots, peas and corn, into the pot.', 'A slow stir. It smells like home.', 'Ladled into bowls, with fresh bread.']
+    const T = COOK_T[dish]
+    c.queue.push({ k: 'walk', x: at.x, z: at.z, r: 0.2 }, { k: 'face', yaw: Math.atan2(f.x - at.x, f.z - at.z) },
+      { k: 'emote', n: 'reach', d: T * 0.35, fx: () => { if (k.start(dish, 'me')) { this.mp?.emit('cook', { x: DISHES.indexOf(dish) }); c.ev.message?.(say[0]) } } },
+      { k: 'emote', n: 'reach', d: T * 0.35, fx: () => c.ev.message?.(say[1]) },
+      { k: 'emote', n: 'reach', d: T * 0.3, fx: () => setTimeout(() => c.ev.message?.(`${say[2]} It's on the table.`), T * 300) })
+  }
+  /** the partner started cooking: the same dish plays on this screen */
+  partnerCook(i: number) { const d = DISHES[i]; if (d && this.cottage.cooking.start(d, 'pal')) this.ctl.ev.message?.(`${this.mp?.name ?? 'Your person'} is cooking ${d}. Come to the kitchen.`) }
+  private ateSerial = 0
+  /** a meal on the table: when you (and your partner, if online) gather round it, share it once */
+  private mealCheck() {
+    const k = this.cottage.cooking; if (k.served <= 0 || this.ateSerial === k.serial) return
+    const tb = cottageWorld(Cottage.TABLE.x, Cottage.TABLE.z), near = (p: THREE.Vector3) => Math.hypot(p.x - tb.x, p.z - tb.z) < 2.4
+    const r = this.mp?.remote, pal = r && r.live && r.here
+    if (!near(this.ctl.pos) || (pal && !near(r.pos))) return
+    this.ateSerial = k.serial
+    this.spawnHeart(this.tmp.set(tb.x, this.ctl.pos.y + 1.4, tb.z))
+    if (pal) { this.ctl.ev.message?.(`Dinner together with ${this.mp!.name}. Nothing tastes better.`); remember(`A meal at the kitchen table with ${this.mp!.name}.`) }
+    else this.ctl.ev.message?.('Warm, simple and delicious.')
   }
   /** the partner started a cup: play the same brew on this screen; the mug ends up in their hand */
   partnerCoffee() { this.cottage.coffee.brew('pal') }
@@ -658,14 +749,19 @@ export class Game {
     hipPivot(this.avatar.root, this.avatar.height * 0.52, this.ctl.flying || this.ctl.flyW > 0 ? this.ctl.tilt : 0, this.ctl.yaw) // the same tilt the root has, so the hips do not slide during take-off and landing
     this.avatar.apply(frame)
     { const ff = this.avatar.footfall // a clip-driven body: the step sound comes from its own feet
-      if (ff !== undefined && ff !== this.lastFoot) { if (this.lastFoot >= 0 && frame.speed > 0.3 && this.ctl.posture === 'stand' && !this.ctl.swimming && !this.ctl.flying && !this.ctl.seat) sound.step(waterDepth(this.ctl.pos.x, this.ctl.pos.z) > 0.04 ? 'water' : 'grass', ff & 1, this.ctl.run, 0); this.lastFoot = ff } }
+      if (ff !== undefined && ff !== this.lastFoot) { if (this.lastFoot >= 0 && frame.speed > 0.3 && this.ctl.posture === 'stand' && !this.ctl.swimming && !this.ctl.flying && !this.ctl.seat) { const wet = waterDepth(this.ctl.pos.x, this.ctl.pos.z) > 0.04; sound.step(wet ? 'water' : 'grass', ff & 1, this.ctl.run, 0); if (wet) this.water.splash(this.ctl.pos.x, this.ctl.pos.z, 0.25 + this.ctl.run * 0.35) } this.lastFoot = ff } }
     this.swing.riders = (this.ctl.onSwing ? 1 : 0) + (this.mp?.remoteSeated ? 1 : 0)
     if (!away) this.swing.update(dt, t)
     const people = this.people; people.length = 0; people.push(this.ctl.pos); if (this.mp?.remote) people.push(this.mp.remote.pos)
-    if (!away) { this.flock.update(Date.now() / 1000, dt, people); this.wild.update(Date.now() / 1000, dt, people, this.nightK); this.village.setNight(this.nightK) }
+    if (!away) { this.flock.update(Date.now() / 1000, dt, people); this.wild.update(Date.now() / 1000, dt, people, this.nightK, this.moods()); this.village.setNight(this.nightK) }
     { const r = this.mp?.remote, cf = this.cottage.coffee, live = r && r.rig.root.visible // a mug in hand goes everywhere with you
       if (this.ctl.flying) cf.putDown('me')
       cf.update(dt, { me: this.handPos(this.avatar, this.ctl.pos, this.ctl.yaw, this.cupA), pal: live ? this.handPos(r.rig, r.pos, r.yaw, this.cupB) : null }, { me: this.ctl.yaw, pal: r?.yaw ?? 0 }) }
+    if (!away) { this.cottage.cooking.update(dt); this.mealCheck() }
+    if (!away) this.caves.update(dt, t, this.ctl.pos, !!this.ctl.seat || this.ctl.flying || this.frozen > 0 || !!this.ctl.held, (to) => this.passage(to), (msg, place) => {
+      this.ctl.ev.message?.(msg)
+      if (place && !getProgress().places.includes(place)) updateProgress((p) => { p.places.push(place); return p })
+    })
     this.travel.update(dt, t)
     if (!away && (this.zoneT -= dt) <= 0) { // entering a named place says its name once and writes it in the journal
       this.zoneT = 0.5; const z = this.ctl.flying ? null : zoneAt(this.ctl.pos.x, this.ctl.pos.z)
@@ -695,6 +791,10 @@ export class Game {
     this.soundT -= dt
     if (this.soundT <= 0) { this.soundT = 0.25; sound.near(away ? this.realmWaterDist() : waterDist(this.ctl.pos.x, this.ctl.pos.z)) }
 
+    // swimming: each arm stroke throws a little water ahead of you
+    { const half = Math.floor(this.ctl.swimCycle * 2)
+      if (this.ctl.swimming && this.ctl.speed > 0.35 && half !== this.strokeN) { const y = this.ctl.yaw, s = half & 1 ? 1 : -1; this.water.splash(this.ctl.pos.x + Math.sin(y) * 0.55 + Math.cos(y) * 0.25 * s, this.ctl.pos.z + Math.cos(y) * 0.55 - Math.sin(y) * 0.25 * s, 0.3) }
+      this.strokeN = half }
     // shallow-water wading leaves ripples
     if (this.ctl.swimming) { const f = this.ctl.moving || this.ctl.speed > 0.3 ? 4 : 1.2; if (Math.floor(t * f) !== Math.floor((t - dt) * f)) this.water.ripple(this.ctl.pos.x, this.ctl.pos.z, f > 2 ? 0.9 : 0.5) }
     else if (this.ctl.inWater && this.ctl.moving && Math.floor(t * 3) !== Math.floor((t - dt) * 3)) this.water.ripple(this.ctl.pos.x, this.ctl.pos.z, 0.7)
@@ -706,6 +806,9 @@ export class Game {
         const k = 1 - Math.exp(-dt * (0.9 + Math.min(1.6, veh.speed / 10)))
         this.cam.yaw += angDiff(this.cam.yaw, veh.yaw + (veh.v < -1 ? Math.PI : 0)) * k; this.cam.pitch += (0.24 - this.cam.pitch) * k * 0.7
       }
+      // on foot with the stick: walking forward, the camera drifts round behind you (a little, and never while you look around)
+      if (!veh && getSettings().autoCam && !inp.kb && inp.mag > 0.25 && inp.y > 0.35 && !this.ctl.seat && !this.ctl.flying && !this.cam.indoor && performance.now() - this.lastLook > 1500)
+        this.cam.yaw += angDiff(this.cam.yaw, this.ctl.yaw) * (1 - Math.exp(-dt * 0.7 * inp.mag))
       const fovT = inCar ? Math.min(1, this.car.speed / 26) * 9 : 0
       this.fovX += (fovT - this.fovX) * (1 - Math.exp(-dt * 3))
       if (Math.abs(this.camera.fov - (this.baseFov + this.fovX)) > 0.02) { this.camera.fov = this.baseFov + this.fovX; this.camera.updateProjectionMatrix() }
@@ -716,23 +819,24 @@ export class Game {
     }
     this.cam.sky += ((this.napping && this.napped ? 1 : 0) - this.cam.sky) * (1 - Math.exp(-dt * 1.6))
     this.avatar.root.visible = this.cam.sky < 0.7 // seen from inside your own head: hide the body
-    this.cam.indoor = this.inHouse && !this.ctl.flyW ? 1 : 0
+    this.cam.indoor = (this.inHouse || (!away && this.caves.k > 0.5)) && !this.ctl.flyW ? 1 : 0
     this.cam.jumping = this.ctl.air && !this.ctl.flying
     this.cam.update(dt, this.ctl.pos, this.ctl.posture, this.avatar.height, this.ctl.flyW)
     if (this.shakeT > 0) { this.shakeT -= dt; const a = this.shakeT * 0.3; this.camera.position.x += (Math.random() - 0.5) * a; this.camera.position.y += (Math.random() - 0.5) * a; this.camera.position.z += (Math.random() - 0.5) * a }
 
     // sun + shadows follow the player
-    this.sun.target.position.copy(this.ctl.pos); this.sun.position.copy(this.ctl.pos).addScaledVector(SUN_DIR, 70)
-    this.sun.target.updateMatrixWorld()
+    this.sunFollow()
+    this.contact()
+    this.renderer.toneMappingExposure = this.atmo.exposure * (1 + 0.28 * this.caves.k) // eyes adjust to the dark of a cave
 
     if (!away) {
     this.adventure.scene?.update(dt, t, this.adventure)
     this.veg.update(this.ctl.pos, this.camera.position)
-    this.water.update(t)
+    this.water.update(t, dt)
     this.hollow.update(dt, t, this.ctl.pos, this.mp?.remote && this.mp.remote.status === 'online' ? this.mp.remote.pos : null, this.mySlot, (s) => this.mp?.onNote?.(s), (p) => this.ambient.spawnHeart(p))
     this.hollow.night = this.nightK
     }
-    this.atmo.setShade(away ? 0 : this.hollow.k)
+    this.atmo.setShade(away ? 0 : this.hollow.k); this.atmo.setCave(away ? 0 : this.caves.k)
     if (away) { this.ghost.setAuthority(false); sound.ghost(0) }
     else { const r = this.mp?.remote, other = r && r.live && r.here ? r.pos : null
       const auth = !other || this.mySlot === 0
@@ -742,6 +846,8 @@ export class Game {
       this.horror.update(dt, t, auth)
       sound.ghost(this.ghost.visible ? Math.max(0, 1 - this.ghost.pos.distanceTo(this.ctl.pos) / 32) : 0) }
     this.atmo.update(dt, this.camera.position)
+    this.seasons(dt, away)
+    { const st = getSettings(); this.events.update(dt, t, { cam: this.camera.position, me: this.ctl.pos, away, flying: this.ctl.flying, sky: st.sky, weather: this.travel.weather ?? st.weather }) }
     if ((this.coupleT -= dt) <= 0) { // a quiet heart now and then while you share the blanket
       this.coupleT = 9; const r = this.mp?.remote, k = this.picnic
       if (k.visible && r && r.status === 'online' && this.ctl.posture === 'sit' && Math.hypot(this.ctl.pos.x - k.x, this.ctl.pos.z - k.z) < 1.8 && Math.hypot(r.pos.x - k.x, r.pos.z - k.z) < 1.8)
@@ -758,11 +864,65 @@ export class Game {
     this.autoSky()
   }
 
+  private sx = new THREE.Vector3(); private sy = new THREE.Vector3(); private sz = new THREE.Vector3(); private sc = new THREE.Vector3()
+  /**
+   * The sun's shadow box follows you, shifted toward where you look (more of the view gets shadows), and is snapped to
+   * whole shadow-map texels in the light's own frame, so shadow edges hold still instead of crawling as you move.
+   */
+  private sunFollow() {
+    const cam = this.sun.shadow.camera as THREE.OrthographicCamera, ext = cam.right, texel = (2 * ext) / this.sun.shadow.mapSize.x
+    const c = this.sc.copy(this.ctl.pos); c.x += Math.sin(this.cam.camYaw) * ext * 0.35; c.z += Math.cos(this.cam.camYaw) * ext * 0.35
+    const z = this.sz.copy(SUN_DIR).normalize(), x = this.sx.set(0, 1, 0).cross(z).normalize(), y = this.sy.copy(z).cross(x) // the shadow camera's axes (it looks along -SUN_DIR, up +Y)
+    const px = Math.round(c.dot(x) / texel) * texel, py = Math.round(c.dot(y) / texel) * texel, pz = c.dot(z)
+    c.copy(x).multiplyScalar(px).addScaledVector(y, py).addScaledVector(z, pz)
+    this.sun.target.position.copy(c); this.sun.position.copy(c).addScaledVector(SUN_DIR, 70)
+    this.sun.target.updateMatrixWorld()
+  }
+  /** soft dark discs under you, your partner and Paapie: they ground the bodies, most of all when sun shadows are off */
+  private blobs: THREE.Mesh[] = []
+  private contact() {
+    if (!this.blobs.length) {
+      const cv = document.createElement('canvas'); cv.width = cv.height = 64
+      const x = cv.getContext('2d')!, g = x.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(0,0,0,0.55)'); g.addColorStop(0.6, 'rgba(0,0,0,0.22)'); g.addColorStop(1, 'rgba(0,0,0,0)')
+      x.fillStyle = g; x.fillRect(0, 0, 64, 64)
+      const tex = new THREE.CanvasTexture(cv), geo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2)
+      for (let i = 0; i < 3; i++) { const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })); m.renderOrder = 1; this.scene.add(m); this.blobs.push(m) }
+    }
+    const r = this.mp?.remote, away = this.travel.away, k = (this.sun.castShadow ? 0.55 : 1) * (1 - 0.6 * this.nightK)
+    const put = (m: THREE.Mesh, p: THREE.Vector3 | null, size: number, show: boolean) => {
+      m.visible = !!p && show; if (!p || !show) return
+      const g = height(p.x, p.z), up = Math.max(0, p.y - g), fade = Math.max(0, 1 - up / 2.5)
+      m.visible = fade > 0.02 && waterDepth(p.x, p.z) < 0.1; m.position.set(p.x, g + 0.03, p.z); m.scale.setScalar(size * (1 + up * 0.35))
+      ;(m.material as THREE.MeshBasicMaterial).opacity = k * fade
+    }
+    const c = this.ctl
+    put(this.blobs[0], c.pos, 0.95, this.avatar.root.visible && !c.inCar && !c.inBoat && !c.swimming)
+    put(this.blobs[1], r ? r.pos : null, 0.95, !!r && r.rig.root.visible && !r.carSeat && !r.inBoat)
+    put(this.blobs[2], away ? null : this.paapie.pos, 0.75, !away)
+  }
+  private strokeN = 0
+  private moodBuf: number[] = []
+  /** how each person reads to the wildlife: 0 low and still, 0.5 standing still, 1 walking, 2 running (see wildlife.ts Mood) */
+  private moods() {
+    const m = this.moodBuf, c = this.ctl, r = this.mp?.remote
+    const mood = (speed: number, post: string, run: boolean) => speed > 3.4 || (run && speed > 2.6) ? 2 : speed > 0.35 ? 1 : post === 'crouch' || post === 'sit' || post === 'lie' ? 0 : 0.5
+    m.length = 0; m.push(c.seat || c.flying ? 0.5 : mood(c.speed, c.posture, c.run > 0.6))
+    if (r) m.push(mood(r.speed, r.posture ?? 'stand', false))
+    return m
+  }
   /** roughly how far open water is in a destination (for the water sound): a few probes around you */
   private realmWaterDist() {
     const p = this.ctl.pos; if (waterDepth(p.x, p.z) > 0.05) return 0
     for (const r of [5, 12, 24]) for (let a = 0; a < 6.28; a += 0.785) if (waterLevel(p.x + Math.cos(a) * r, p.z + Math.sin(a) * r) > -1e5) return r
     return 40
+  }
+  private seasonShown = ''
+  /** the season eases in over a few seconds (plants, grass, ground and falling leaves); destinations keep their own look */
+  private seasons(dt: number, away: boolean) {
+    const now = seasonNow(getSettings().season), u = windU.uSeason.value, k = 1 - Math.exp(-dt * 0.8), off = away && !this.travel.info?.seasonal
+    const tx = off ? 0 : now === 'autumn' ? 1 : 0, ty = off ? 0 : now === 'winter' ? 1 : 0, tz = off ? 0 : now === 'spring' ? 1 : 0
+    u.x += (tx - u.x) * k; u.y += (ty - u.y) * k; u.z += (tz - u.z) * k
+    if (now !== this.seasonShown) { this.seasonShown = now; this.ambient.setSeason(now) }
   }
   private cycleT = 0
   /** day cycle: the same wall-clock phase on both screens, so partners see the same sky without sending anything */
@@ -775,7 +935,7 @@ export class Game {
 
   dispose() {
     this.disposed = true; cancelAnimationFrame(this.raf)
-    this.ro.disconnect(); this.input.dispose(); this.unsub(); this.picnic.dispose()
+    this.ro.disconnect(); this.input.dispose(); this.unsub(); this.picnic.dispose(); this.veil.remove()
     this.mp?.dispose(); this.mp = null
     // shortcut: scene geometry and textures are left to the GC, not disposed; fine while the App mounts one Game for the page's life
     this.renderer.dispose()

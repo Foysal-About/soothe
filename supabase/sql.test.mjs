@@ -143,3 +143,21 @@ test('google profile and usernames', async () => {
   // the world is found again through my_world(), never through a username
   const w = await rpc(G, 'create_world'); assert.equal((await rpc(G, 'my_world')).code, w.code)
 })
+
+test('shared journal', async () => {
+  const X = await user('xia@x.io', 'Xia'), Y = await user('yon@x.io', 'Yon'), Z = await user('zed@x.io', 'Zed')
+  assert.match((await rpc(X, 'add_note', 'hello')).error, /Join a world/)
+  const w = await rpc(X, 'create_world'); await rpc(Y, 'join_world', w.code)
+  assert.match((await rpc(X, 'add_note', '   ')).error, /few words/)
+  const a = await rpc(X, 'add_note', 'first\u0007 page ' + 'x'.repeat(400))
+  assert.equal(a.length, 1); assert.equal(a[0].body.length, 280, 'clipped'); assert.ok(!a[0].body.includes('\u0007'), 'control characters gone'); assert.equal(a[0].mine, true)
+  assert.match((await rpc(X, 'add_note', 'again')).error, /ink/, 'five-second limit')
+  const b = await rpc(Y, 'add_note', 'from yon')
+  assert.equal(b.length, 2); assert.equal(b[0].by, 'Yon'); assert.equal(b[1].mine, false, 'the partner sees it, not as theirs')
+  assert.equal((await rpc(X, 'world_journal')).length, 2, 'both read the same pages')
+  assert.deepEqual(await rpc(Z, 'world_journal'), [], 'outsiders see nothing')
+  assert.equal((await rpc(X, 'delete_note', b[0].id)).length, 2, "cannot remove the partner's page")
+  assert.equal((await rpc(Y, 'delete_note', b[0].id)).length, 1, 'can remove your own')
+  await bad(as(X, 'select * from public.journal'), /permission denied/)
+  await bad(as(null, 'select public.world_journal()', [], 'anon'), /permission denied/)
+})

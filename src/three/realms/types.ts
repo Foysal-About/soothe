@@ -25,6 +25,10 @@ export interface RealmInfo extends RealmLand {
   spawn: { x: number; z: number; yaw: number }
   /** a weather this place always has on your screen (snow in the peaks); otherwise the shared sky */
   weather?: Weather
+  /** follows the shared season (its ground and trees turn; see `seasonal` in vegetation.ts); places like the peaks or the isles do not */
+  seasonal?: boolean
+  /** a weather this place takes in a given season when it has no fixed one (snow in the valley in winter) */
+  seasonWeather?: Partial<Record<'spring' | 'summer' | 'autumn' | 'winter', Weather>>
   /** what there is to find and do here (plain data, so tests and the HUD can read it before the meshes exist) */
   spots: RealmSpot[]
   zones: RealmZone[]

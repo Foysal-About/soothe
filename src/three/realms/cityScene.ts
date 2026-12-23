@@ -3,7 +3,7 @@
 // verges, the hills and the sea floor. Facades share one window texture whose lit panes glow at night.
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import type { Solid } from '../vegetation'
+import { seasonal, type Solid } from '../vegetation'
 import type { RealmQuality, RealmScene } from './types'
 import { CITY, G, LOT, HALF_X, NORTH, QUAY, PARK, POND, FOUNTAIN, PIER, MOLE, TOWER, STAIR, CAFE, MARKET, WHEEL, COURT, ALLEY, isRoad, inPark } from './city'
 import { ground, water, paint, box, cyl, cone, gable, merged, instanced, place, wall, roomWalls, sign, glow, rng, rgb, lerpRGB, fbm, type RGB } from './kit'
@@ -466,7 +466,7 @@ export function build(q: RealmQuality): RealmScene {
     const roofs = instanced(new THREE.ConeGeometry(0.75, 1, 4).translate(0, 0.5, 0), new THREE.MeshLambertMaterial({ color: '#b5603f' }), roofM, false); group.add(roofs)
   }
   const trunks = instanced(new THREE.CylinderGeometry(0.12, 0.2, 1, 6).translate(0, 0.5, 0), new THREE.MeshLambertMaterial({ color: '#6b4f3a' }), trunkM)
-  const crowns = instanced(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshLambertMaterial({ color: '#ffffff' }), crownM)
+  const crowns = instanced(new THREE.IcosahedronGeometry(1, 1), seasonal(new THREE.MeshLambertMaterial({ color: '#ffffff' })), crownM)
   crownC.forEach((c, i) => crowns.setColorAt(i, c)); group.add(trunks, crowns)
 
   // ---------- street lamps (poles instanced, heads glow, halos as one Points) ----------

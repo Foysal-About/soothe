@@ -8,7 +8,7 @@ import { REALM } from './terrain'
 import { REALMS, realmById, type RealmInfo, type RealmScene, type RealmSpot } from './realms'
 import { disposeGroup, glow } from './realms/kit'
 import { getProgress, update as updateProgress } from '../progress'
-import type { Weather } from '../settings'
+import { getSettings, seasonNow, type Weather } from '../settings'
 import type { CamColliders } from './camera'
 import type { Solid } from './vegetation'
 
@@ -45,7 +45,7 @@ export class Travel {
 
   get away() { return this.id !== 0 }
   /** the weather this place forces on your screen (snow in the peaks), else null = the shared sky */
-  get weather(): Weather | null { return this.info?.weather ?? null }
+  get weather(): Weather | null { const i = this.info; return i?.weather ?? i?.seasonWeather?.[seasonNow(getSettings().season)] ?? null }
   /** is a body at destination `rg` in the same place as me? */
   here(rg: number | undefined) { return (rg ?? 0) === this.id }
 

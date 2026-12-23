@@ -4,7 +4,7 @@
 // with a rough lid above so the cut is never seen from outside.
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import type { Solid } from '../vegetation'
+import { seasonal, type Solid } from '../vegetation'
 import type { Sphere } from '../camera'
 import type { RealmQuality, RealmScene } from './types'
 import { MISTWOOD, HOLLOW_TREE, MOONWELL, FALLS_POOL, STONES, KNOLL, MASSIF, BRIDGE, GLADE, CLEFT, ravineZ, bridgeY } from './mistwood'
@@ -159,7 +159,7 @@ export function build(q: RealmQuality): RealmScene {
   }
   const barkMat = new THREE.MeshLambertMaterial({ color: '#ffffff' })
   const trunks = instanced(trunkGeo, barkMat, trunkM); trunkC.forEach((c, i) => trunks.setColorAt(i, c)); group.add(trunks)
-  const blobs = instanced(lumpy(new THREE.IcosahedronGeometry(1, 1), 0.25, 1.3), new THREE.MeshLambertMaterial({ color: '#ffffff', flatShading: true }), blobM)
+  const blobs = instanced(lumpy(new THREE.IcosahedronGeometry(1, 1), 0.25, 1.3), seasonal(new THREE.MeshLambertMaterial({ color: '#ffffff', flatShading: true })), blobM)
   blobC.forEach((c, i) => blobs.setColorAt(i, c)); group.add(blobs)
   group.add(instanced(new THREE.ConeGeometry(0.28, 1, 4).rotateX(Math.PI).translate(0, -0.5, 0), new THREE.MeshLambertMaterial({ color: '#9fb07e' }), mossM, false))
 

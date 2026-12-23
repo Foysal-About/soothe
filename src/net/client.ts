@@ -46,6 +46,13 @@ async function toMe(): Promise<Me> {
   }
 }
 
+/** call a SQL function and hand back its JSON as is (the shared journal; the caller cleans it) */
+export async function rpcData(fn: string, args?: Record<string, unknown>): Promise<unknown> {
+  const { data, error } = await (await supa()).rpc(fn, args)
+  if (error) throw new Error(error.message)
+  if (data && typeof data === 'object' && !Array.isArray(data) && 'error' in data) throw new Error(String((data as { error: unknown }).error))
+  return data
+}
 async function rpc(fn: string, args?: Record<string, unknown>) {
   const { data, error } = await (await supa()).rpc(fn, args)
   if (error) throw new Error(error.message)

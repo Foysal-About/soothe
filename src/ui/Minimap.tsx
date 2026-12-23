@@ -51,6 +51,10 @@ export function Minimap({ game, visible }: { game: () => Game | null; visible: b
         x.beginPath(); x.roundRect(-cw / 2, -cl / 2, cw, cl, 2); x.fill(); x.stroke(); x.restore()
         x.save(); x.translate(sx(v.boat.x), sy(v.boat.z)); x.rotate(Math.PI - v.boat.yaw)
         x.fillStyle = '#8a5f3c'; x.beginPath(); x.ellipse(0, 0, 2.6, 6, 0, 0, 6.283); x.fill(); x.restore()
+        if (v.bloom && whole) { // a rare starbloom is open: a lilac ring on the full map only, so the corner map still leaves some searching
+          x.strokeStyle = '#b9a8ff'; x.lineWidth = 2.5; x.beginPath(); x.arc(sx(v.bloom.x), sy(v.bloom.z), 9 + 2 * Math.sin(performance.now() / 300), 0, 6.283); x.stroke()
+          x.fillStyle = '#efeaff'; x.beginPath(); x.arc(sx(v.bloom.x), sy(v.bloom.z), 3, 0, 6.283); x.fill()
+        }
         if (v.partner) {
           x.globalAlpha = v.partner.here ? 1 : 0.5
           x.fillStyle = '#f56f92'; x.strokeStyle = '#fbf4e4'; x.lineWidth = 2

@@ -6,9 +6,11 @@ export type SkyKind = 'day' | 'sunset' | 'night'
 export const SKY_KINDS: SkyKind[] = ['day', 'sunset', 'night']
 export type Weather = 'clear' | 'rain' | 'snow' | 'mist' | 'storm'
 export const WEATHERS: Weather[] = ['clear', 'rain', 'snow', 'mist', 'storm'] // index is the wire value of the `weather` event: append only
-export interface Settings { quality: Quality; music: number; sound: number; look: number; sky: SkyKind; weather: Weather; cycle: boolean }
+export type Season = 'summer' | 'spring' | 'autumn' | 'winter' | 'auto'
+export const SEASONS: Season[] = ['summer', 'spring', 'autumn', 'winter', 'auto'] // index is the wire value (`ss` in NetState): append only
+export interface Settings { quality: Quality; music: number; sound: number; look: number; sky: SkyKind; weather: Weather; cycle: boolean; season: Season; autoCam: boolean }
 
-export const DEFAULTS: Settings = { quality: 'auto', music: 1, sound: 1, look: 1, sky: 'day', weather: 'clear', cycle: false }
+export const DEFAULTS: Settings = { quality: 'auto', music: 1, sound: 1, look: 1, sky: 'day', weather: 'clear', cycle: false, season: 'summer', autoCam: true }
 export const LOOK_RANGE = [0.4, 2.2] as const
 const KEY = 'soothe-settings'
 const clamp = (v: unknown, lo: number, hi: number, d: number) => (typeof v === 'number' && isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d)
@@ -23,6 +25,8 @@ export function clean(raw: unknown): Settings {
     look: clamp(o.look, LOOK_RANGE[0], LOOK_RANGE[1], DEFAULTS.look),
     sky: o.sky === 'sunset' || o.sky === 'night' ? o.sky : 'day',
     cycle: o.cycle === true,
+    autoCam: o.autoCam !== false, // the camera eases behind you while you walk with the stick (on unless turned off)
+    season: SEASONS.includes(o.season as Season) ? o.season as Season : 'summer',
     weather: WEATHERS.includes(o.weather as Weather) ? o.weather as Weather : o.rain === true ? 'rain' : 'clear', // older saves had a rain on/off
   }
 }
@@ -38,3 +42,10 @@ export function setSettings(p: Partial<Settings>) {
 }
 export function onSettings(f: () => void) { subs.add(f); return () => { subs.delete(f) } }
 export const useSettings = () => useSyncExternalStore(onSettings, getSettings)
+
+/** the season actually shown: 'auto' follows the calendar month (northern hemisphere), the same on every screen */
+export function seasonNow(s: Season, d = new Date()): Exclude<Season, 'auto'> {
+  if (s !== 'auto') return s
+  const m = d.getMonth()
+  return m >= 2 && m <= 4 ? 'spring' : m >= 5 && m <= 7 ? 'summer' : m >= 8 && m <= 10 ? 'autumn' : 'winter'
+}

@@ -10,7 +10,8 @@ import { gait } from '../character/gait'
 import { height as groundY, waterDepth } from './terrain'
 import { SUN_YAW } from './sky'
 import { Picnic } from './picnic'
-import { SKY_KINDS, WEATHERS, getSettings, setSettings, type SkyKind, type Weather } from '../settings'
+import { clearJournal, journalHooks, partnerWrote } from '../net/journal'
+import { SEASONS, SKY_KINDS, WEATHERS, getSettings, setSettings, type SkyKind, type Weather } from '../settings'
 import { sound } from '../audio/sound'
 import { towSpot } from './adventure'
 import type { Ride } from './boat'
@@ -20,7 +21,7 @@ const DELAY = 110 // ms: render the partner slightly in the past so there are al
 const MAX_EXTRAP = 250
 const MOMENTS: Record<string, string> = {
   hug: 'A warm hug with {n}.', smooch: 'A kiss with {n}.', slowdance: 'A slow dance with {n}.', stars: 'Looking up at the stars with {n}.',
-  sunset: 'Watching the sunset with {n}.', picnic: 'A picnic with {n}.', flower: 'A flower between you and {n}.', campfire: 'A campfire with {n}.',
+  sunset: 'Watching the sunset with {n}.', picnic: 'A picnic with {n}.', flower: 'A flower between you and {n}.', campfire: 'A campfire with {n}.', cook: 'Cooking in the cottage kitchen with {n}.',
 }
 const WEATHER_NOTE: Record<Weather, string> = { clear: 'cleared the sky', rain: 'brought a gentle rain', snow: 'made it snow', mist: 'let the mist roll in', storm: 'called up a thunderstorm' }
 const angDiff = (a: number, b: number) => Math.atan2(Math.sin(b - a), Math.cos(b - a))
@@ -88,6 +89,8 @@ export class RemotePlayer {
   /** sitting on something with no state of its own (a bench): the sent position already is the seat */
   /** 0 not on the tandem, 1 in front, 2 behind */
   get bikeSeat() { return this.tgt.yt > 0 && this.status === 'online' ? this.tgt.yt : 0 }
+  /** their posture as last sent (stand, crouch, sit, lie, perch) */
+  get posture() { return this.tgt.po }
   get perched() { return this.tgt.po === 'perch' && !this.tgt.sg && !this.tgt.bt && !this.tgt.ct && !this.tgt.yt && this.status === 'online' }
   private prevYaw = 0; private turnLean = 0; private speedLean = 0
   private tilt = 0; private flyW = 0; private tmpV = new THREE.Vector3()
@@ -105,7 +108,7 @@ export class RemotePlayer {
     const m = this.member
     this.rig?.dispose?.(); if (this.rig) this.game.scene.remove(this.rig.root)
     const role = m.role ?? 'gf'
-    this.rig = makeCharacter(this.cid ?? defaultChar(role), m.appearance ?? defaultLook(role), makeRig)
+    this.rig = makeCharacter(this.cid ?? defaultChar(role), m.appearance ?? defaultLook(role), makeRig); this.rig.ground = groundY // feet on the slope, same as ours
     this.game.scene.add(this.rig.root)
     this.rig.root.visible = !!m.state || this.buf.length > 0 // a rebuilt rig stays shown once we have heard from them
   }
@@ -277,6 +280,7 @@ export class Multiplayer {
     net.onMsg = (m) => this.onMsg(m)
     const ev = game.ctl.ev, orig = this.origHeart = ev.heart // every heart you make, by tap, hug or button, floats up for them too
     ev.heart = (p) => { orig?.(p); this.emit('heart') }
+    journalHooks.wrote = () => this.emit('jnote')
   }
 
   /** answering a hug or a kiss must not pull you off a seat, out of the sky or off the wall */
@@ -343,6 +347,9 @@ export class Multiplayer {
     }
     else if (n === 'boost' || n === 'rope' || n === 'photo' || n === 'letgo') this.game.adventure?.onEvent(n, d)
     else if (n === 'coffee') this.game.partnerCoffee()
+    else if (n === 'cook') this.game.partnerCook(Math.round(d.x ?? 0))
+    else if (n === 'cave') this.game.partnerPassage(Math.round(d.x ?? 0))
+    else if (n === 'jnote') { partnerWrote(); this.onNote?.(`${this.name} wrote in your journal.`) }
     else if (n === 'bell') { if (Math.hypot(this.game.ctl.pos.x - r.pos.x, this.game.ctl.pos.z - r.pos.z) < 40) sound.chime('bell') }
     else if (n === 'horn') { const far = Math.hypot(this.game.camera.position.x - r.pos.x, this.game.camera.position.z - r.pos.z); sound.horn(Math.max(0.15, 1 - far / 90)) }
     else if (n === 'drag') { // they called me over: fly to their side
@@ -369,7 +376,7 @@ export class Multiplayer {
   get remoteInBoat() { return !!this.remote?.inBoat }
   sendNow() { this.lastKey = '' }
   /** the partner picked this sky: show it, and do not send it back to them */
-  private skyFrom(sky: SkyKind, weather: Weather, cycle = getSettings().cycle) { this.game.netSky = `${sky}|${weather}|${cycle}`; setSettings({ sky, weather, cycle }) }
+  private skyFrom(sky: SkyKind, weather: Weather, cycle = getSettings().cycle, season = getSettings().season) { this.game.netSky = `${sky}|${weather}|${cycle}|${season}`; setSettings({ sky, weather, cycle, season }) }
   /** the partner's sky rides in every state message: take it when their change is newer (a tie goes to bf), so a late join or a dropped event still matches */
   /** where I am (rg), and the same packed into the saved kb field (bits 5..8) so a reload puts me back there with no migration */
   private realmFields() {
@@ -380,9 +387,10 @@ export class Multiplayer {
     const g = this.game; if (s.sn === undefined || s.sn < g.skySeq || (s.sn === g.skySeq && g.mySlot === 0)) return
     g.skySeq = s.sn
     const sky = SKY_KINDS[s.sk ?? 0] ?? 'day', weather = WEATHERS[s.wx ?? 0] ?? 'clear', cycle = s.cy === 1, cur = getSettings()
-    if (cur.sky !== sky || cur.weather !== weather || cur.cycle !== cycle) this.skyFrom(sky, weather, cycle)
+    const season = s.ss === undefined ? cur.season : SEASONS[s.ss] ?? cur.season // an older partner sends no season: keep ours
+    if (cur.sky !== sky || cur.weather !== weather || cur.cycle !== cycle || cur.season !== season) this.skyFrom(sky, weather, cycle, season)
   }
-  private skyFields() { const s = getSettings(); return { sk: SKY_KINDS.indexOf(s.sky), wx: WEATHERS.indexOf(s.weather), cy: s.cycle ? 1 : 0, sn: this.game.skySeq } }
+  private skyFields() { const s = getSettings(); return { sk: SKY_KINDS.indexOf(s.sky), wx: WEATHERS.indexOf(s.weather), cy: s.cycle ? 1 : 0, ss: SEASONS.indexOf(s.season), sn: this.game.skySeq } }
   emit(n: string, d: Record<string, number> = {}) { this.net.send({ t: 'e', n, d }); this.moment(n) }
   /** shared moments go into the journal on both screens: the sender's emit and the receiver's onEvent see the same event */
   private moment(n: string) { const m = MOMENTS[n]; if (m && this.status === 'online') remember(m.replace('{n}', this.name)) }
@@ -497,5 +505,5 @@ export class Multiplayer {
     const s = pk.seat(g.mySlot); c.picnicAt(s.x, s.z, s.yaw)
   }
 
-  dispose() { this.game.ctl.ev.heart = this.origHeart; this.net.onMsg = undefined; this.net.onStatus = undefined; this.remote?.dispose(); this.net.close() }
+  dispose() { journalHooks.wrote = () => {}; clearJournal(); this.game.ctl.ev.heart = this.origHeart; this.net.onMsg = undefined; this.net.onStatus = undefined; this.remote?.dispose(); this.net.close() }
 }

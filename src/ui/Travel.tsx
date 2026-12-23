@@ -8,7 +8,7 @@ import { Icon } from './Icon'
 /** the travel cards: home and every destination, with what you have found there and where your partner is */
 export function TravelPanel({ game, v, onClose }: { game: Game; v: TravelView; onClose: () => void }) {
   const p = useProgress()
-  const go = (id: number) => { if (game.travel.go(id)) onClose() }
+  const go = (id: number) => { game.travelTo(id, id ? REALMS.find((r) => r.id === id)?.name ?? '' : 'Home meadow'); onClose() }
   const card = (id: number, name: string, blurb: string, found: string) => (
     <li key={id}>
       <button className="tile w-full !items-start !justify-start gap-1 text-left" aria-current={v.id === id || undefined} disabled={v.id === id} onClick={() => go(id)}>
@@ -47,7 +47,7 @@ export function RealmHud({ game, v }: { game: Game; v: TravelView }) {
       )}
       <div className="pointer-events-none absolute inset-x-0 top-[24%] flex flex-wrap justify-center gap-2">
         {v.spot && <button className="chip pointer-events-auto" onClick={() => game.travel.use(v.spot!.i)}><Icon n={v.spot.kind === 'sit' ? 'seat' : 'hand'} />{v.spot.kind === 'use' ? 'E · ' : ''}{v.spot.label}</button>}
-        {joinable && <button className="chip pointer-events-auto" onClick={() => game.travel.go(v.pal)}><Icon n="globe" />Join {v.palName} in {palPlace}</button>}
+        {joinable && <button className="chip pointer-events-auto" onClick={() => game.travelTo(v.pal, palPlace)}><Icon n="globe" />Join {v.palName} in {palPlace}</button>}
       </div>
     </>
   )

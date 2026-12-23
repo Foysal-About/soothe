@@ -57,3 +57,19 @@ test('a solo player with a character can join a partner room', async () => {
   expect(j.world!.myRole).toBeNull() // picks again; gf is taken, so the hub offers bf
   await expect(localApi('world/leave')).resolves.toBeTruthy() // no role yet: may still leave
 })
+
+test('shared journal: both partners read the same pages, only your own can be taken out', async () => {
+  const { localApi, localJournal } = await import('./local'), { cleanNotes } = await import('./journal')
+  await localApi('register', { name: 'cara', password: 'secret1' })
+  expect(() => localJournal('add', 'hi')).toThrow(/Join a world/)
+  const w = (await localApi('world/create')).world!
+  const a = cleanNotes(localJournal('add', 'our first page\u0007'))
+  expect(a).toHaveLength(1); expect(a[0].mine).toBe(true); expect(a[0].body).toBe('our first page')
+  expect(() => localJournal('add', 'too soon')).toThrow(/ink/)
+  tab()
+  await localApi('register', { name: 'dev', password: 'secret2' }); await localApi('world/join', { code: w.code })
+  const b = cleanNotes(localJournal('list'))
+  expect(b).toHaveLength(1); expect(b[0].mine).toBe(false); expect(b[0].by).toBe('cara')
+  expect(cleanNotes(localJournal('delete', b[0].id))).toHaveLength(1) // not theirs
+  expect(cleanNotes([{ id: 1, body: '' }, { id: 'x', body: 'a' }, { id: 2, body: 'ok', mine: 'yes' }])).toEqual([{ id: 2, body: 'ok', at: 0, mine: false, by: 'Friend' }])
+})

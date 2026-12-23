@@ -11,14 +11,15 @@ interface Look {
   sun: string; sunI: number; dir: [number, number, number]; glow: string; band: string
   hemiSky: string; hemiGround: string; hemiI: number
   grass: [number, number, number]; tone: string; stars: number; water: number
+  exp: number // tone-mapping exposure: night is opened up a little so it reads as moonlit, not black
 }
 const LOOKS: Record<SkyKind, Look> = {
-  day: { horizon: '#e9f0e2', mid: '#9fd3f2', zenith: '#4d9be0', fog: '#d6e6ee', fogK: 1, sun: '#ffe1b0', sunI: 2.3, dir: [-0.55, 0.42, 0.62], glow: '#ffcc80', band: '#000000', hemiSky: '#cfe6ff', hemiGround: '#86a85a', hemiI: 1.7, grass: [1.04, 1, 0.9], tone: '#ffffff', stars: 0, water: 1 },
-  sunset: { horizon: '#ffb673', mid: '#f0788f', zenith: '#3c4696', fog: '#f4b394', fogK: 1.1, sun: '#ff8a4a', sunI: 2.3, dir: [-0.55, 0.33, 0.62], glow: '#ff8440', band: '#ff5a38', hemiSky: '#ffc2b0', hemiGround: '#8a5f4c', hemiI: 1.1, grass: [1.02, 0.74, 0.6], tone: '#ffc4b0', stars: 0, water: 0.9 },
-  night: { horizon: '#1d2a4a', mid: '#131d3c', zenith: '#050a1c', fog: '#18223e', fogK: 1.2, sun: '#a9bcff', sunI: 0.7, dir: [-0.4, 0.5, 0.6], glow: '#cfdcff', band: '#1a2a5c', hemiSky: '#5568a8', hemiGround: '#243044', hemiI: 0.75, grass: [0.34, 0.44, 0.6], tone: '#3b4a78', stars: 1, water: 0.5 },
+  day: { horizon: '#e9f0e2', mid: '#9fd3f2', zenith: '#4d9be0', fog: '#d6e6ee', fogK: 1, sun: '#ffe1b0', sunI: 2.3, dir: [-0.55, 0.42, 0.62], glow: '#ffcc80', band: '#000000', hemiSky: '#cfe6ff', hemiGround: '#86a85a', hemiI: 1.7, grass: [1.04, 1, 0.9], tone: '#ffffff', stars: 0, water: 1, exp: 1 },
+  sunset: { horizon: '#ffb673', mid: '#f0788f', zenith: '#3c4696', fog: '#f4b394', fogK: 1.1, sun: '#ff8a4a', sunI: 2.3, dir: [-0.55, 0.33, 0.62], glow: '#ff8440', band: '#ff5a38', hemiSky: '#ffc2b0', hemiGround: '#8a5f4c', hemiI: 1.1, grass: [1.02, 0.74, 0.6], tone: '#ffc4b0', stars: 0, water: 0.9, exp: 1.04 },
+  night: { horizon: '#1d2a4a', mid: '#131d3c', zenith: '#050a1c', fog: '#18223e', fogK: 1.2, sun: '#a9bcff', sunI: 0.7, dir: [-0.4, 0.5, 0.6], glow: '#cfdcff', band: '#1a2a5c', hemiSky: '#5568a8', hemiGround: '#243044', hemiI: 0.75, grass: [0.34, 0.44, 0.6], tone: '#3b4a78', stars: 1, water: 0.5, exp: 1.22 },
 }
 const FLASH = new THREE.Color('#dfe6ff')
-const RAIN_GREY = new THREE.Color('#8a96a2'), MIST_GREY = new THREE.Color('#c9d3da'), JUNGLE_FOG = new THREE.Color('#2f5a40'), DREAD_FOG = new THREE.Color('#06090b')
+const RAIN_GREY = new THREE.Color('#8a96a2'), MIST_GREY = new THREE.Color('#c9d3da'), JUNGLE_FOG = new THREE.Color('#2f5a40'), DREAD_FOG = new THREE.Color('#06090b'), CAVE_FOG = new THREE.Color('#14202a')
 const mix = (a: number, b: number, k: number) => a + (b - a) * k
 const hash = (n: number) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x) }
 
@@ -35,7 +36,7 @@ export class Atmosphere {
   private target: SkyKind = 'day'; private rainT = 0; private rainK = 0; private snowT = 0; private snowK = 0; private mistT = 0; private mistK = 0; private stormT = 0; private stormK = 0
   private flash = 0; private strike = -1 // lightning: brightness now, and the wall-clock second of the last strike
   private grey = new THREE.Color()
-  private c = { horizon: new THREE.Color(), mid: new THREE.Color(), zenith: new THREE.Color(), fog: new THREE.Color(), sun: new THREE.Color(), glow: new THREE.Color(), band: new THREE.Color(), hemiSky: new THREE.Color(), hemiGround: new THREE.Color(), tone: new THREE.Color(), dir: new THREE.Vector3(), grass: new THREE.Vector3(), sunI: 0, hemiI: 0, fogK: 1, stars: 0, water: 1 }
+  private c = { horizon: new THREE.Color(), mid: new THREE.Color(), zenith: new THREE.Color(), fog: new THREE.Color(), sun: new THREE.Color(), glow: new THREE.Color(), band: new THREE.Color(), hemiSky: new THREE.Color(), hemiGround: new THREE.Color(), tone: new THREE.Color(), dir: new THREE.Vector3(), grass: new THREE.Vector3(), sunI: 0, hemiI: 0, fogK: 1, stars: 0, water: 1, exp: 1 }
   private tmp = new THREE.Color(); private tone = new THREE.Color()
   private settling = true
   private rain: Rain; private snow: Snow
@@ -43,6 +44,8 @@ export class Atmosphere {
   constructor(p: Parts, mobile: boolean) { this.p = p; this.rain = new Rain(p.scene, mobile); this.snow = new Snow(p.scene, mobile); this.snap('day', 'clear') }
 
   get raining() { return this.rainT > 0 }
+  /** the exposure for this sky (eased with it); the game adds eye adaptation in caves */
+  get exposure() { return this.c.exp }
   /** 0..1, eased: how stormy it is (the game blows the wind harder with it) */
   get storm() { return this.stormK }
   private weather(w: Weather) { this.rainT = w === 'rain' || w === 'storm' ? 1 : 0; this.stormT = w === 'storm' ? 1 : 0; this.snowT = w === 'snow' ? 1 : 0; this.mistT = w === 'mist' ? 1 : 0 }
@@ -57,13 +60,16 @@ export class Atmosphere {
     this.target = sky; this.weather(w); this.rainK = this.rainT; this.snowK = this.snowT; this.mistK = this.mistT; this.stormK = this.stormT
     const L = LOOKS[sky], c = this.c
     c.horizon.set(L.horizon); c.mid.set(L.mid); c.zenith.set(L.zenith); c.fog.set(L.fog); c.sun.set(L.sun); c.glow.set(L.glow); c.band.set(L.band); c.hemiSky.set(L.hemiSky); c.hemiGround.set(L.hemiGround); c.tone.set(L.tone)
-    c.dir.set(...L.dir).normalize(); c.grass.set(...L.grass); c.sunI = L.sunI; c.hemiI = L.hemiI; c.fogK = L.fogK; c.stars = L.stars; c.water = L.water
+    c.dir.set(...L.dir).normalize(); c.grass.set(...L.grass); c.sunI = L.sunI; c.hemiI = L.hemiI; c.fogK = L.fogK; c.stars = L.stars; c.water = L.water; c.exp = L.exp
     this.apply(); sound.rain(this.rainT * (1 + 0.6 * this.stormT))
   }
 
   /** 0..1: deep under a jungle canopy (dimmer, greener, thicker air) */
   private shade = 0
   setShade(k: number) { if (Math.abs(k - this.shade) > 0.004) { this.shade = k; this.apply() } }
+  /** 0..1: inside a cave (the sky light fades, the air goes cool and dark; the crystals and glowworms light themselves) */
+  private cave = 0
+  setCave(k: number) { if (Math.abs(k - this.cave) > 0.004) { this.cave = k; this.apply() } }
   /** Nightfall: 0 normal, 1 near-black, thick fog, the moon nearly gone */
   private dread = 0
   setDread(k: number) { if (Math.abs(k - this.dread) > 0.004) { this.dread = k; this.apply() } }
@@ -81,7 +87,7 @@ export class Atmosphere {
     c.dir.lerp(this.v.set(...L.dir).normalize(), k).normalize()
     c.grass.lerp(this.v.set(...L.grass), k)
     d += Math.abs(c.sunI - L.sunI) + Math.abs(c.hemiI - L.hemiI) + Math.abs(c.stars - L.stars)
-    c.sunI = mix(c.sunI, L.sunI, k); c.hemiI = mix(c.hemiI, L.hemiI, k); c.fogK = mix(c.fogK, L.fogK, k); c.stars = mix(c.stars, L.stars, k); c.water = mix(c.water, L.water, k)
+    c.sunI = mix(c.sunI, L.sunI, k); c.hemiI = mix(c.hemiI, L.hemiI, k); c.fogK = mix(c.fogK, L.fogK, k); c.stars = mix(c.stars, L.stars, k); c.water = mix(c.water, L.water, k); c.exp = mix(c.exp, L.exp, k)
     this.apply()
     if (d < 0.004) this.settling = false
   }
@@ -107,10 +113,10 @@ export class Atmosphere {
     if (fl > 0.01) { const w = FLASH; HORIZON.lerp(w, fl * 0.45); ZENITH.lerp(w, fl * 0.3); (sky.dome.uniforms.uMid.value as THREE.Color).lerp(w, fl * 0.4) }
     SUN_DIR.copy(c.dir)
     sky.dome.uniforms.uGlow.value.copy(c.glow).multiplyScalar(1 - r * 0.8); sky.dome.uniforms.uBand.value.copy(c.band).multiplyScalar(1 - r * 0.7)
-    const fog = scene.fog as THREE.FogExp2; grey(fog.color, c.fog, g * 1.1); fog.density = this.p.fogBase * c.fogK * (1 + r * 1.4 + sn * 1.8 + m * 3.6 + this.shade * 1.3) * (1 + this.dread * 3.2); fog.color.lerp(JUNGLE_FOG, this.shade * 0.55).lerp(DREAD_FOG, this.dread * 0.85)
+    const fog = scene.fog as THREE.FogExp2; grey(fog.color, c.fog, g * 1.1); fog.density = this.p.fogBase * c.fogK * (1 + r * 1.4 + sn * 1.8 + m * 3.6 + this.shade * 1.3) * (1 + this.dread * 3.2); fog.color.lerp(JUNGLE_FOG, this.shade * 0.55).lerp(DREAD_FOG, this.dread * 0.85).lerp(CAVE_FOG, this.cave * 0.7)
     sun.color.copy(c.sun); sun.intensity = c.sunI * (1 - 0.6 * r - 0.35 * sn - 0.45 * m) * (1 - 0.3 * st) * (1 - 0.42 * this.shade) + fl * 2.5
-    sun.intensity *= 1 - 0.8 * this.dread
-    hemi.color.copy(c.hemiSky); hemi.groundColor.copy(c.hemiGround); hemi.intensity = c.hemiI * (1 - 0.25 * r - 0.25 * st) * (1 - 0.18 * this.shade) * (1 - 0.62 * this.dread) + fl * 2.2
+    sun.intensity *= (1 - 0.8 * this.dread) * (1 - 0.7 * this.cave)
+    hemi.color.copy(c.hemiSky); hemi.groundColor.copy(c.hemiGround); hemi.intensity = c.hemiI * (1 - 0.25 * r - 0.25 * st) * (1 - 0.18 * this.shade) * (1 - 0.62 * this.dread) * (1 - 0.78 * this.cave) + fl * 2.2
     const dim = 1 - 0.3 * r - 0.12 * m, cool = sn * 0.08 // snow: a little paler and cooler
     this.p.grass.set(c.grass.x * dim + cool, c.grass.y * dim + cool, c.grass.z * dim + cool * 1.6)
     this.tone.copy(c.tone).multiplyScalar(1 - 0.25 * Math.min(1, wet))

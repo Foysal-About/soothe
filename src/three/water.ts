@@ -4,7 +4,7 @@ import { rng } from './noise'
 import { LAKES, POND, RIVER, RIVER_W, height, pondLevel, waterDepth, waterLevel } from './terrain'
 
 const N_RIPPLES = 8
-export interface Water { group: THREE.Group; ripple(x: number, z: number, strength?: number): void; update(t: number): void; sky(sun: THREE.Vector3, horizon: THREE.Color, zenith: THREE.Color, light: number, night: number, glow: THREE.Color): void }
+export interface Water { group: THREE.Group; ripple(x: number, z: number, strength?: number): void; /** a ripple plus a burst of droplets */ splash(x: number, z: number, strength?: number): void; update(t: number, dt?: number): void; sky(sun: THREE.Vector3, horizon: THREE.Color, zenith: THREE.Color, light: number, night: number, glow: THREE.Color): void }
 
 export function buildWater(sun: THREE.Vector3, horizon: THREE.Color, zenith: THREE.Color, fogDensity: number): Water {
   const ripples = Array.from({ length: N_RIPPLES }, () => new THREE.Vector4(0, 0, -100, 0))
@@ -20,20 +20,30 @@ export function buildWater(sun: THREE.Vector3, horizon: THREE.Color, zenith: THR
   const make = (part: number) => new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, fog: true, uniforms, defines: { PART: part },
     vertexShader: /* glsl */ `
-      attribute float aDepth; varying vec3 vW; varying float vDepth; uniform float uTime;
+      attribute float aDepth; attribute vec2 aFlow; varying vec3 vW; varying float vDepth; varying vec2 vFlow; uniform float uTime;
       #include <fog_pars_vertex>
       void main() {
         vec3 p = position;
         p.y += (sin(p.x * 0.6 + uTime * 1.1) + sin(p.z * 0.8 + uTime * 0.9)) * 0.012;
-        vW = p; vDepth = aDepth;
+        vW = p; vDepth = aDepth; vFlow = aFlow;
         vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
         gl_Position = projectionMatrix * mvPosition;
         #include <fog_vertex>
       }`,
     fragmentShader: /* glsl */ `
       uniform float uTime; uniform vec4 uRipples[${N_RIPPLES}]; uniform vec3 uSun, uHorizon, uZenith, uShallow, uDeep, uPond, uGlow; uniform float uLight, uNight;
-      varying vec3 vW; varying float vDepth;
+      varying vec3 vW; varying float vDepth; varying vec2 vFlow;
       #include <fog_pars_fragment>
+      // the surface slope: long swells, then finer chop that fades with distance (less shimmer far away)
+      vec2 wave(vec2 q, float t, float fine) {
+        float a = q.x * 1.7 + t * 0.9, b = q.x * 0.6 + q.y * 1.3 - t * 0.7, c = q.y * 1.9 - t * 1.1;
+        vec2 g = vec2(cos(a) * 0.09 + cos(b) * 0.07, cos(c) * 0.09 + cos(b) * 0.09) + vec2(cos(q.y * 3.1 + t * 1.7), cos(q.x * 2.7 - t * 1.3)) * 0.025;
+        vec2 r = mat2(0.8, -0.6, 0.6, 0.8) * q, s = mat2(0.6, 0.8, -0.8, 0.6) * q;
+        g += (vec2(cos(r.x * 6.3 + t * 2.3), cos(r.y * 5.7 - t * 2.1)) * 0.02 + vec2(cos(s.y * 11.0 - t * 3.1), cos(s.x * 9.0 + t * 2.7)) * 0.01) * fine;
+        return g;
+      }
+      // smooth, cheap value for breaking up foam
+      float soft(vec2 q) { return 0.5 + 0.5 * sin(q.x * 2.3 + sin(q.y * 1.7 + uTime * 0.3) * 2.0) * sin(q.y * 2.9 + sin(q.x * 1.3 - uTime * 0.25) * 2.0); }
       void main() {
         if (vDepth < 0.0) discard;
         vec2 dp = vW.xz - uPond.xy; float pa = atan(dp.y, dp.x);
@@ -42,13 +52,18 @@ export function buildWater(sun: THREE.Vector3, horizon: THREE.Color, zenith: THR
         vec2 q = vW.xz;
         vec3 V = normalize(cameraPosition - vW);
         float a = q.x * 1.7 + uTime * 0.9, b = q.x * 0.6 + q.y * 1.3 - uTime * 0.7, c = q.y * 1.9 - uTime * 1.1;
-        vec2 g = vec2(cos(a) * 0.09 + cos(b) * 0.07, cos(c) * 0.09 + cos(b) * 0.09) + vec2(cos(q.y * 3.1 + uTime * 1.7), cos(q.x * 2.7 - uTime * 1.3)) * 0.025;
+        float dist = length(cameraPosition - vW), fine = 1.0 - smoothstep(25.0, 90.0, dist);
+        // flowing water: the pattern is carried downstream; two phases, each reset in turn, so it never stretches
+        float fl = length(vFlow), ph0 = fract(uTime * 0.25), ph1 = fract(uTime * 0.25 + 0.5), wB = abs(ph0 - 0.5) * 2.0;
+        vec2 g = fl > 0.01 ? mix(wave(q - vFlow * ph0 * 4.0, uTime, fine), wave(q - vFlow * ph1 * 4.0 + 7.3, uTime, fine), wB) : wave(q, uTime, fine);
+        float ringFoam = 0.0;
         for (int i = 0; i < ${N_RIPPLES}; i++) {
           vec4 r = uRipples[i]; float age = uTime - r.z;
           if (age > 0.0 && age < 7.0) {
             vec2 dd = q - r.xy; float d = length(dd), front = age * 1.9;
             float env = exp(-abs(d - front) * 1.5) * exp(-age * 0.5);
             g += normalize(dd + 1e-4) * cos((d - front) * 9.0) * env * r.w * 0.4;
+            ringFoam += env * r.w * smoothstep(0.6, 1.0, cos((d - front) * 9.0));
           }
         }
         vec3 N = normalize(vec3(-g.x, 1.0, -g.y));
@@ -60,12 +75,19 @@ export function buildWater(sun: THREE.Vector3, horizon: THREE.Color, zenith: THR
         vec2 sc = floor(R.xz * 38.0 / (R.y + 0.3)); // stars in the water at night
         sky += vec3(step(0.995, fract(sin(dot(sc, vec2(12.9898, 78.233))) * 43758.5453))) * uNight * smoothstep(0.1, 0.4, R.y) * (0.6 + 0.4 * sin(uTime * 2.0 + sc.x));
         float spec = pow(max(dot(R, normalize(uSun)), 0.0), 220.0) * 2.2;
+        // glints: tiny facets catching the sun, flickering as the chop moves
+        float glint = pow(max(dot(R, normalize(uSun)), 0.0), 36.0) * step(0.93, fract(sin(dot(floor(q * 9.0 + g * 40.0), vec2(41.3, 289.1))) * 43758.5453)) * 1.4 * fine * (1.0 - uNight);
         float dm = smoothstep(0.0, 1.7, vDepth);
         vec3 body = mix(uShallow, uDeep, dm);
-        vec3 col = mix(body, sky, fres) + uGlow * spec;
-        float foam = smoothstep(0.18, 0.0, vDepth) * (0.5 + 0.5 * sin(q.x * 3.0 + q.y * 2.4 + uTime * 1.5));
-        col = mix(col, vec3(1.0), foam * 0.5) * uLight;
-        gl_FragColor = vec4(col, smoothstep(0.0, 0.08, vDepth) * mix(0.68, 0.95, dm));
+        vec3 col = mix(body, sky, fres) + uGlow * (spec + glint);
+        // foam: a lace line at the very edge, bands rolling in over the shallows, streaks on fast water, rings round splashes
+        float sn = soft(q), edge = smoothstep(0.09, 0.0, vDepth);
+        float bands = smoothstep(0.6, 0.95, sin(vDepth * 36.0 - uTime * 1.7 + sn * 4.0) * 0.5 + 0.5) * (1.0 - smoothstep(0.04, 0.38, vDepth));
+        vec2 across = fl > 0.01 ? vec2(-vFlow.y, vFlow.x) / fl : vec2(0.0);
+        float streak = min(1.0, fl) * smoothstep(0.62, 0.92, sin(dot(q, across) * 5.0 + sn * 5.0) * 0.5 + 0.5) * (1.0 - smoothstep(0.15, 0.9, vDepth)) * 0.6;
+        float foam = clamp(edge * 0.85 + bands * 0.5 + streak + ringFoam * 0.45, 0.0, 1.0) * (0.55 + 0.45 * sn);
+        col = mix(col, vec3(0.97, 0.99, 1.0) * (0.55 + 0.45 * uLight), foam * 0.75) * uLight;
+        gl_FragColor = vec4(col, max(smoothstep(0.0, 0.08, vDepth) * mix(0.68, 0.95, dm), foam * 0.85 * step(0.0, vDepth)));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
         #include <fog_fragment>
@@ -76,42 +98,83 @@ export function buildWater(sun: THREE.Vector3, horizon: THREE.Color, zenith: THR
 
   const group = new THREE.Group()
   const addGrid = (cx: number, cz: number, half: number, step: number, mat: THREE.Material = pondMat, flat = pondLevel) => {
-    const n = Math.round((half * 2) / step) + 1, pos: number[] = [], dep: number[] = [], idx: number[] = []
+    const n = Math.round((half * 2) / step) + 1, pos: number[] = [], dep: number[] = [], idx: number[] = [], flow = new Float32Array(n * n * 2) // still water: no flow
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
       const x = cx - half + i * step, z = cz - half + j * step, w = waterLevel(x, z)
       pos.push(x, w > -1e5 ? w : flat, z); dep.push(w > -1e5 ? w - height(x, z) : -1)
     }
     for (let j = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++) { const a = j * n + i; idx.push(a, a + n, a + 1, a + 1, a + n, a + n + 1) }
     const g = new THREE.BufferGeometry()
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('aDepth', new THREE.Float32BufferAttribute(dep, 1)); g.setIndex(idx)
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('aDepth', new THREE.Float32BufferAttribute(dep, 1)); g.setAttribute('aFlow', new THREE.BufferAttribute(flow, 2)); g.setIndex(idx)
     const m = new THREE.Mesh(g, mat); m.frustumCulled = true; m.renderOrder = 2; group.add(m)
   }
   addGrid(POND.x, POND.z, POND.r * 1.55, 0.7)
   for (const L of LAKES) addGrid(L.x, L.z, L.r * 2.4, 1.2, lakeMat, L.level)
   // river: one ribbon across the channel, so no water is drawn twice
   {
-    const across = 2 * RIVER_W * 1.3, n = Math.ceil(across / 0.5) + 1, pos: number[] = [], dep: number[] = [], idx: number[] = []
+    const across = 2 * RIVER_W * 1.3, n = Math.ceil(across / 0.5) + 1, pos: number[] = [], dep: number[] = [], idx: number[] = [], flow: number[] = []
     RIVER.forEach(([x, z], i) => {
       const [ax, az] = RIVER[Math.max(0, i - 1)], [bx, bz] = RIVER[Math.min(RIVER.length - 1, i + 1)]
       const l = Math.hypot(bx - ax, bz - az) || 1, nx = -(bz - az) / l, nz = (bx - ax) / l
       for (let k = 0; k < n; k++) {
         const u = -across / 2 + (k * across) / (n - 1), px = x + nx * u, pz = z + nz * u, w = waterLevel(px, pz)
         pos.push(px, w > -1e5 ? w : height(px, pz), pz); dep.push(w > -1e5 ? w - height(px, pz) : -1)
+        const mid = 1 - Math.min(1, Math.abs(u) / RIVER_W) ** 2, v = (0.35 + 0.75 * mid) * (i < 18 ? 1.5 : 1) // downstream, faster mid-channel and down the first drop
+        flow.push(((bx - ax) / l) * v, ((bz - az) / l) * v)
       }
     })
     for (let j = 0; j < RIVER.length - 1; j++) for (let k = 0; k < n - 1; k++) { const a = j * n + k; idx.push(a, a + 1, a + n, a + 1, a + n + 1, a + n) } // wound to face up
     const g = new THREE.BufferGeometry()
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('aDepth', new THREE.Float32BufferAttribute(dep, 1)); g.setIndex(idx)
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('aDepth', new THREE.Float32BufferAttribute(dep, 1)); g.setAttribute('aFlow', new THREE.Float32BufferAttribute(flow, 2)); g.setIndex(idx)
     const m = new THREE.Mesh(g, riverMat); m.frustumCulled = false; m.renderOrder = 2; group.add(m)
   }
 
   group.add(buildLotusPond())
+  const drops = new Splashes(); group.add(drops.points)
 
   return {
     group,
     ripple(x, z, strength = 1) { ripples[next].set(x, z, uniforms.uTime.value, strength); next = (next + 1) % N_RIPPLES },
-    update(t) { uniforms.uTime.value = t },
+    splash(x, z, strength = 1) { this.ripple(x, z, strength); const w = waterLevel(x, z); if (w > -1e5) drops.burst(x, w, z, strength) },
+    update(t, dt = 1 / 60) { uniforms.uTime.value = t; drops.update(dt) },
     sky(s, h, z, light, night, glow) { uniforms.uSun.value.copy(s); uniforms.uHorizon.value.copy(h); uniforms.uZenith.value.copy(z); uniforms.uLight.value = light; uniforms.uNight.value = night; uniforms.uGlow.value.copy(glow) }, // merge() cloned the uniform values, so the atmosphere writes through here
+  }
+}
+
+/** Droplets thrown up by a splash: one pooled Points cloud with gravity, nothing drawn while none are in the air. */
+class Splashes {
+  readonly points: THREE.Points
+  private pos: Float32Array; private vel: Float32Array; private life: Float32Array; private floor: Float32Array; private next = 0; private alive = 0; private n: number
+  constructor(n = 260) {
+    this.n = n
+    this.pos = new Float32Array(n * 3); this.vel = new Float32Array(n * 3); this.life = new Float32Array(n); this.floor = new Float32Array(n)
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3))
+    this.points = new THREE.Points(g, new THREE.PointsMaterial({ color: '#f2f8ff', size: 0.07, transparent: true, opacity: 0.85, depthWrite: false }))
+    this.points.frustumCulled = false; this.points.visible = false; this.points.renderOrder = 3
+  }
+  burst(x: number, y: number, z: number, s: number) {
+    const k = Math.min(40, Math.round(6 + s * 14))
+    for (let j = 0; j < k; j++) {
+      const i = this.next; this.next = (this.next + 1) % this.n
+      const a = Math.random() * Math.PI * 2, r = (0.4 + Math.random() * 1.1) * Math.min(1.6, 0.5 + s * 0.5)
+      this.pos.set([x + Math.cos(a) * 0.12, y + 0.02, z + Math.sin(a) * 0.12], i * 3)
+      this.vel.set([Math.cos(a) * r, (1.4 + Math.random() * 2.2) * Math.min(1.5, 0.55 + s * 0.45), Math.sin(a) * r], i * 3)
+      this.life[i] = 1.6; this.floor[i] = y - 0.02
+    }
+    this.alive = Math.max(this.alive, 1.6); this.points.visible = true
+  }
+  update(dt: number) {
+    if (this.alive <= 0) return
+    this.alive -= dt
+    const p = this.pos, v = this.vel
+    for (let i = 0; i < this.n; i++) {
+      if (this.life[i] <= 0) continue
+      this.life[i] -= dt; v[i * 3 + 1] -= 9.8 * dt
+      p[i * 3] += v[i * 3] * dt; p[i * 3 + 1] += v[i * 3 + 1] * dt; p[i * 3 + 2] += v[i * 3 + 2] * dt
+      if (p[i * 3 + 1] < this.floor[i]) { this.life[i] = 0; p[i * 3 + 1] = -1e4 } // back in the water: parked out of sight
+    }
+    ;(this.points.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true
+    if (this.alive <= 0) this.points.visible = false
   }
 }
 

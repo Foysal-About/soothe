@@ -87,7 +87,12 @@ export function HorrorHud({ game, mobile }: { game: Game | null; mobile: boolean
           {v.channel > 0 && <span className="mt-1 block h-1 overflow-hidden rounded bg-white/20"><span className="block h-full bg-amber-200" style={{ width: `${v.channel * 100}%` }} /></span>}
         </div>
       )}
-      {v.hiding && <p className="pointer-events-none absolute left-1/2 top-[30%] -translate-x-1/2 text-sm text-stone-300/90">Hiding. Hold your breath…</p>}
+      {v.hiding && (
+        <div className="pointer-events-none absolute left-1/2 top-[30%] grid w-48 -translate-x-1/2 gap-1 text-center text-sm text-stone-300/90" role="status">
+          <span className={v.close && !v.holding ? 'text-red-200' : ''}>{v.close ? (v.holding ? 'Hold it… hold it…' : `It is close. Hold your breath${mobile ? '' : ' (Space)'}!`) : 'Hiding. Keep still.'}</span>
+          <span className="block h-1.5 overflow-hidden rounded bg-white/15" aria-label="Breath"><span className={`block h-full ${v.breath < 0.3 ? 'bg-red-300' : 'bg-sky-200'}`} style={{ width: `${v.breath * 100}%` }} /></span>
+        </div>
+      )}
       {v.frozen > 0 && <p className="pointer-events-none absolute left-1/2 top-[30%] -translate-x-1/2 rounded-full bg-sky-950/70 px-4 py-1.5 text-sm text-sky-100">Frozen · {Math.ceil(v.frozen)} s · {v.partner ? `${v.partner.name} must reach you` : 'hold on…'}</p>}
       {v.warn && <p className="pointer-events-none absolute left-1/2 top-[22%] -translate-x-1/2 text-sm text-red-200">{v.warn}</p>}
       {v.note && (
@@ -100,7 +105,7 @@ export function HorrorHud({ game, mobile }: { game: Game | null; mobile: boolean
       {/* the survival buttons (touch and mouse): sprint is hold-to-run */}
       {!v.ending && (
         <div className="absolute bottom-24 right-3 flex flex-col items-end gap-1.5" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
-          <button className="chip !min-h-11 !px-4 select-none" onPointerDown={hold(true)} onPointerUp={hold(false)} onPointerLeave={hold(false)} onPointerCancel={hold(false)} aria-label="Sprint (hold)">Sprint</button>
+          <button className="chip !min-h-11 !px-4 select-none" onPointerDown={hold(true)} onPointerUp={hold(false)} onPointerLeave={hold(false)} onPointerCancel={hold(false)} aria-label={v.hiding ? 'Hold breath (hold)' : 'Sprint (hold)'}>{v.hiding ? 'Hold breath' : 'Sprint'}</button>
           <div className="flex gap-1.5">
             <button className="chip !min-h-10 !px-3 !text-xs" aria-pressed={v.light} onClick={() => h.toggleLight()}>Light</button>
             <button className="chip !min-h-10 !px-3 !text-xs" onClick={() => game.interact()}>{v.hiding ? 'Leave' : 'Use'}</button>

@@ -13,7 +13,7 @@ const steamTex = (() => { let t: THREE.Texture | null = null; return () => {
   const g = x.createRadialGradient(16, 16, 0, 16, 16, 16); g.addColorStop(0, 'rgba(255,255,255,.85)'); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(0, 0, 32, 32)
   return (t = new THREE.CanvasTexture(c))
 } })()
-const puff = () => new THREE.Sprite(new THREE.SpriteMaterial({ map: steamTex(), transparent: true, depthWrite: false, opacity: 0 }))
+export const puff = () => new THREE.Sprite(new THREE.SpriteMaterial({ map: steamTex(), transparent: true, depthWrite: false, opacity: 0 }))
 
 /** a cream mug with a handle; `fill` is the coffee surface (scale.y 0..1) */
 export function makeCup() {

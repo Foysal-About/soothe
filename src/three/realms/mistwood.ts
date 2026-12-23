@@ -95,7 +95,7 @@ function water(x: number, z: number) {
 const toYaw = (dx: number, dz: number) => Math.atan2(dx, dz)
 
 export const MISTWOOD: RealmInfo = {
-  id: 6, key: 'mistwood', name: 'Mistwood',
+  id: 6, key: 'mistwood', name: 'Mistwood', seasonal: true,
   blurb: 'An old misty forest of giant trees and glowing mushrooms, with a crystal cave and a secret behind the waterfall.',
   spawn: { x: 0, z: 70, yaw: Math.PI },
   weather: 'mist',

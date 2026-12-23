@@ -311,11 +311,67 @@ export class SkinnedHuman implements Rig {
     this.model.rotation.set(-Math.PI / 2 * this.tLie, 0, 0)
 
     this.root.updateMatrixWorld(true)
+    this.feet(dt, land * (1 - clamp(f.fly ?? 0, 0, 1)) * (f.grips ? 0 : 1))
     const head = this.bones.get('Head')!; head.getWorldPosition(this.headWorld); this.headWorld.y += 0.12
   }
 
   /** the right hand, where a held ball goes */
   handWorld(out: THREE.Vector3) { const h = this.bones.get('hand_r'); if (!h) return out.set(this.root.position.x, this.root.position.y + 1, this.root.position.z); h.getWorldPosition(out); return out.y += 0.03, out }
+
+  /** aim a bone at a world direction (axis-agnostic), weight 0..1 */
+  private aim = (bone: string, child: string, dir: THREE.Vector3, k: number) => {
+    if (k < 0.002) return
+    const b = this.bones.get(bone)!, c = this.bones.get(child)!
+    const p0 = b.getWorldPosition(this.tmpV), p1 = c.getWorldPosition(this.tmpV2), cur = p1.sub(p0).normalize()
+    const dq = this.tmpQ.setFromUnitVectors(cur, dir.normalize())
+    const wq = b.getWorldQuaternion(this.tmpQ2); wq.premultiply(dq)
+    const local = b.parent!.getWorldQuaternion(this.tmpQ3).invert().multiply(wq)
+    b.quaternion.slerp(local, k); b.updateMatrixWorld(true)
+  }
+
+  ground: ((x: number, z: number) => number) | null = null
+  private ikW = 0; private drop = 0
+  private fp = [new THREE.Vector3(), new THREE.Vector3()]; private off = [0, 0]; private lift = [0, 0]
+  private fq = [new THREE.Quaternion(), new THREE.Quaternion()]; private kS = new THREE.Vector3(); private kE = new THREE.Vector3(); private kP = new THREE.Vector3(); private kD = new THREE.Vector3(); private kN = new THREE.Vector3()
+  /** Foot IK on uneven ground. The clips assume a flat floor at the root's height, but the root stands on the ground under the
+   *  body's centre: on a slope the uphill foot sank in and the downhill one floated. Each foot keeps its clip height above
+   *  the ground under it; the hips drop as far as the lower foot needs, two-bone IK bends each leg, and a planted foot tilts
+   *  to the slope. Runs after the pose and the sit/lie placement; fades out when seated, swimming, jumping, flying or airborne. */
+  private feet(dt: number, want: number) {
+    const g = this.ground, root = this.root
+    if (!g) return
+    const ry = root.position.y
+    if (Math.abs(g(root.position.x, root.position.z) - ry) > 0.35) want = 0 // in the air, or the root is not on this ground
+    this.ikW = damp(this.ikW, want, want > this.ikW ? 6 : 12, dt)
+    const w = this.ikW, sides = ['l', 'r'] as const
+    if (w < 0.01 && Math.abs(this.drop) < 0.002) { this.drop = 0; return }
+    for (let i = 0; i < 2; i++) {
+      const f = this.bones.get(`foot_${sides[i]}`)!, p = f.getWorldPosition(this.fp[i])
+      this.lift[i] = p.y - ry; this.off[i] = clamp(g(p.x, p.z) - ry, -0.45, 0.45)
+    }
+    this.drop = damp(this.drop, Math.min(0, this.off[0], this.off[1]) * w, 14, dt)
+    this.model.position.y += this.drop / (root.scale.y || 1); root.updateMatrixWorld(true)
+    const yaw = root.rotation.y, fwd = this.kN.set(Math.sin(yaw), 0, Math.cos(yaw))
+    for (let i = 0; i < 2; i++) {
+      const s = sides[i], th = this.bones.get(`thigh_${s}`)!, ca = this.bones.get(`calf_${s}`)!, ft = this.bones.get(`foot_${s}`)!
+      ft.getWorldQuaternion(this.fq[i])
+      const T = ft.getWorldPosition(this.fp[i]); T.y += this.off[i] * w - this.drop
+      // two-bone IK, the knee bending forward
+      const S = this.kS.copy(th.getWorldPosition(this.tmpV)), E0 = ca.getWorldPosition(this.tmpV2), l1 = S.distanceTo(E0), l2 = E0.distanceTo(ft.getWorldPosition(this.tmpV3))
+      const to = this.kD.copy(T).sub(S); let d = to.length(); if (d < 1e-3) continue
+      to.multiplyScalar(1 / d); d = Math.min(d, (l1 + l2) * 0.999)
+      const a = (l1 * l1 - l2 * l2 + d * d) / (2 * d), h = Math.sqrt(Math.max(0, l1 * l1 - a * a))
+      const pv = this.kP.copy(fwd).addScaledVector(to, -fwd.dot(to)).normalize()
+      const knee = this.kE.copy(S).addScaledVector(to, a).addScaledVector(pv, h)
+      this.aim(`thigh_${s}`, `calf_${s}`, this.tmpV3.copy(knee).sub(S), w)
+      this.aim(`calf_${s}`, `foot_${s}`, this.tmpV3.copy(T).sub(ca.getWorldPosition(this.tmpV2)), w)
+      // the foot keeps its clip orientation, tilted onto the slope while it is on the ground
+      const e = 0.25, x = T.x, z = T.z, n = this.tmpV.set(g(x - e, z) - g(x + e, z), 2 * e, g(x, z - e) - g(x, z + e)).normalize()
+      const plant = w * (1 - clamp((this.lift[i] - 0.1) / 0.12, 0, 1))
+      const tq = this.tmpQ.setFromUnitVectors(UP, n).slerp(this.tmpQ4.identity(), 1 - plant * 0.8).multiply(this.fq[i])
+      ft.quaternion.copy(ft.parent!.getWorldQuaternion(this.tmpQ3).invert().multiply(tq)); ft.updateMatrixWorld(true)
+    }
+  }
 
   /** procedural layers on top of the clips: gaze, lean, a wave, a hug, straight legs on the ground */
   private overlays(f: AvatarFrame, dt: number, post: string, seated: number) {
@@ -324,16 +380,7 @@ export class SkinnedHuman implements Rig {
     this.fingers.forEach((b) => b.quaternion.slerp(this.rest.get(b.name)!, 0.55))
     // legs straight out when sitting on the ground (the clip is a chair)
     if (this.tSit > 0.01) for (const n of ['calf_l', 'calf_r']) B(n).quaternion.slerp(this.rest.get(n)!, this.tSit * 0.92)
-    // aim a bone at a world direction (axis-agnostic), weight 0..1
-    const aim = (bone: string, child: string, dir: THREE.Vector3, k: number) => {
-      if (k < 0.002) return
-      const b = B(bone), c = B(child)
-      const p0 = b.getWorldPosition(this.tmpV), p1 = c.getWorldPosition(this.tmpV2), cur = p1.sub(p0).normalize()
-      const dq = this.tmpQ.setFromUnitVectors(cur, dir.normalize())
-      const wq = b.getWorldQuaternion(this.tmpQ2); wq.premultiply(dq)
-      const local = b.parent!.getWorldQuaternion(this.tmpQ3).invert().multiply(wq)
-      b.quaternion.slerp(local, k); b.updateMatrixWorld(true)
-    }
+    const aim = this.aim
     const yaw = this.root.rotation.y
     const toWorld = (x: number, y: number, z: number) => this.tmpV3.set(x, y, z).applyAxisAngle(UP, yaw)
     // --- emotes

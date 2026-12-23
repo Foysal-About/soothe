@@ -78,7 +78,7 @@ function water(x: number, z: number) {
 }
 
 export const CITY: RealmInfo = {
-  id: 5, key: 'city', name: 'Harbourlight City',
+  id: 5, key: 'city', name: 'Harbourlight City', seasonal: true, seasonWeather: { winter: 'snow' },
   blurb: 'A small harbour city: a café, a park with a fountain, a pier, a Ferris wheel and a garden on a roof.',
   spawn: { x: 0, z: 76, yaw: 0 },
   height, water,

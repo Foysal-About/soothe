@@ -84,7 +84,7 @@ export default function App() {
   const [nfStart, setNfStart] = useState(false)
   const [chained, setChained] = useState(false)
   const [av, setAv] = useState<ActView | null>(null); const [actOpen, setActOpen] = useState(false); const fs = useFullscreen()
-  const [pup, setPup] = useState({ near: false, fire: false, busy: false, follow: false, hold: false, house: false, inside: false, brew: false }) // Paapie, the hearth and the house
+  const [pup, setPup] = useState({ near: false, fire: false, busy: false, follow: false, hold: false, house: false, inside: false, brew: false, cook: false }) // Paapie, the hearth and the house
   const [panel, setPanel] = useState<Panel | 'pause' | 'leave' | 'journal' | null>(null)
   const [myChar, setMyChar] = useState<CharId | null>(() => savedChar()) // the body I chose; null = my role's own
   useAutoFullscreen(started)
@@ -120,8 +120,8 @@ export default function App() {
       if (g.acts) { const v = { ...g.actView(), folk: g.villagerNear() }, j = JSON.stringify(v); setAv((o) => (o && JSON.stringify(o) === j ? o : v)) }
       setFlying(g.ctl.flying && g.ctl.flyPhase !== 'landing')
       setChained(g.tether.on)
-      const u = { near: g.pupNear(), fire: g.fireNear(), busy: g.paapie.fetching, follow: g.paapie.following, hold: g.holdingBall, house: g.houseNear(), inside: g.inHouse && !g.ctl.flying, brew: g.brewing }
-      setPup((o) => (o.near === u.near && o.fire === u.fire && o.busy === u.busy && o.follow === u.follow && o.hold === u.hold && o.house === u.house && o.inside === u.inside && o.brew === u.brew ? o : u))
+      const u = { near: g.pupNear(), fire: g.fireNear(), busy: g.paapie.fetching, follow: g.paapie.following, hold: g.holdingBall, house: g.houseNear(), inside: g.inHouse && !g.ctl.flying, brew: g.brewing, cook: g.cookBusy }
+      setPup((o) => (o.near === u.near && o.fire === u.fire && o.busy === u.busy && o.follow === u.follow && o.hold === u.hold && o.house === u.house && o.inside === u.inside && o.brew === u.brew && o.cook === u.cook ? o : u))
     }, 250)
     return () => clearInterval(id)
   }, [])
@@ -176,7 +176,7 @@ export default function App() {
     mp.onPartner = (m, st) => setPartner(m ? { name: m.display, status: st } : null)
     net.onStatus = (s, why) => { setLink(s); if (why === 'kicked') say('Soothe is open somewhere else, so this window has gone quiet.') }
     setPartner(other ? { name: other.display, status: loop ? 'offline' : other.status } : null)
-    g.mp = mp; g.restore(dev ? null : s, dev ? null : other?.state ?? null); setCoupled(true); try { localStorage.setItem(`soothe-had-world:${me.user.id}`, '1') } catch { /* private mode */ }
+    g.mp = mp; g.restore(dev ? null : s, dev ? null : other?.state ?? null); g.cam.reveal(); // arrive with a slow crane down to your shoulder setCoupled(true); try { localStorage.setItem(`soothe-had-world:${me.user.id}`, '1') } catch { /* private mode */ }
   }
 
   /** remember the body on this device and, when signed in, with the account */
@@ -415,6 +415,8 @@ export default function App() {
           {pup.house && <button className="chip" onClick={act(() => game.current?.enterHouse())}><Icon n="home" />Go into the house</button>}
           {pup.fire && <button className="chip" onClick={act(() => game.current?.fireSit())}><Icon n="fire" />Sit by the fire</button>}
           {pup.inside && <button className="chip" disabled={pup.brew} aria-busy={pup.brew} onClick={act(() => game.current?.makeCoffee())}><Icon n="coffee" />{pup.brew ? 'Brewing…' : 'Make a cup of coffee'}</button>}
+          {pup.inside && <button className="chip" disabled={pup.cook} aria-busy={pup.cook} onClick={act(() => game.current?.cook('pancakes'))}><Icon n="fire" />{pup.cook ? 'Cooking…' : 'Make pancakes'}</button>}
+          {pup.inside && !pup.cook && <button className="chip" onClick={act(() => game.current?.cook('soup'))}><Icon n="fire" />Make soup</button>}
           {pup.inside && <button className="chip" onClick={act(() => game.current?.leaveHouse())}><Icon n="exit" />Go outside</button>}
         </div>
       )}
@@ -463,7 +465,7 @@ export default function App() {
       {panel === 'characters' && <CharacterPicker current={myChar ?? defaultChar(me?.world?.myRole ?? 'bf')} onEquip={equip} onClose={() => (started ? setPanel('pause') : setPanel(null))} />}
       {panel === 'leave' && <LeaveConfirm code={me?.world?.code} onStay={() => setPanel('pause')} onLeave={goHome} />}
       {panel === 'settings' && <SettingsPanel me={me} onMe={setMe} onClose={() => (started ? setPanel('pause') : setPanel(null))} />}
-      {panel === 'journal' && <JournalPanel onClose={() => setPanel('pause')} />}
+      {panel === 'journal' && <JournalPanel shared={coupled} onClose={() => setPanel('pause')} />}
       {panel === 'about' && <AboutPanel onClose={() => setPanel(null)} />}
       {(booting || restoring || (autoOn && !started && !!me?.world?.myRole && me.user.username !== null && !error)) && <Splash text={restoring || me ? 'Returning to your world…' : 'Opening soothe…'} />}
       {lost && !started && !booting && me && !me.world && <p role="status" className="absolute inset-x-4 top-4 z-30 mx-auto max-w-md rounded-2xl bg-cream/95 px-4 py-3 text-center text-sm font-semibold text-moss shadow">Your previous world is no longer available. Create a new room below, or join your partner's code.</p>}

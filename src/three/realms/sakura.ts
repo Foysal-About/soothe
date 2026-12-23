@@ -121,7 +121,7 @@ const zones: RealmZone[] = [
 ]
 
 export const SAKURA: RealmInfo = {
-  id: 4, key: 'sakura', name: 'Hanami Village',
+  id: 4, key: 'sakura', name: 'Hanami Village', seasonal: true, seasonWeather: { winter: 'snow' },
   blurb: 'Cherry blossom in full bloom: a shrine up the hill, a koi pond, a tea house and a hidden bamboo path.',
   spawn: { x: 0, z: 112, yaw: Math.PI },
   height, water, spots, zones,

@@ -3,7 +3,7 @@
 // the lazy realm chunks only.
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import type { Solid } from '../vegetation'
+import { seasonal, type Solid } from '../vegetation'
 import type { RealmLand } from './types'
 
 export { rng, fbm, vnoise, smoothstep, mix } from '../noise'
@@ -25,7 +25,7 @@ export function ground(land: RealmLand, color: (x: number, z: number, h: number)
   }
   const g = new THREE.BufferGeometry()
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.setIndex(idx); g.computeVertexNormals()
-  const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true })); m.receiveShadow = true
+  const m = new THREE.Mesh(g, seasonal(new THREE.MeshLambertMaterial({ vertexColors: true }), true)); m.receiveShadow = true // the season shows only in places that follow it (`seasonal`)
   return m
 }
 

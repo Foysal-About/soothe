@@ -6,7 +6,7 @@ import type { Look, Role } from '../character/rig'
 interface DB {
   users: Record<string, { id: string; pass: string; display: string }> // pass = "<salt hex>:<hash hex>"
   session: string | null
-  worlds: Record<string, { id: string; code: string; members: { userId: string; role: Role | null; appearance: Look | null }[] }>
+  worlds: Record<string, { id: string; code: string; members: { userId: string; role: Role | null; appearance: Look | null }[]; journal?: { id: number; author: string; body: string; at: number }[] }>
 }
 const KEY = 'soothe-dummy-db'
 // The signed-in player is per tab (sessionStorage), so two tabs can be two players. A new tab starts as the last one to sign in.
@@ -103,3 +103,19 @@ export async function localApi(path: string, b: Record<string, unknown> = {}): P
   return toMe(d)
 }
 export const localSignOut = async () => { const d = load(); d.session = null; save(d) }
+
+/** the shared journal in the dummy backend: kept with the world in this browser's storage, same limits as 0008_journal.sql */
+export function localJournal(op: 'list' | 'add' | 'delete', arg?: string | number): unknown {
+  const d = load(), u = d.session && d.users[d.session]; if (!u) throw new Error('Please sign in.')
+  const w = Object.values(d.worlds).find((x) => x.members.some((m) => m.userId === u.id)); if (!w) { if (op === 'add') throw new Error('Join a world first.'); return [] }
+  const j = (w.journal ??= []), now = Date.now() / 1000
+  if (op === 'add') {
+    const b = String(arg ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 280)
+    if (!b) throw new Error('Write a few words first.')
+    if (j.some((n) => n.author === u.id && now - n.at < 5)) throw new Error('One moment, the ink is still wet.')
+    if (j.filter((n) => n.author === u.id && now - n.at < 86400).length >= 40) throw new Error('That is a lot of pages for one day. Write more tomorrow.')
+    j.push({ id: (j.at(-1)?.id ?? 0) + 1, author: u.id, body: b, at: Math.floor(now) }); w.journal = j.slice(-200); save(d)
+  } else if (op === 'delete') { w.journal = j.filter((n) => !(n.id === arg && n.author === u.id)); save(d) }
+  const name = (id: string) => Object.values(d.users).find((x) => x.id === id)?.display ?? 'Friend'
+  return [...(w.journal ?? [])].reverse().slice(0, 100).map((n) => ({ id: n.id, body: n.body, at: n.at, mine: n.author === u.id, by: name(n.author) }))
+}

@@ -56,6 +56,9 @@ export class OrbitCamera {
   /** 0..1: lying on your back, the camera at your eyes looking up at the sky (drag to look around) */
   sky = 0
   readonly pivot = new THREE.Vector3()
+  /** 1..0 after a cinematic arrival: the view starts high, wide and swung round, then cranes down to the shoulder */
+  cine = 0; private cineSnap = false
+  reveal() { this.cine = 1; this.cineSnap = true }
   private camD = 5
   private o = new THREE.Vector3(); private u = new THREE.Vector3(); private right = new THREE.Vector3(); private target = new THREE.Vector3()
   readonly camera: THREE.PerspectiveCamera
@@ -84,12 +87,14 @@ export class OrbitCamera {
     const py = this.jumping ? this.baseY + Math.max(0, pos.y - this.baseY) * 0.2 : pos.y // a jump lifts the view by a fifth of its height
     this.target.set(pos.x, py + (posture === 'lie' ? 0.5 : 1.05) * cs + 0.55 * this.boost, pos.z)
     this.pivot.lerp(this.target, 1 - Math.exp(-dt * (9 - 4.5 * fly + 16 * this.boost))) // in flight the camera trails a little, which reads as speed
-    const pp = Math.max(this.camPitch, -0.05), cy = Math.cos(pp), right = this.right.set(-Math.cos(this.camYaw), 0, Math.sin(this.camYaw))
-    const d = this.dist * (posture === 'lie' ? 0.8 : 1) * (cs > 1 ? 1.1 : 1) * (1 + 0.3 * fly) * (1 + 0.75 * this.boost) * (1 + (this.distIn / this.dist - 1) * this.ik)
+    const e = this.cine * this.cine * (3 - 2 * this.cine); this.cine = Math.max(0, this.cine - dt / 3.2)
+    const yw = this.camYaw + 0.9 * e, pp = Math.min(1.05, Math.max(this.camPitch, -0.05) + 0.5 * e), cy = Math.cos(pp), right = this.right.set(-Math.cos(yw), 0, Math.sin(yw))
+    const d = (1 + 2.2 * e) * this.dist * (posture === 'lie' ? 0.8 : 1) * (cs > 1 ? 1.1 : 1) * (1 + 0.3 * fly) * (1 + 0.75 * this.boost) * (1 + (this.distIn / this.dist - 1) * this.ik)
     const o = this.o.copy(this.pivot).addScaledVector(right, -0.45 * cs * (1 - this.boost))
-    const u = this.u.set(-Math.sin(this.camYaw) * cy, Math.sin(pp), -Math.cos(this.camYaw) * cy) // from the pivot back toward the camera
+    const u = this.u.set(-Math.sin(yw) * cy, Math.sin(pp), -Math.cos(yw) * cy) // from the pivot back toward the camera
     const want = Math.max(1.0 - 0.3 * this.ik, Math.min(d, boomReach(o, u, d, this.col) - 0.3))
-    this.camD += (want - this.camD) * (1 - Math.exp(-dt * (want < this.camD ? 14 : 1.8)))
+    if (this.cineSnap) { this.cineSnap = false; this.camD = want } // start the swoop out there, not by letting the boom out
+    this.camD += (want - this.camD) * (1 - Math.exp(-dt * (want < this.camD ? (e > 0 ? 4 : 14) : 1.8)))
     const c = this.camera.position.copy(o).addScaledVector(u, this.camD)
     const floor = Math.max(height(c.x, c.z), waterLevel(c.x, c.z)) + 0.45 // never dips under the water
     if (c.y < floor) c.y = floor

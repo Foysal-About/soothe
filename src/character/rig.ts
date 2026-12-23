@@ -20,6 +20,8 @@ export interface Rig {
   dispose?(): void
   /** a body that plays its own walk clips counts its footfalls here (+1 per foot down), so step sounds follow the feet you see */
   footfall?: number
+  /** ground height under a point, set by the world so a body that supports it plants its feet on slopes (foot IK); previews leave it unset */
+  ground?: ((x: number, z: number) => number) | null
 }
 
 /** One frame of motion for a rig: pose values, locomotion, swimming, gaze and the current emote. */

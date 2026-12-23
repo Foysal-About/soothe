@@ -2,7 +2,7 @@
 // the barn and pasture with its cows, the covered bridge, jetty, lookout and the grotto behind the falls. Everything is
 // seeded, so both partners see the same valley.
 import * as THREE from 'three'
-import type { Solid } from '../vegetation'
+import { seasonal, type Solid } from '../vegetation'
 import type { Sphere } from '../camera'
 import type { RealmQuality, RealmScene } from './types'
 import { box, cone, cyl, fbm, gable, glow, ground, instanced, lerpRGB, merged, paint, place, rgb, rng, roomWalls, sign, smoothstep, vnoise, wall, water, type RGB } from './kit'
@@ -400,7 +400,7 @@ export function build(q: RealmQuality): RealmScene {
     const sl = Math.hypot(H(x + 1, z) - H(x - 1, z), H(x, z + 1) - H(x, z - 1)) / 2, y = H(x, z)
     if (sl < 1.1 && y < 150) { spruce.push(place(x, y - 0.3, z, r() * 6.28, 1 + r())); c++ }
   }
-  const treeMat = new THREE.MeshLambertMaterial({ vertexColors: true })
+  const treeMat = seasonal(new THREE.MeshLambertMaterial({ vertexColors: true }))
   const spruceG = merged([cyl(0.14, 0.24, 1.6, '#5a3d28', 0, 0, 0, 6), cone(1.7, 3.2, '#2d5733', 0, 1.2, 0, 8), cone(1.35, 2.8, '#336238', 0, 2.8, 0, 8), cone(0.95, 2.4, '#3a6d3f', 0, 4.3, 0, 8), cone(0.5, 1.6, '#3f7442', 0, 5.8, 0, 7)], treeMat).geometry
   const leafyG = merged([cyl(0.15, 0.25, 2.4, '#6a4a30', 0, 0, 0, 6), paint(rockGeo(9, 1).scale(1.9, 1.6, 1.9), '#5f8f3a', 0, 3.4, 0), paint(rockGeo(4, 1).scale(1.3, 1.2, 1.3), '#6d9c40', 0.6, 4.4, 0.3)], treeMat).geometry
   group.add(instanced(spruceG, treeMat, spruce), instanced(leafyG, treeMat, leafy))

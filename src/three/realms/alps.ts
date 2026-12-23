@@ -194,7 +194,7 @@ const zones: RealmZone[] = [
 ]
 
 export const ALPS: RealmInfo = {
-  id: 1, key: 'alps', name: 'Edelweiss Valley',
+  id: 1, key: 'alps', name: 'Edelweiss Valley', seasonal: true, seasonWeather: { winter: 'snow' },
   blurb: 'Green alpine meadows, a flower-box village and a waterfall that keeps a secret.',
   spawn: SPAWN, height, water, spots, zones,
   load: () => import('./alpsScene'),

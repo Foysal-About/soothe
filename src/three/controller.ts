@@ -539,7 +539,7 @@ export class Controller {
     } else {
       const gy = this.swimming ? waterLevel(this.pos.x, this.pos.z) : height(this.pos.x, this.pos.z)
       const wet = this.swimming || this.swimW > 0.01
-      if (!wet && Math.abs(gy - this.pos.y) < 0.25) this.pos.y = gy // feet stay on a slope (no foot IK on the GLB bodies to hide a lag)
+      if (!wet && Math.abs(gy - this.pos.y) < 0.25) this.pos.y = gy // the root stays on the slope with no lag (foot IK in skinned.ts then plants each foot)
       else this.pos.y += (gy - this.pos.y) * (1 - Math.exp(-dt * (wet ? 7 : 18)))
     }
 

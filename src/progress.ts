@@ -7,13 +7,13 @@ export interface Plant { x: number; z: number; kind: number; water: number } // 
 export interface Note { t: number; text: string; img?: string }
 export interface Progress {
   found: number[]; fish: Record<string, number>; plants: Plant[]; notes: Note[]
-  count: { marshmallow: number; tea: number; fire: number; photo: number; pup: number; talk: number }
+  count: { marshmallow: number; tea: number; fire: number; photo: number; pup: number; talk: number; bloom: number; rainbow: number; befriend: number }
   seen: string[] // species noticed
   places: string[] // named places visited
   finds: string[] // discoveries in the destinations, `realm:spot`
   home: number // cottage light tone 0..3
 }
-export const EMPTY: Progress = { found: [], fish: {}, plants: [], notes: [], count: { marshmallow: 0, tea: 0, fire: 0, photo: 0, pup: 0, talk: 0 }, seen: [], places: [], finds: [], home: 0 }
+export const EMPTY: Progress = { found: [], fish: {}, plants: [], notes: [], count: { marshmallow: 0, tea: 0, fire: 0, photo: 0, pup: 0, talk: 0, bloom: 0, rainbow: 0, befriend: 0 }, seen: [], places: [], finds: [], home: 0 }
 const KEY = 'soothe-progress'
 const num = (v: unknown, d = 0) => (typeof v === 'number' && isFinite(v) ? v : d)
 
@@ -29,7 +29,7 @@ export function cleanProgress(raw: unknown): Progress {
     fish,
     plants: arr(o.plants).slice(0, 40).map((p: Record<string, unknown>) => ({ x: num(p?.x), z: num(p?.z), kind: Math.max(0, Math.min(4, Math.floor(num(p?.kind)))), water: Math.max(0, Math.min(3, Math.floor(num(p?.water)))) })),
     notes: arr(o.notes).slice(-60).map((n: Record<string, unknown>) => ({ t: num(n?.t), text: String(n?.text ?? '').slice(0, 280), ...(isThumb(n?.img) ? { img: n.img } : {}) })).filter((n) => n.text),
-    count: { marshmallow: num(c.marshmallow), tea: num(c.tea), fire: num(c.fire), photo: num(c.photo), pup: num(c.pup), talk: num(c.talk) },
+    count: { marshmallow: num(c.marshmallow), tea: num(c.tea), fire: num(c.fire), photo: num(c.photo), pup: num(c.pup), talk: num(c.talk), bloom: num(c.bloom), rainbow: num(c.rainbow), befriend: num(c.befriend) },
     seen: [...new Set(arr(o.seen).filter((s): s is string => SPECIES.includes(s as string)))],
     places: [...new Set(arr(o.places).filter((s): s is string => typeof s === 'string').map((s) => s.slice(0, 30)))].slice(0, 80),
     finds: [...new Set(arr(o.finds).filter((s): s is string => typeof s === 'string' && /^[a-z]+:[a-z0-9-]+$/i.test(s)).map((s) => s.slice(0, 48)))].slice(0, 300),
@@ -87,5 +87,9 @@ export const BADGES: Badge[] = [
   { id: 'travel', name: 'Wanderers', hint: 'Visit every destination.', done: (p) => REALMS.every((r) => p.places.includes(r.name)) },
   { id: 'find-10', name: 'Curious', hint: 'Make 10 discoveries.', done: (p) => p.finds.length >= 10 },
   { id: 'find-all', name: 'Seen it all', hint: 'Make every discovery in every destination.', done: (p) => REALMS.every((r) => r.spots.every((s) => s.kind !== 'find' || p.finds.includes(`${r.key}:${s.key}`))) },
+  { id: 'starbloom', name: 'Starbloom', hint: 'Find a rare starbloom while it is open.', done: (p) => p.count.bloom >= 1 },
+  { id: 'starbloom-5', name: 'Bloom chaser', hint: 'Find 5 starblooms.', done: (p) => p.count.bloom >= 5 },
+  { id: 'rainbow', name: 'After the rain', hint: 'See a rainbow.', done: (p) => p.count.rainbow >= 1 },
+  { id: 'gentle', name: 'Gentle friend', hint: 'Keep low and still until a deer or rabbit comes to you.', done: (p) => p.count.befriend >= 1 },
   { id: 'note', name: 'Dear diary', hint: 'Write a memory.', done: (p) => p.notes.length >= 1 },
 ]

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { DEFAULTS, LOOK_RANGE, setSettings, useSettings, type Quality, type SkyKind, type Weather } from '../settings'
+import { DEFAULTS, LOOK_RANGE, setSettings, useSettings, type Quality, type Season, type SkyKind, type Weather } from '../settings'
 import { api } from '../net/client'
 import type { Me } from '../net/state'
 import { canFullscreen, toggleFullscreen, useFullscreen } from './Landscape'
@@ -39,6 +39,7 @@ const QUALITY: { id: Quality; name: string; hint: string }[] = [
   { id: 'high', name: 'High', hint: 'Sharper picture and shadows.' },
 ]
 const SKIES: [SkyKind, string][] = [['day', 'Day'], ['sunset', 'Sunset'], ['night', 'Night']]
+const SEASON: [Season, string][] = [['spring', 'Spring'], ['summer', 'Summer'], ['autumn', 'Autumn'], ['winter', 'Winter'], ['auto', 'Calendar']]
 const WEATHER: [Weather, string][] = [['clear', 'Clear'], ['rain', 'Rain'], ['snow', 'Snow'], ['mist', 'Mist'], ['storm', 'Storm']]
 const KEYS: [string, string][] = [
   ['Walk', 'W A S D or arrow keys'], ['Run', 'Hold Shift'], ['Look around', 'Move the mouse, or drag'], ['Zoom', 'Mouse wheel'],
@@ -80,12 +81,16 @@ export function SettingsPanel({ onClose, me, onMe }: { onClose: () => void; me?:
         <div className="grid grid-cols-5 gap-2" role="radiogroup" aria-label="Weather">
           {WEATHER.map(([id, name]) => <button key={id} role="radio" aria-checked={s.weather === id} aria-pressed={s.weather === id} className="chip" onClick={() => setSettings({ weather: id })}>{name}</button>)}
         </div>
+        <div className="grid grid-cols-5 gap-2" role="radiogroup" aria-label="Season">
+          {SEASON.map(([id, name]) => <button key={id} role="radio" aria-checked={s.season === id} aria-pressed={s.season === id} className="chip" onClick={() => setSettings({ season: id })}>{name}</button>)}
+        </div>
         <button className="chip" role="switch" aria-checked={s.cycle} aria-pressed={s.cycle} onClick={() => setSettings({ cycle: !s.cycle })}>{s.cycle ? 'Day and night: flowing' : 'Day and night: still'}</button>
-        <p className="text-xs text-moss/60">When you play together, your sky and weather are shared. Flowing day and night takes about eight minutes and matches on both screens.</p>
+        <p className="text-xs text-moss/60">When you play together, your sky, weather and season are shared. Calendar follows the month. Flowing day and night takes about eight minutes and matches on both screens.</p>
       </fieldset>
       {me && onMe && <UsernameEdit me={me} onMe={onMe} />}
       <Slider label="Music" value={s.music} onChange={(music) => setSettings({ music })} />
       <Slider label="Sounds (birds, water, sheep)" value={s.sound} onChange={(sound) => setSettings({ sound })} />
+      <button className="chip" role="switch" aria-checked={s.autoCam} aria-pressed={s.autoCam} onClick={() => setSettings({ autoCam: !s.autoCam })}>{s.autoCam ? 'Camera follows when you walk (stick): on' : 'Camera follows when you walk (stick): off'}</button>
       <Slider label="Camera sensitivity" value={s.look} min={LOOK_RANGE[0]} max={LOOK_RANGE[1]} onChange={(look) => setSettings({ look })} />
       {canFullscreen()
         ? <button className="chip" aria-pressed={full} onClick={() => void toggleFullscreen()}>{full ? 'Exit fullscreen' : 'Go fullscreen'}</button>

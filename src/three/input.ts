@@ -27,7 +27,8 @@ export class Input {
   locked = false
   onLock?: (locked: boolean) => void
   private keys = new Set<string>()
-  private looks = new Map<number, { x: number; y: number; moved: number }>()
+  private looks = new Map<number, { x: number; y: number; moved: number; t: number; touch: boolean }>()
+  private pinch = 0 // finger spread of a two-finger pinch on the canvas (0: none)
   private canvas: HTMLCanvasElement; private h: InputHandlers
   /** set by the game: while true Shift is a faster flight and C descends */
   flying = false
@@ -82,17 +83,24 @@ export class Input {
   private wheel = (e: WheelEvent) => this.h.zoom(e.deltaY)
   private pd = (e: PointerEvent) => {
     try { this.canvas.setPointerCapture(e.pointerId) } catch { /* synthetic or already-ended pointer */ }
-    this.looks.set(e.pointerId, { x: e.clientX, y: e.clientY, moved: 0 })
+    this.looks.set(e.pointerId, { x: e.clientX, y: e.clientY, moved: 0, t: e.timeStamp, touch: e.pointerType === 'touch' })
+    this.pinch = 0
   }
+  /** two fingers on the canvas: their spread zooms (and they stop turning the view) */
+  private spread() { const t = [...this.looks.values()].filter((l) => l.touch); return t.length === 2 ? Math.hypot(t[0].x - t[1].x, t[0].y - t[1].y) : 0 }
   private pm = (e: PointerEvent) => {
     if (this.locked) { this.h.rotate(e.movementX, e.movementY); return }
     const l = this.looks.get(e.pointerId); if (!l) return
-    const dx = e.clientX - l.x, dy = e.clientY - l.y, k = e.pointerType === 'touch' ? 1.3 : 1
-    l.x = e.clientX; l.y = e.clientY; l.moved += Math.abs(dx) + Math.abs(dy)
-    this.h.rotate(dx * k, dy * k)
+    const dx = e.clientX - l.x, dy = e.clientY - l.y, ms = Math.max(1, e.timeStamp - l.t)
+    l.x = e.clientX; l.y = e.clientY; l.t = e.timeStamp; l.moved += Math.abs(dx) + Math.abs(dy)
+    const s = this.spread()
+    if (s) { if (this.pinch) this.h.zoom((this.pinch - s) * 4); this.pinch = s; l.moved += 8; return } // pinching: zoom, never a tap
+    // touch: slow drags are precise, quick flicks turn further (an acceleration curve, capped so one jumpy event cannot spin the view)
+    const k = l.touch ? 1.1 + Math.min(0.9, (Math.hypot(dx, dy) / ms) * 0.45) : 1
+    this.h.rotate(Math.max(-90, Math.min(90, dx * k)), Math.max(-90, Math.min(90, dy * k)))
   }
   private pu = (e: PointerEvent) => {
-    const l = this.looks.get(e.pointerId); this.looks.delete(e.pointerId)
+    const l = this.looks.get(e.pointerId); this.looks.delete(e.pointerId); this.pinch = 0
     if (l && l.moved < 8 && e.type === 'pointerup') this.h.click(e)
   }
 
@@ -102,4 +110,9 @@ export class Input {
     c.removeEventListener('pointerdown', this.pd); c.removeEventListener('pointermove', this.pm); c.removeEventListener('pointerup', this.pu); c.removeEventListener('pointercancel', this.pu); c.removeEventListener('wheel', this.wheel)
     document.removeEventListener('pointerlockchange', this.plc)
   }
+}
+
+/** a short buzz on phones that can (Android; iOS Safari ignores it), never with a mouse */
+export function buzz(p: number | number[]) {
+  try { if (typeof navigator !== 'undefined' && navigator.vibrate && matchMedia('(pointer: coarse)').matches) navigator.vibrate(p) } catch { /* not allowed here */ }
 }

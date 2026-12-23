@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { addPage, markRead, refreshJournal, removePage, useJournal } from '../net/journal'
 import { Modal } from './Panels'
 import { BADGES, COLLECT_TOTAL, FISH_TOTAL, update, useProgress } from '../progress'
 import { FISH } from '../three/activities'
@@ -6,15 +7,37 @@ import type { ActView } from '../three/activities'
 import { REALMS } from '../three/realms'
 
 /** Journal: what you have found, badges, and memories: ones you write, shared moments kept on both screens, and photo thumbnails. Saved on this device. */
-export function JournalPanel({ onClose }: { onClose: () => void }) {
-  const p = useProgress(), [tab, setTab] = useState<'found' | 'badges' | 'memories'>('found'), [text, setText] = useState('')
+/** the pages you both write: stored with your world, so they are there on any device and on your partner's */
+function Together() {
+  const j = useJournal(), [text, setText] = useState('')
+  useEffect(() => { void refreshJournal(); markRead() }, [])
+  const send = async () => { if (await addPage(text)) setText('') }
+  return (
+    <section className="grid gap-2 rounded-2xl bg-cream/95 p-3 text-sm text-moss">
+      <textarea value={text} maxLength={280} rows={2} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.stopPropagation()} placeholder="A page for both of you…" aria-label="A page for both of you" className="w-full rounded-xl border border-moss/20 bg-white/70 p-2" />
+      <button className="chip" onClick={() => void send()} disabled={!text.trim() || j.busy} aria-busy={j.busy}>{j.busy ? 'Writing…' : 'Add to our journal'}</button>
+      {j.error && <p role="status" className="text-xs text-[#9a4b3c]">{j.error}</p>}
+      {!j.notes.length && !j.busy && <p className="text-xs opacity-70">Nothing here yet. Whatever you write, your person can read too.</p>}
+      <ul className="grid gap-1.5">{j.notes.map((n) => (
+        <li key={n.id} className={`rounded-xl px-3 py-1.5 ${n.mine ? 'bg-white/60' : 'bg-[#f3e6ea]'}`}>
+          <span className="flex items-center gap-2 text-[11px] opacity-70"><b>{n.mine ? 'You' : n.by}</b>{n.at ? new Date(n.at * 1000).toLocaleString() : ''}
+            {n.mine && <button className="ml-auto underline" onClick={() => void removePage(n.id)} aria-label="Take this page out">take out</button>}</span>
+          {n.body}
+        </li>))}</ul>
+    </section>
+  )
+}
+
+export function JournalPanel({ onClose, shared = false }: { onClose: () => void; shared?: boolean }) {
+  const p = useProgress(), [tab, setTab] = useState<'found' | 'badges' | 'memories' | 'together'>(shared ? 'together' : 'found'), [text, setText] = useState(''), j = useJournal()
   const done = BADGES.filter((b) => b.done(p)).length
   const add = () => { const t = text.trim(); if (t) { update((s) => { s.notes.push({ t: Date.now(), text: t.slice(0, 280) }); return s }); setText('') } }
   return (
     <Modal title="Journal" onClose={onClose}>
       <div className="flex gap-2" role="tablist">
-        {([['found', 'Found'], ['badges', `Badges ${done}/${BADGES.length}`], ['memories', 'Album']] as const).map(([id, n]) => <button key={id} role="tab" aria-selected={tab === id} aria-pressed={tab === id} className="chip" onClick={() => setTab(id)}>{n}</button>)}
+        {([...(shared ? [['together', j.unread ? 'Our journal •' : 'Our journal']] as const : []), ['found', 'Found'], ['badges', `Badges ${done}/${BADGES.length}`], ['memories', 'Album']] as const).map(([id, n]) => <button key={id} role="tab" aria-selected={tab === id} aria-pressed={tab === id} className="chip" onClick={() => setTab(id)}>{n}</button>)}
       </div>
+      {tab === 'together' && shared && <Together />}
       {tab === 'found' && <section className="grid gap-3 rounded-2xl bg-cream/95 p-4 text-sm text-moss">
         <p><b>Star shells</b> · {p.found.length}/{COLLECT_TOTAL}. Hidden across the countryside; the Activities panel tells you warm or cold.</p>
         <p className="font-semibold">Fish · {Object.keys(p.fish).length}/{FISH_TOTAL}</p>

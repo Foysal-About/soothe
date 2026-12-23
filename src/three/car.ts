@@ -127,6 +127,7 @@ export class Car implements Ride {
   private lamp = new THREE.SpotLight('#fff1d6', 0, 46, 0.55, 0.6, 1.3)
   private dust!: THREE.Points; private dustA!: Float32Array; private dustS!: Float32Array; private dustP!: THREE.BufferAttribute; private dustAl!: THREE.BufferAttribute; private dustSz!: THREE.BufferAttribute
   private dustV: THREE.Vector3[] = []; private dustN = 0; private dustT = 0
+  private marks!: THREE.InstancedMesh; private markN = 0; private markAt = [new THREE.Vector2(1e5, 0), new THREE.Vector2(1e5, 0)]; private m4 = new THREE.Matrix4(); private mq = new THREE.Quaternion(); private mv = new THREE.Vector3(); private ms = new THREE.Vector3(1, 1, 1)
   readonly grips: [THREE.Vector3, THREE.Vector3] = [new THREE.Vector3(), new THREE.Vector3()]
   private gripObj: THREE.Object3D[] = []
   /** events for the game: a thump (strength 0..1), a splash at a spot */
@@ -307,6 +308,9 @@ export class Car implements Ride {
     }))
     this.dust.frustumCulled = false; for (let i = 0; i < N; i++) { this.dustV.push(new THREE.Vector3()); this.dustA[i * 3 + 1] = -999 }
     this.dust.renderOrder = 3
+    // skid marks: a ring of dark strips laid behind the rear wheels when the tyres slide (oldest overwritten first)
+    this.marks = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.24, 0.55).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#1b1a18', transparent: true, opacity: 0.38, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }), 180)
+    this.marks.count = 0; this.marks.frustumCulled = false; this.marks.renderOrder = 1; this.dust.add(this.marks)
   }
   private chromeW!: THREE.Material
   private plateTexture() {
@@ -497,6 +501,15 @@ export class Car implements Ride {
         else if (!road || slide > 1.6) this.puff(px, pz, false, road ? 0.6 : 1)
       }
     }
+    // the tyres scrub: handbrake turns, slides, hard braking on the road leave dark strips (a new strip every half metre per wheel)
+    if (speed > 3 && (slide > 1.7 || (this.brake > 0.5 && speed > 6))) [TRACK, -TRACK].forEach((wx, j) => {
+      const px = this.x + Math.cos(this.yaw) * wx + fx * REAR_Z, pz = this.z - Math.sin(this.yaw) * wx + fz * REAR_Z, last = this.markAt[j]
+      if (waterDepth(px, pz) > 0.02 || Math.hypot(px - last.x, pz - last.y) < 0.5) return
+      last.set(px, pz)
+      const dir = Math.atan2(this.vx, this.vz) // along the way the car is really travelling
+      this.m4.compose(this.mv.set(px, height(px, pz) + 0.025, pz), this.mq.setFromAxisAngle(new THREE.Vector3(0, 1, 0), dir), this.ms)
+      this.marks.setMatrixAt(this.markN % 180, this.m4); this.markN++; this.marks.count = Math.min(180, this.markN); this.marks.instanceMatrix.needsUpdate = true
+    })
     const p = this.dustA, al = this.dustAl.array as Float32Array, sz = this.dustS
     for (let i = 0; i < this.dustV.length; i++) {
       if (al[i] <= 0) continue

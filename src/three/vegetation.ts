@@ -17,6 +17,43 @@ export const windU = {
   uCam: { value: new THREE.Vector3() },
   uFar: { value: 70 },
   uPicnic: { value: new THREE.Vector3(1e5, 1e5, 0) }, // x, z of the picnic blanket and 1 while it is laid: grass lies flat under it
+  uSeason: { value: new THREE.Vector4(0, 0, 0, 0) }, // eased weights: x autumn, y winter (snow), z spring; all 0 is summer (Seasons in game.ts)
+}
+
+/** give a destination's own material the season (ground: the floor's gentler gold and fuller snow) */
+export function seasonal<T extends THREE.Material>(m: T, ground = false): T {
+  m.onBeforeCompile = ground ? (s) => seasonize(s, true) : (s) => seasonize(s)
+  m.customProgramCacheKey = () => (ground ? 'season-ground' : 'season-plant')
+  return m
+}
+
+/** Season tint for lit materials: greens turn gold, orange and red in autumn, pale in winter with snow on every upward face,
+ *  fresher in spring. Browns, flowers and stone are left alone (only green-dominant colours change). `vSeasonH` varies the autumn hue per plant. */
+export function seasonize(s: { vertexShader: string; fragmentShader: string; uniforms: Record<string, THREE.IUniform> }, ground = false) {
+  s.uniforms.uSeason = windU.uSeason
+  if (!s.vertexShader.includes('varying float vSeasonH')) {
+    s.vertexShader = 'varying float vSeasonH;\n' + s.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+      { vec4 sw = modelMatrix * vec4(transformed, 1.0);
+      #ifdef USE_INSTANCING
+        sw = modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+      #endif
+        vSeasonH = fract(sin(dot(floor(sw.xz * ${ground ? '0.08' : '1.0'}), vec2(12.9898, 78.233))) * 43758.5453); }`)
+  }
+  s.fragmentShader = 'uniform vec4 uSeason;\nvarying float vSeasonH;\n' + s.fragmentShader
+    .replace('#include <color_fragment>', `#include <color_fragment>
+      if (uSeason.x + uSeason.y + uSeason.z > 0.001) {
+        float gk = clamp((diffuseColor.g - max(diffuseColor.r, diffuseColor.b)) * 7.0, 0.0, 1.0);
+        float lum = dot(diffuseColor.rgb, vec3(0.3, 0.55, 0.15));
+        vec3 fall = ${ground ? 'mix(vec3(1.15, 0.92, 0.42), vec3(1.05, 0.72, 0.32), vSeasonH)' : 'vSeasonH < 0.42 ? vec3(1.4, 1.0, 0.24) : vSeasonH < 0.8 ? vec3(1.5, 0.62, 0.16) : vec3(1.3, 0.3, 0.15)'};
+        diffuseColor.rgb = mix(diffuseColor.rgb, fall * lum * 1.45, gk * uSeason.x);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(lum) * vec3(0.86, 0.95, 0.92), gk * uSeason.y * 0.55);
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.04, 1.14, 0.82), gk * uSeason.z);
+      }`)
+    .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+      if (uSeason.y > 0.001) {
+        float up = dot(normal, normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.95, 1.0), smoothstep(${ground ? '0.55, 0.9' : '0.15, 0.7'}, up) * uSeason.y * ${ground ? '0.9' : '0.8'});
+      }`)
 }
 
 export function windify<T extends THREE.Material>(m: T, amp: number, top: number): T {
@@ -36,7 +73,9 @@ export function windify<T extends THREE.Material>(m: T, amp: number, top: number
       transformed.x += sw;
       transformed.z += sw * 0.5 * cos(ph);
     `)
+    seasonize(s)
   }
+  m.customProgramCacheKey = () => `wind:${amp.toFixed(3)}:${top.toFixed(2)}` // the default key is the callback's source, the same for every amp and top
   return m
 }
 
@@ -348,17 +387,21 @@ export function buildVegetation(q: Quality): Vegetation {
         #include <fog_vertex>
       }`,
     fragmentShader: /* glsl */ `
-      uniform vec3 uTint; varying vec3 vColor;
+      uniform vec3 uTint; uniform vec4 uSeason; varying vec3 vColor;
       #include <fog_pars_fragment>
       void main() {
-        gl_FragColor = vec4(vColor * uTint, 1.0);
+        vec3 c = vColor; float lum = dot(c, vec3(0.3, 0.55, 0.15));
+        c = mix(c, vec3(lum * 1.35, lum * 1.12, lum * 0.42), uSeason.x * 0.7); // autumn: straw and gold
+        c = mix(c, vec3(0.86, 0.9, 0.95) * (0.75 + lum), uSeason.y * 0.8); // winter: frosted, snow-tipped
+        c = mix(c, c * vec3(1.02, 1.1, 0.86), uSeason.z);
+        gl_FragColor = vec4(c * uTint, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
         #include <fog_fragment>
       }`,
   })
   // merge() clones every uniform, so the shared wind, player and picnic values must be linked back in or the grass never sees them
-  Object.assign(gm.uniforms, { uTime: windU.uTime, uWind: windU.uWind, uPlayer: windU.uPlayer, uCam: windU.uCam, uFar: windU.uFar, uPicnic: windU.uPicnic })
+  Object.assign(gm.uniforms, { uTime: windU.uTime, uWind: windU.uWind, uPlayer: windU.uPlayer, uCam: windU.uCam, uFar: windU.uFar, uPicnic: windU.uPicnic, uSeason: windU.uSeason })
   const CELL = 36, cells = new Map<string, THREE.Mesh>()
   const dens = 2.4 * q.grass
   for (let cx = -Math.ceil(CORE / CELL); cx < Math.ceil(CORE / CELL); cx++) {

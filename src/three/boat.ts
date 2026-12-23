@@ -39,6 +39,9 @@ export class Boat implements Ride {
   p = 0; v = 0; dir = 1 // distance along the route, speed along it, and which way the bow points (+1 downstream)
   yaw = 0; angle = 0; riders = 0
   onWake?: (x: number, z: number, s: number) => void
+  /** an oar blade dips in (once per stroke, each side): a little splash there */
+  onOar?: (x: number, z: number, s: number) => void
+  private catchN = 0; private tv = new THREE.Vector3()
   private body = new THREE.Group()
   /** sideways offset from the route's middle (route frame: + is toward (-tz, tx)); A/D steer it */
   lat = 0
@@ -204,7 +207,12 @@ export class Boat implements Ride {
       o.rotation.y += (sweep - o.rotation.y) * (1 - Math.exp(-dt * 8)); o.rotation.z += (-lift - o.rotation.z) * (1 - Math.exp(-dt * 8))
       o.position.lerp(this.locks[i][this.rowSlot === 1 ? 1 : 0], 1 - Math.exp(-dt * 6))
     })
-    this.angle = 0.022 * Math.sin(t * 1.1) - this.v * 0.012
+    this.angle = 0.022 * Math.sin(t * 1.1) - this.v * 0.012 - (rowing ? 0.014 * Math.cos(this.stroke) : 0) // the bow lifts a touch with each pull
+    if (rowing && Math.floor(this.stroke / (Math.PI * 2)) !== this.catchN) { // the catch: both blades go in
+      this.catchN = Math.floor(this.stroke / (Math.PI * 2))
+      const lz = this.locks[0]?.[this.rowSlot === 1 ? 1 : 0]?.z ?? 0
+      for (const sx of [-1, 1]) { const p = this.group.localToWorld(this.tv.set(sx * 1.55, 0, lz)); this.onOar?.(p.x, p.z, 0.45 + sp * 0.2) }
+    }
     this.place()
     this.gripObj.forEach((g, i) => g.getWorldPosition(this.grips[i]))
     this.wakeT -= dt

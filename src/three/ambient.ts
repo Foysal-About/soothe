@@ -62,6 +62,15 @@ export class Ambient {
     this.leafMat.color.setScalar(1 - 0.65 * night)
   }
 
+  /** falling leaves follow the season: blossom petals in spring, a few green-gold leaves in summer, a flurry of red and orange in autumn, none in winter */
+  setSeason(k: 'spring' | 'summer' | 'autumn' | 'winter') {
+    const pal = { spring: ['#ffd1df', '#ffe6ee', '#f7b6cb', '#ffffff'], summer: ['#d9a441', '#c9772f', '#8fb83d', '#e0b84f'], autumn: ['#e0702a', '#c8401f', '#e8a531', '#b8521c'], winter: ['#ffffff'] }[k]
+    const n = this.leafState.length, c = new THREE.Color()
+    for (let i = 0; i < n; i++) this.leaves.setColorAt(i, c.set(pal[i % pal.length]))
+    this.leaves.instanceColor!.needsUpdate = true
+    this.leaves.count = k === 'winter' ? 0 : k === 'summer' ? Math.ceil(n / 2) : n
+  }
+
   /** three little hearts float up from p */
   spawnHeart(p: THREE.Vector3) {
     for (let i = 0; i < 3; i++) {

@@ -3,7 +3,7 @@
 // and its little waterfall, stone lanterns, and a snowy mountain far off. Seeded, so both partners see the same village.
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import type { Solid } from '../vegetation'
+import { seasonal, type Solid } from '../vegetation'
 import type { Sphere } from '../camera'
 import type { RealmQuality, RealmScene } from './types'
 import { SAKURA, HILL, STAIR, SHRINE, BELL, PAGODA, TEA, POND, BRIDGE, MOSS, MOSS_L, FALLS, FALLS_W, OLD_TREE, BAMBOO_PATH, GROVE, HOUSES, HOUSE } from './sakura'
@@ -340,7 +340,7 @@ export function build(q: RealmQuality): RealmScene {
   group.add(merged(S, MAT), merged(P, SHOJI))
 
   // ---------- plants, rocks (instanced, seeded) ----------
-  const TREE_MAT = new THREE.MeshLambertMaterial({ vertexColors: true })
+  const TREE_MAT = seasonal(new THREE.MeshLambertMaterial({ vertexColors: true }))
   group.add(instanced(cherryGeo(), TREE_MAT, cherries))
   const pines: THREE.Matrix4[] = []
   const nPine = Math.round(380 * q.trees)
@@ -378,7 +378,7 @@ export function build(q: RealmQuality): RealmScene {
   for (let k = 0; k < 50; k++) { const a = r() * TAU, x = MOSS.x + Math.cos(a) * (MOSS.r + 2 + r() * 10), z = MOSS.z + Math.sin(a) * (MOSS.r + 2 + r() * 10); if (H(x, z) < MOSS_L + 6) rocks.push(place(x, H(x, z) - 0.3, z, r() * TAU, [0.8 + r() * 1.5, 0.5 + r(), 0.8 + r() * 1.5])) }
   for (let k = 0; k < 36; k++) { const a = r() * TAU, x = POND.x + Math.cos(a) * POND.rx * (1.12 + r() * 0.1), z = POND.z + Math.sin(a) * POND.rz * (1.15 + r() * 0.1); if (Math.abs(x - BRIDGE.x) < 3) continue; iris.push(place(x, H(x, z), z, r() * TAU, 0.8 + r() * 0.4)); if (k % 3 === 0) flowers.push(new THREE.Vector3(x, H(x, z) + 0.8, z)) }
   for (let k = 0; k < 26; k++) { const a = r() * TAU, rr = 0.3 + r() * 0.6, x = POND.x + Math.cos(a) * POND.rx * rr, z = POND.z + Math.sin(a) * POND.rz * rr; if (Math.abs(x - BRIDGE.x) < 2.5) continue; pads.push(place(x, POND.y + 0.02, z, r() * TAU, 0.4 + r() * 0.4)) }
-  const MOSS_MAT = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true })
+  const MOSS_MAT = seasonal(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }))
   const moundGeo = blob(1, 1, 1, 1, '#4f7d34', 0, 0, 0, 1), rockGeo = blob(1, 1, 1, 1, '#8a857a', 0, 0, 0, 1)
   const irisGeo = geo([...[0, 1, 2, 3, 4].map((k) => { const g = new THREE.ConeGeometry(0.05, 0.9, 3); g.translate(0, 0.45, 0); g.rotateZ((k - 2) * 0.12); return paint(g, '#4f8a3a', 0, 0, 0, k * 1.3) }), blob(0.09, 1, 0.7, 1, '#6a4ab8', 0.05, 0.85, 0, 0), blob(0.08, 1, 0.7, 1, '#7a5ac8', -0.08, 0.75, 0.06, 0)])
   const padGeo = geo([paint(new THREE.CircleGeometry(1, 10, 0.3, TAU - 0.3).rotateX(-Math.PI / 2), '#4f8a3a')])

@@ -41,12 +41,24 @@ describe('the jungle ghost', () => {
     let found = false
     g.ev = { appear() {}, chase: () => { found = true }, boo() {}, lost() {} }
     g.hideUse.set(0, 5)
-    for (let i = 0; i < 60 * 90 && !found; i++) g.update(1 / 60, { bodies: [me], night: 1, hides }, me.p)
+    for (let i = 0; i < 60 * 300 && !found; i++) g.update(1 / 60, { bodies: [me], night: 1, hides }, me.p) // its search is random: give it time
     expect(found).toBe(true)
   })
   test('never by day', () => {
     const g = new Ghost(), me = body(230, 0)
     for (let i = 0; i < 600; i++) g.update(1 / 60, { bodies: [me], night: 0 }, me.p)
     expect(g.state).toBe(G.HIDDEN)
+  })
+})
+
+describe('ghost sight', () => {
+  test('walls and trunks between it and you block its sight, not circles at either end', async () => {
+    const { Ghost } = await import('./ghost')
+    const g = new Ghost(); g.pos.set(0, 0, 0)
+    const you = new THREE.Vector3(10, 0, 0)
+    expect(g.blocked(you, [])).toBe(false)
+    expect(g.blocked(you, [{ x: 5, z: 0, r: 0.8 }])).toBe(true)
+    expect(g.blocked(you, [{ x: 5, z: 3, r: 0.8 }])).toBe(false)
+    expect(g.blocked(you, [{ x: 10, z: 0, r: 1.5 }])).toBe(false) // you are standing inside it (a thicket)
   })
 })

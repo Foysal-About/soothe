@@ -50,7 +50,7 @@ const PAGES = [
 export interface HorrorView {
   on: boolean; chapter: number; chapterName: string; diff: string; objectives: { text: string; done: boolean }[]
   stamina: number; exhausted: boolean; battery: number; light: boolean; flares: number; decoys: number
-  injured: boolean; frozen: number; hiding: boolean; fear: number; prompt: string | null; note: { title: string; text: string } | null
+  injured: boolean; frozen: number; hiding: boolean; fear: number; breath: number; holding: boolean; close: boolean; prompt: string | null; note: { title: string; text: string } | null
   partner: { name: string; dist: number; cond: string } | null; compass: number | null; ping: number | null; walkie: boolean
   ending: { id: number; title: string; text: string } | null; warn: string | null; channel: number
 }
@@ -70,6 +70,10 @@ export class Horror {
   seed = 0; diff = 0; mask = 0; items = 0; ending = 0
   stamina = 1; exhausted = false; battery = 1; light = false; flares = 1; decoys = 1
   injured = 0; fear = 0; hide = -1
+  /** hiding: breath left (1 full), whether it is held (Space or the hold button), and seconds of gasping (heard) */
+  breath = 1; holding = false; private gasp = 0; private exposed = false
+  get hiding() { return this.on && this.hide >= 0 }
+  private sightKey = ''; private sight: { x: number; z: number; r: number }[] = []
   /** the partner's condition flags as last sent (1 light, 2 hiding, 4 injured, 8 frozen, 16 in the jeep, 32 safe at the exit) */
   pflags = 0
   private game: Game
@@ -316,6 +320,7 @@ export class Horror {
     else this.stamina = Math.min(1, this.stamina + dt / (this.injured > 0 ? 16 : 9) * (c.speed < 0.3 ? 1.5 : 1))
     if (this.stamina <= 0 && !this.exhausted) { this.exhausted = true; this.say('Out of breath…') }
     if (this.exhausted && this.stamina > 0.35) this.exhausted = false
+    this.holding = this.hide >= 0 && (inp.run || ((inp as { lift?: number }).lift ?? 0) > 0.5) && this.breath > 0 && this.gasp <= 0
     if (this.exhausted || this.injured > 0 || this.hide >= 0) return { ...inp, run: false, ...(this.injured > 0 && this.exhausted ? { fast: false } : {}) }
     return inp
   }
@@ -393,7 +398,7 @@ export class Horror {
     }
     for (const [a, z] of [[CAVE_A, CAVE_B], [CAVE_B, CAVE_A]] as const) {
       const m = { x: a.x + Math.sin(a.yaw) * 2.4, z: a.z + Math.cos(a.yaw) * 2.4 }
-      if (near(m, 2.4)) out.push({ x: m.x, z: m.z, r: 2.4, label: this.count(B.MAP, 3) >= 2 ? 'Crawl through the tunnel' : 'Pitch black. You need two map fragments.', run: () => { if (this.count(B.MAP, 3) >= 2) { this.game.teleport(z.x + Math.sin(z.yaw) * 4, z.z + Math.cos(z.yaw) * 4, z.yaw); this.mp?.sendNow(); this.say('You crawl through the dark and come out somewhere else.') } } })
+      if (near(m, 2.4)) out.push({ x: m.x, z: m.z, r: 2.4, label: this.count(B.MAP, 3) >= 2 ? 'Crawl through the tunnel' : 'Pitch black. You need two map fragments.', run: () => { if (this.count(B.MAP, 3) >= 2) this.game.cinematic(() => { this.game.teleport(z.x + Math.sin(z.yaw) * 4, z.z + Math.cos(z.yaw) * 4, z.yaw); this.mp?.sendNow(); this.say('You crawl through the dark and come out somewhere else.') }, '', true) } })
     }
     return out.sort((p, q) => Math.hypot(p.x - c.x, p.z - c.z) - Math.hypot(q.x - c.x, q.z - c.z))
   }
@@ -496,7 +501,7 @@ export class Horror {
     if (!this.on) return this.quitSeed ? { hs: 0 } : {}
     return { hs: this.seed, hd: this.diff, hm: this.mask, hi: this.items, hp: this.flags(), ...(this.ending ? { he: this.ending } : {}) }
   }
-  private flags() { return (this.light ? 1 : 0) | (this.hide >= 0 ? 2 : 0) | (this.injured > 0 ? 4 : 0) | (this.game.frozen > 0 ? 8 : 0) | (this.inJeep ? 16 : 0) | (this.safe() ? 32 : 0) }
+  private flags() { return (this.light ? 1 : 0) | (this.hide >= 0 && !this.exposed ? 2 : 0) | (this.injured > 0 ? 4 : 0) | (this.game.frozen > 0 ? 8 : 0) | (this.inJeep ? 16 : 0) | (this.safe() ? 32 : 0) }
   /** changes the send key so a condition change goes out at once */
   get sendKey() { return this.on ? `${this.mask}|${this.items}|${this.flags()}|${this.ending}` : '' }
   private safe() { return this.has(B.GATE) && Math.hypot(this.game.ctl.pos.x - this.exitOut().x, this.game.ctl.pos.z - this.exitOut().z) < 7 }
@@ -506,7 +511,7 @@ export class Horror {
   ghostCtx(c: GhostCtx): GhostCtx {
     if (!this.on) return c
     const [a, b] = c.bodies, pf = this.pflags
-    a.light = this.light && this.battery > 0; a.hide = this.hide; a.safe = this.safe() || this.inJeep || !!this.ending
+    a.light = this.light && this.battery > 0; a.hide = this.exposed ? -1 : this.hide; a.safe = this.safe() || this.inJeep || !!this.ending
     if (b) {
       b.light = !!(pf & 1); b.safe = !!(pf & 32) || !!(pf & 16) || !!this.ending
       b.hide = pf & 2 ? this.nearestHide(b.p) : -1
@@ -514,7 +519,13 @@ export class Horror {
     const fl = this.myFlare ?? this.pFlare
     const f = this.force && this.force.t > 0 ? this.force : null
     if (f) { const bb = c.bodies.find((q) => q.s === f.slot); if (bb) { c.bodies = [bb, ...c.bodies.filter((q) => q !== bb)] } }
-    return { ...c, hides: this.hides, flare: fl ? { x: fl.x, z: fl.z } : null, decoy: this.decoy ? { x: this.decoy.x, z: this.decoy.z } : null, route: this.target(), force: f ? f.kind : null }
+    return { ...c, hides: this.hides, blockers: this.blockers(), flare: fl ? { x: fl.x, z: fl.z } : null, decoy: this.decoy ? { x: this.decoy.x, z: this.decoy.z } : null, route: this.target(), force: f ? f.kind : null }
+  }
+  /** what blocks the ghost's sight: the horror buildings' walls, doors that are shut, the jungle's trunks (rebuilt when a door moves) */
+  private blockers() {
+    const key = this.doors.map((d) => (d.open ? 1 : 0)).join('')
+    if (key !== this.sightKey || !this.sight.length) { this.sightKey = key; this.sight = [...this.solids, ...this.doors.flatMap((d) => (d.open ? [] : d.solids)), ...this.game.hollow.solids] }
+    return this.sight
   }
   private nearestHide(p: Pt) { let bi = -1, bd = 2.5; this.hides.forEach((h, i) => { const d = Math.hypot(h.x - p.x, h.z - p.z); if (d < bd) { bd = d; bi = i } }); return bi }
 
@@ -632,6 +643,15 @@ export class Horror {
     if (this.force && (this.force.t -= dt) <= 0) this.force = null
     // flashlight: a real spot light from the chest along the camera, draining its battery, flickering when it is near
     const gh = g.ghost, gd = gh.visible ? gh.dist(c.pos) : 99
+    { // hiding: close by, it hears you breathe unless you hold it; run out and you gasp
+      const B = [5.5, 4.6, 3.8][this.diff] ?? 5
+      if (this.hide >= 0 && this.holding) { this.breath = Math.max(0, this.breath - dt / B); if (this.breath <= 0) { this.gasp = 2.5; this.holding = false; this.say('You gasp for air!'); dread.nearMiss() } }
+      else this.breath = Math.min(1, this.breath + dt / (this.gasp > 0 ? 6 : 3))
+      this.gasp = Math.max(0, this.gasp - dt)
+      const was = this.exposed
+      this.exposed = this.hide >= 0 && (this.gasp > 0 || (gd < 6.5 && !this.holding))
+      if (this.exposed !== was) this.mp?.sendNow()
+    }
     if (this.light) { this.battery = Math.max(0, this.battery - dt / this.d.battery); if (this.battery <= 0) { this.light = false; this.say('The flashlight dies.') } }
     this.flickerT = Math.max(this.flickerT - dt, gd < 18 && gh.state >= G.SEARCH && gh.state <= G.ATTACK ? 0.3 : 0)
     if (this.spot) {
@@ -699,7 +719,7 @@ export class Horror {
     return {
       on: true, chapter: ch, chapterName: CHAPTERS[ch - 1], diff: this.d.name, objectives: obj,
       stamina: this.stamina, exhausted: this.exhausted, battery: this.battery, light: this.light, flares: this.flares, decoys: this.decoys,
-      injured: this.injured > 0, frozen: Math.max(0, g.frozen), hiding: this.hide >= 0, fear: this.fear,
+      injured: this.injured > 0, frozen: Math.max(0, g.frozen), hiding: this.hide >= 0, fear: this.fear, breath: this.breath, holding: this.holding, close: this.hide >= 0 && g.ghost.visible && g.ghost.dist(g.ctl.pos) < 9,
       prompt: this.channel ? this.channel.label : this.act?.label ?? null, note: this.note ? { title: this.note.title, text: this.note.text } : null,
       partner: pal ? { name: this.mp!.name, dist: pd, cond: pf & 8 ? 'frozen!' : pf & 4 ? 'hurt' : pf & 2 ? 'hiding' : pf & 32 ? 'safe' : pf & 16 ? 'in the jeep' : 'ok' } : null,
       compass: b(B.COMPASS) && tg ? Math.atan2(tg.x - c.x, tg.z - c.z) - cy : null,
