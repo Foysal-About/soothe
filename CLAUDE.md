@@ -145,10 +145,10 @@ Soothe is a calm 3D open-world website for emotional wellness. The player walks 
 ## Flight
 
 - `Controller.toggleFlight()` (F key, wing button in `ui/FlightPad.tsx`) runs `flyPhase`: `takeoff` (0.5 s crouch, then a push-off) → `air` → `landing` (descent that slows near the ground, a crouch, then stand). `flyStep()` replaces locomotion while flying: cruise `FLY` 9 m/s (about 3x run), velocity-vector acceleration, a slow wide turn, Space/C (`input.lift`, or the touch up/down pads) climb or dive, no input hovers.
-- Shift while flying boosts to `FLY_FAST` 18 m/s (a full stick push too); C descends (it used to be Shift). The `sp` clamp is 20.
+- Shift while flying boosts to `FLY_FAST` 36 m/s (a full stick push too; it was 18); C descends (it used to be Shift). The `sp` clamp is 40 (older builds clamp at 20, which only affects their wing pose).
 - Collision: the altitude floor looks 3 m ahead so hillsides are cleared; trunks, boulders and the house (`solids`) block below `TREE_TOP` (14 m); the world edge pushes back; ceiling 70 m above ground.
 - The pose: the controller tilts the whole root forward (`tilt`), `skinned.ts` aims arms out and legs back at weight `AvatarFrame.fly`. Momo only tilts.
-- Sync: one optional `fl` flag in `NetState` (default 0 in `cleanState`); altitude rides in `y`, speed in `sp` (clamp 20). The partner's `RemotePlayer` skips swim and walk, tilts and blends the same pose. Camera: `OrbitCamera.update(..., fly)` trails and pulls back a little.
+- Sync: one optional `fl` flag in `NetState` (default 0 in `cleanState`); altitude rides in `y`, speed in `sp` (clamp 40). The partner's `RemotePlayer` skips swim and walk, tilts and blends the same pose. Camera: `OrbitCamera.update(..., fly)` trails and pulls back a little.
 
 ## Expanded world, Maybach, production (current)
 

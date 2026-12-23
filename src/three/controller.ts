@@ -58,7 +58,7 @@ const angDiff = (a: number, b: number) => Math.atan2(Math.sin(b - a), Math.cos(b
 export interface Input { x: number; y: number; run: boolean; fast?: boolean; kb?: boolean; lift?: number }
 
 // flight: cruise speed, how fast it speeds up / slows, climb rate, and the lowest and highest the body may fly
-const FLY = 9, FLY_FAST = 18, FLY_ACC = 5, FLY_DEC = 3.5, CLIMB = 5, MIN_ALT = 0.8, MAX_ALT = 70, TREE_TOP = 14
+const FLY = 9, FLY_FAST = 36, FLY_ACC = 5, FLY_DEC = 3.5, CLIMB = 5, MIN_ALT = 0.8, MAX_ALT = 70, TREE_TOP = 14
 
 export class Controller {
   pos = new THREE.Vector3(0, 0, 0)
