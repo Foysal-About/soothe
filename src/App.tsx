@@ -40,6 +40,13 @@ const TOGETHER = (sit: string, mp: () => Multiplayer | null | undefined, chained
   { title: 'Share a moment', items: [['picnic', 'Have a picnic', () => mp()?.picnic()], ['sunset', 'Watch the sunset', () => mp()?.sunset()], ['stars', 'Look at the stars', () => mp()?.stargaze()]] },
 ]
 
+/** One standard on-screen hint pill. `fade` hides it 6 s after its text last changed (control help). */
+function Hint({ t, fade }: { t: string; fade?: boolean }) {
+  const [gone, setGone] = useState<string | null>(null) // the text that has already faded
+  useEffect(() => { if (!fade) return; const id = window.setTimeout(() => setGone(t), 6000); return () => clearTimeout(id) }, [t, fade])
+  return <span className={`hint ${fade && gone === t ? 'opacity-0' : ''}`}>{t}</span>
+}
+
 const PHASE: Record<string, string> = { in: 'Breathe in', hold: 'Hold gently', out: 'Breathe out' }
 
 /** a small JPEG of a photo for the journal album (about 10-20 KB) */
@@ -271,7 +278,7 @@ export default function App() {
 
       <div aria-live="polite" className="pointer-events-none absolute inset-x-0 top-[11%] flex justify-center px-6">
         {msg && !breathing && ui && (
-          <p key={msg.id} className="msg max-w-[30ch] rounded-[28px] bg-cream/95 px-6 py-3.5 text-center font-serif text-lg italic leading-snug text-moss shadow-[0_10px_30px_-12px_rgba(47,74,54,.45)] sm:max-w-[36ch] sm:text-xl">{msg.t}</p>
+          <p key={msg.id} className="msg max-w-[34ch] rounded-2xl bg-cream/90 px-4 py-2 text-center font-serif text-base italic leading-snug text-moss shadow-[0_8px_24px_-12px_rgba(47,74,54,.45)]">{msg.t}</p>
         )}
       </div>
 
@@ -314,11 +321,11 @@ export default function App() {
         {!away && <button className="chip" onClick={act(() => game.current?.ctl.pond())} aria-label="Sit by the pond" title="Sit by the pond"><Icon n="pond" /><span className="lbl">Sit by the pond</span></button>}
         {!away && <button className="chip" onClick={act(() => game.current?.ctl.treeRest())} aria-label="Rest under a tree" title="Rest under a tree"><Icon n="tree" /><span className="lbl">Rest under a tree</span></button>}
         {!away && <button className="chip" onClick={act(() => game.current?.ctl.hilltop())} aria-label="Climb a hill" title="Climb a hill"><Icon n="hill" /><span className="lbl">Climb a hill</span></button>}
-        <button className="chip" aria-pressed={breathing} aria-label={breathing ? 'Stop breathing' : 'Breathe together'} onClick={act(() => (mp() ? mp()!.breathe() : game.current?.ctl.breathe()))}><Icon n="breathe" /><span className="lbl">{breathing ? 'Stop breathing' : 'Breathe together'}</span></button>
+        <button className="chip" aria-pressed={breathing} aria-label={breathing ? 'Stop breathing' : 'Breathe together'} title={breathing ? 'Stop breathing' : 'Breathe together'} onClick={act(() => (mp() ? mp()!.breathe() : game.current?.ctl.breathe()))}><Icon n="breathe" /><span className="lbl">{breathing ? 'Stop breathing' : 'Breathe together'}</span></button>
         {!away && <button className="chip" onClick={act(() => game.current?.boatBoard())} aria-label="Row on the river" title="Row on the river"><Icon n="boat" /><span className="lbl">Row on the river</span></button>}
         <button className="chip" onClick={act(() => game.current?.toMountain())} aria-label="Lumen Ridge" title="Lumen Ridge"><Icon n="ridge" /><span className="lbl">Lumen Ridge</span></button>
         <button className="chip" onClick={act(() => game.current?.toHollow())} aria-label="Emerald Hollow" title="Emerald Hollow"><Icon n="leaf" /><span className="lbl">Emerald Hollow</span></button>
-        {coupled && <button className="chip" aria-pressed={together} aria-expanded={together} aria-label="Together" onClick={() => setTogether(!together)}><Icon n="users" /><span className="lbl">Together</span></button>}
+        {coupled && <button className="chip" aria-pressed={together} aria-expanded={together} aria-label="Together" title="Together" onClick={() => setTogether(!together)}><Icon n="users" /><span className="lbl">Together</span></button>}
         {!away && <button className="chip" aria-pressed={huntOpen} aria-label="Treasure hunt" title="Treasure hunt" onClick={() => setHuntOpen(!huntOpen)}><Icon n="map" /><span className="lbl">Treasure hunt</span></button>}
         {!away && <button className="chip" aria-pressed={actOpen} aria-label="Activities" title="Activities" onClick={() => setActOpen(!actOpen)}><Icon n="fire" /><span className="lbl">Activities</span></button>}
         <button className="chip" aria-label="Just watch" title="Just watch" onClick={() => { game.current?.ctl.cancel(); setQuiet(true); setMsg(null) }}><Icon n="eye" /><span className="lbl">Just watch</span></button>
@@ -338,7 +345,7 @@ export default function App() {
             <span className={`h-2.5 w-2.5 rounded-full ${!partner ? 'bg-sand' : partner.status === 'online' ? 'bg-[#6fbf73]' : partner.status === 'reconnecting' ? 'animate-pulse bg-[#e8b04a]' : 'bg-moss/30'}`} />
             {!partner ? `Waiting for your person · ${me?.world?.code}` : partner.status === 'online' ? `${partner.name} is here` : partner.status === 'reconnecting' ? `${partner.name} is reconnecting…` : `${partner.name} is away`}
           </span>
-          {link !== 'online' && <span className="rounded-full bg-[#f8e3b8]/95 px-3 py-1 text-xs font-semibold text-moss">{link === 'offline' ? 'Disconnected' : 'Reconnecting…'}</span>}
+          {link !== 'online' && <span className="hint !bg-[#f8e3b8]/95">{link === 'offline' ? 'Disconnected' : 'Reconnecting…'}</span>}
           {hand && <button className="chip pointer-events-auto !min-h-9 !px-3 !text-xs" onClick={() => game.current?.hand()}><Icon n="hand" size={15} />Q · {hand}</button>}
           {drag && <button className="chip pointer-events-auto !min-h-9 !px-3 !text-xs" onClick={() => game.current?.adventure?.drag()}><Icon n="hand" size={15} />G · {drag}</button>}
         </div>
@@ -348,7 +355,6 @@ export default function App() {
         <div className="absolute left-1/2 top-[24%] flex -translate-x-1/2 flex-col items-center gap-2" role="group" aria-label="Swing">
           {sw.on ? <>
             <button className="chip" onClick={() => game.current?.swingLeave()}><Icon n="exit" />Get off the swing</button>
-            {sw.pal && <span className="rounded-full bg-cream/90 px-3 py-1 text-xs font-semibold text-moss">Swinging together</span>}
           </> : <>
             <button className="chip" onClick={act(() => game.current?.swingMount())}><Icon n="seat" />Sit on the swing</button>
             {sw.pal && <button className="chip" onClick={() => game.current?.swingPush()}><Icon n="push" />Give a push</button>}
@@ -360,7 +366,7 @@ export default function App() {
         <div className="absolute left-1/2 top-[24%] flex -translate-x-1/2 flex-col items-center gap-2" role="group" aria-label="Boat">
           {bt.on ? <>
             <button className="chip" onClick={() => game.current?.boatLeave()}><Icon n="exit" />Step out of the boat</button>
-            <span className="rounded-full bg-cream/90 px-3 py-1 text-xs font-semibold text-moss">{bt.rowing ? 'W / S or the stick to row · A / D to steer · hold S to turn around' : `${sit} is rowing`}</span>
+            <Hint fade t={bt.rowing ? 'W/S row · A/D steer · hold S to turn' : `${sit} is rowing`} />
           </> : <button className="chip" onClick={act(() => game.current?.boatBoard())}><Icon n="boat" />{bt.pal ? `Get in with ${sit}` : 'Get in the boat'}</button>}
         </div>
       )}
@@ -372,7 +378,8 @@ export default function App() {
               <button className="chip" disabled={!vh.on.canLeave} onClick={() => game.current?.outer.leave()}>{vh.on.kind === 1 ? 'Climb out' : vh.on.kind === 8 ? 'Step off' : 'Get out'}</button>
               {vh.on.kind === 1 && <button className="chip" aria-pressed={vh.on.cockpit} onClick={() => game.current?.outer.toggleCockpit()}>{vh.on.cockpit ? 'Outside view' : 'Cockpit view'}</button>}
             </div>
-            <span className="rounded-full bg-cream/90 px-3 py-1 text-center text-xs font-semibold text-moss">{vh.on.hint}{vh.on.driver && vh.on.speed > 0 ? ` · ${vh.on.speed} km/h` : ''}</span>
+            <Hint fade t={vh.on.hint} />
+            {vh.on.driver && vh.on.speed > 0 && <span className="hint">{vh.on.speed} km/h</span>}
           </> : <button className="chip" disabled={!!vh.near!.note} onClick={act(() => game.current?.outer.board())}>{vh.near!.note || (vh.near!.pal ? `Join ${sit} in the ${vh.near!.name.toLowerCase()}` : vh.near!.driver ? `Take the ${vh.near!.name.toLowerCase()}` : `Ride the ${vh.near!.name.toLowerCase()}`)}</button>}
         </div>
       )}
@@ -384,7 +391,7 @@ export default function App() {
               <button className="chip" onClick={() => game.current?.bikeLeave()}>Hop off</button>
               <button className="chip" onClick={() => game.current?.horn()}>🔔 Ring</button>
             </div>
-            <span className="rounded-full bg-cream/90 px-3 py-1 text-center text-xs font-semibold text-moss">{bk.front ? 'W pedal · S brake · A / D steer · H bell' : `${sit} is steering. Enjoy the ride.`}</span>
+            <Hint fade t={bk.front ? 'W pedal · S brake · A/D steer · H bell' : `${sit} is steering`} />
           </> : <button className="chip" onClick={act(() => game.current?.bikeBoard())}>{bk.pal ? `Hop on behind ${sit}` : '🚲 Ride the tandem'}</button>}
         </div>
       )}
@@ -393,7 +400,7 @@ export default function App() {
         <div className="absolute left-1/2 top-[24%] flex -translate-x-1/2 flex-col items-center gap-2" role="group" aria-label="Car">
           {cr.on ? <>
             <button className="chip" onClick={() => game.current?.carLeave()}><Icon n="exit" />Step out of the car</button>
-            <span className="rounded-full bg-cream/90 px-3 py-1 text-center text-xs font-semibold text-moss">{cr.drv ? 'W / S gas and brake · A / D steer · Space handbrake · H horn' : `${sit} is driving`}</span>
+            <Hint fade t={cr.drv ? 'W/S drive · A/D steer · Space brake · H horn' : `${sit} is driving`} />
           </> : <button className="chip" onClick={act(() => game.current?.carBoard())}><Icon n="car" />{cr.pal ? `Ride with ${sit}` : 'Get in the Maybach'}</button>}
         </div>
       )}
@@ -402,7 +409,6 @@ export default function App() {
         <div className="absolute left-1/2 top-[24%] flex -translate-x-1/2 flex-col items-center gap-2" role="group" aria-label="Bench">
           {bn.on ? <>
             <button className="chip" onClick={() => game.current?.ctl.leaveSeat()}><Icon n="exit" />Stand up</button>
-            {bn.pal && <span className="rounded-full bg-cream/90 px-3 py-1 text-xs font-semibold text-moss">Sitting together</span>}
           </> : <>
             <button className="chip" onClick={act(() => game.current?.benchSit(bn.i))}><Icon n="seat" />{bn.pal ? `Sit with ${sit}` : 'Sit on the bench'}</button>
             {bn.bed && <button className="chip" onClick={act(() => game.current?.lieOnBed(bn.i))}><Icon n="bed" />Lie down</button>}
@@ -412,16 +418,10 @@ export default function App() {
 
       {ui && started && (
         <div className="absolute right-3 top-1/2 z-10 flex -translate-y-1/2 flex-col gap-2 max-[560px]:top-[44%]" role="group" aria-label="Paapie">
-          <button className="chip flex items-center gap-2" onClick={act(() => (mp() ? mp()!.pullClose() : say('Pull close works when you play together with your person.')))} aria-label={`Pull ${sit} close`} title={`Pull ${sit} close`}><Icon n="magnet" />Pull close</button>
-          <button className="chip flex items-center gap-2" aria-pressed={chained} onClick={act(() => (mp() ? mp()!.chain() : say('The chain works when you play together with your person.')))} aria-label={chained ? 'Unchain' : 'Chain up'}><Icon n={chained ? 'unchain' : 'chain'} />{chained ? 'Unchain' : 'Chain up'}</button>
-          <button className="chip flex items-center gap-2" onClick={act(() => game.current?.whistle())} aria-label={pup.follow ? 'Whistle: let Paapie roam' : 'Whistle for Paapie'}>
-            <Icon n="whistle" />
-            {pup.follow ? 'Let Paapie roam' : 'Whistle'}
-          </button>
-          <button className="chip flex items-center gap-2" onClick={act(() => game.current?.ballToHand())} disabled={pup.busy && !pup.hold} aria-label={pup.hold ? 'Put the ball away' : 'Take out the ball'}>
-            <Icon n="ball" />
-            {pup.hold ? 'Put ball away' : 'Ball'}
-          </button>
+          <button className="chip ico" onClick={act(() => (mp() ? mp()!.pullClose() : say('Pull close works when you play together with your person.')))} aria-label={`Pull ${sit} close`} title={`Pull ${sit} close`}><Icon n="magnet" /></button>
+          <button className="chip ico" aria-pressed={chained} onClick={act(() => (mp() ? mp()!.chain() : say('The chain works when you play together with your person.')))} aria-label={chained ? 'Unchain' : 'Chain up'} title={chained ? 'Unchain' : 'Chain up'}><Icon n={chained ? 'unchain' : 'chain'} /></button>
+          <button className="chip ico" aria-pressed={pup.follow} onClick={act(() => game.current?.whistle())} aria-label={pup.follow ? 'Let Paapie roam' : 'Whistle for Paapie'} title={pup.follow ? 'Let Paapie roam' : 'Whistle for Paapie'}><Icon n="whistle" /></button>
+          <button className="chip ico" aria-pressed={pup.hold} onClick={act(() => game.current?.ballToHand())} disabled={pup.busy && !pup.hold} aria-label={pup.hold ? 'Put the ball away' : 'Take out the ball'} title={pup.hold ? 'Put the ball away' : 'Take out the ball'}><Icon n="ball" /></button>
         </div>
       )}
       {ui && started && pup.hold && <AimPad onAim={(x, y) => game.current?.setAim(x, y)} onEnd={(fire) => game.current?.endAim(fire)} />}
@@ -464,11 +464,11 @@ export default function App() {
 
       {locked && <div className="reticle" aria-hidden="true"><i /></div>}
       {ui && (
-        <p className="pointer-events-none absolute right-5 top-[15.6rem] hidden [@media(max-height:500px)]:!hidden max-w-[22ch] text-right font-serif text-sm italic text-cream/90 [text-shadow:0_1px_8px_rgba(47,74,54,.7)] sm:block">
-          {locked ? 'WASD to walk · Shift to run · M map · P photo · Esc to free the mouse' : 'Click to look around · WASD to walk · M map · P photo'}
-        </p>
+        <div className="pointer-events-none absolute right-5 top-[15.6rem] hidden [@media(max-height:500px)]:!hidden sm:block">
+          <Hint fade t={locked ? 'WASD move · Shift run · Esc free mouse' : 'Click to look · WASD move · M map · P photo'} />
+        </div>
       )}
-      {quiet && <p className="pointer-events-none absolute inset-x-0 bottom-5 text-center font-serif text-sm italic text-cream/90 [text-shadow:0_1px_8px_rgba(47,74,54,.7)]">Tap anywhere to come back</p>}
+      {quiet && <div className="pointer-events-none absolute inset-x-0 bottom-5 flex justify-center"><Hint fade t="Tap anywhere to come back" /></div>}
 
       <Minimap game={getGame} visible={ui && !away} />
       {started && <HorrorHud game={game.current} mobile={matchMedia('(pointer: coarse)').matches} />}
