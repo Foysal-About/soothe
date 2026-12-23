@@ -22,7 +22,18 @@ export interface CharacterConfig {
   bottom: { style: BottomStyle; color: string; length: number }
   shoes: { style: ShoeStyle; color: string; sole: string; accent: string }
   accessories: AccessoryId[]
+  /** how this person moves (see MOTION); absent = the neutral defaults */
+  motion?: Partial<Motion>
 }
+
+/**
+ * Movement personality, all small multipliers on one shared gait so both stay natural:
+ * arm = arm swing, elbow = extra elbow bend in degrees (negative bends), twist = pelvis turn with the stride,
+ * list = pelvis tilt and lateral sway, step = half the distance between the feet's tracks (m), lean = torso lean in degrees,
+ * asym = left/right arm difference (+ the right swings more), bounce = how loose the arms are (spring lag).
+ */
+export interface Motion { arm: number; elbow: number; twist: number; list: number; step: number; lean: number; asym: number; bounce: number }
+export const MOTION: Motion = { arm: 1, elbow: 0, twist: 1, list: 1, step: 0.075, lean: 0, asym: 0, bounce: 1 }
 
 const MALE_BODY = { height: 1.76, legLen: 0.9, shoulder: 0.2, hip: 0.095, torsoLen: 0.5, limb: 1, build: 1 }
 const FEMALE_BODY = { height: 1.66, legLen: 0.85, shoulder: 0.172, hip: 0.098, torsoLen: 0.46, limb: 0.92, build: 0.92 }
@@ -41,6 +52,7 @@ export const PRESETS: Record<string, CharacterConfig> = {
     bottom: { style: 'trousers', color: '#506a8c', length: 1 },
     shoes: { style: 'sneaker', color: '#f6f2ea', sole: '#efe6d3', accent: '#d9a5a0' },
     accessories: [],
+    motion: { arm: 1.12, elbow: -3, twist: 0.9, list: 0.85, step: 0.08, lean: 1.5, asym: 0.07, bounce: 1.15 },
   },
   cg: {
     id: 'cg', body: FEMALE_BODY,
@@ -54,6 +66,7 @@ export const PRESETS: Record<string, CharacterConfig> = {
     bottom: { style: 'trousers', color: '#f1e6d6', length: 1 },
     shoes: { style: 'sneaker', color: '#f6f2ea', sole: '#efe6d3', accent: '#506a8c' },
     accessories: ['hairclip'],
+    motion: { arm: 0.92, elbow: -9, twist: 1.2, list: 1.12, step: 0.063, lean: -0.6, asym: -0.05, bounce: 0.9 },
   },
 }
 

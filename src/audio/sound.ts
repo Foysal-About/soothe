@@ -378,9 +378,9 @@ class Sound {
   }
 
   /** a sheep somewhere nearby: quieter with distance, panned to where it is relative to the camera */
-  baa(dist: number, pan: number) {
+  baa(dist: number, pan: number, rate = 1) {
     if (!this.ctx || !this.baaBuf || dist > 45 || this.scene !== 'world') return
-    const s = this.ctx.createBufferSource(); s.buffer = this.baaBuf; s.playbackRate.value = 0.88 + Math.random() * 0.25
+    const s = this.ctx.createBufferSource(); s.buffer = this.baaBuf; s.playbackRate.value = rate * (0.88 + Math.random() * 0.25)
     const g = this.ctx.createGain(); g.gain.value = BAA * (1 - Math.max(0, (dist - 4) / 41)) ** 2
     const p = this.ctx.createStereoPanner(); p.pan.value = Math.max(-0.8, Math.min(0.8, pan))
     s.connect(g); g.connect(p); p.connect(this.sfxBus); s.start()

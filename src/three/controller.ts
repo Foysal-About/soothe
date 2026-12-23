@@ -578,7 +578,7 @@ export class Controller {
     this.swimSpeed += (Math.min(1, realSpeed / 1.3) - this.swimSpeed) * (1 - Math.exp(-dt * 5))
     this.swimCycle += (0.28 + 0.7 * this.swimSpeed) * dt
     // gait is driven by the speed the body really moves at, so feet stay planted and stop at walls
-    this.gaitSpeed += (realSpeed - this.gaitSpeed) * (1 - Math.exp(-dt * 18))
+    this.gaitSpeed += (realSpeed - this.gaitSpeed) * (1 - Math.exp(-dt * 40)) // tight: a lag of 1/18 s ran the feet 0.6 m/s ahead of the body while stopping
     this.backing = backpedal
     if (this.walkW > 0) {
       const p0 = this.phase

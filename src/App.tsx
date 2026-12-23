@@ -88,7 +88,7 @@ export default function App() {
   const [nfStart, setNfStart] = useState(false)
   const [chained, setChained] = useState(false)
   const [av, setAv] = useState<ActView | null>(null); const [actOpen, setActOpen] = useState(false); const [huntOpen, setHuntOpen] = useState(false); const fs = useFullscreen()
-  const [pup, setPup] = useState({ near: false, fire: false, busy: false, follow: false, hold: false, house: false, inside: false, brew: false, cook: false }) // Paapie, the hearth and the house
+  const [pup, setPup] = useState({ near: false, goat: false, fire: false, busy: false, follow: false, hold: false, house: false, inside: false, brew: false, cook: false }) // Paapie, Clover, the hearth and the house
   const [panel, setPanel] = useState<Panel | 'pause' | 'leave' | 'journal' | null>(null)
   const [myChar, setMyChar] = useState<CharId | null>(() => savedChar()) // the body I chose; null = my role's own
   useAutoFullscreen(started)
@@ -125,8 +125,8 @@ export default function App() {
       if (g.acts) { const v = { ...g.actView(), folk: g.villagerNear() }, j = JSON.stringify(v); setAv((o) => (o && JSON.stringify(o) === j ? o : v)) }
       setFlying(g.ctl.flying && g.ctl.flyPhase !== 'landing'); setSwim(g.ctl.swimming)
       setChained(g.tether.on)
-      const u = { near: g.pupNear(), fire: g.fireNear(), busy: g.paapie.fetching, follow: g.paapie.following, hold: g.holdingBall, house: g.houseNear(), inside: g.inHouse && !g.ctl.flying, brew: g.brewing, cook: g.cookBusy }
-      setPup((o) => (o.near === u.near && o.fire === u.fire && o.busy === u.busy && o.follow === u.follow && o.hold === u.hold && o.house === u.house && o.inside === u.inside && o.brew === u.brew && o.cook === u.cook ? o : u))
+      const u = { near: g.pupNear(), goat: g.goatNear(), fire: g.fireNear(), busy: g.paapie.fetching, follow: g.paapie.following, hold: g.holdingBall, house: g.houseNear(), inside: g.inHouse && !g.ctl.flying, brew: g.brewing, cook: g.cookBusy }
+      setPup((o) => (o.near === u.near && o.goat === u.goat && o.fire === u.fire && o.busy === u.busy && o.follow === u.follow && o.hold === u.hold && o.house === u.house && o.inside === u.inside && o.brew === u.brew && o.cook === u.cook ? o : u))
     }, 250)
     return () => clearInterval(id)
   }, [])
@@ -426,12 +426,13 @@ export default function App() {
       )}
       {ui && started && pup.hold && <AimPad onAim={(x, y) => game.current?.setAim(x, y)} onEnd={(fire) => game.current?.endAim(fire)} />}
 
-      {ui && !sw.on && !bt.on && !bn.on && (pup.near || pup.fire || pup.house || pup.inside) && (
+      {ui && !sw.on && !bt.on && !bn.on && (pup.near || pup.goat || pup.fire || pup.house || pup.inside) && (
         <div className="absolute bottom-[26%] left-1/2 flex -translate-x-1/2 flex-wrap items-center justify-center gap-2" role="group" aria-label="Paapie and the fire">
           {pup.near && <>
             <button className="chip" onClick={act(() => game.current?.petPup())}><Icon n="paw" />Pet Paapie</button>
             <button className="chip" onClick={act(() => game.current?.sleepWithPup())}><Icon n="moon" />Sleep beside Paapie</button>
           </>}
+          {pup.goat && <button className="chip" onClick={act(() => game.current?.petGoat())}><Icon n="paw" />Pet Clover</button>}
           {pup.house && <button className="chip" onClick={act(() => game.current?.enterHouse())}><Icon n="home" />Go into the house</button>}
           {pup.fire && <button className="chip" onClick={act(() => game.current?.fireSit())}><Icon n="fire" />Sit by the fire</button>}
           {pup.inside && <button className="chip" disabled={pup.brew} aria-busy={pup.brew} onClick={act(() => game.current?.makeCoffee())}><Icon n="coffee" />{pup.brew ? 'Brewing…' : 'Make a cup of coffee'}</button>}

@@ -7,6 +7,8 @@ export type Presence = 'connecting' | 'online' | 'reconnecting' | 'offline'
 export interface NetState { x: number; y: number; z: number; yaw: number; sp: number; run: number; po: 'stand' | 'crouch' | 'sit' | 'lie' | 'perch'; em: string | null; ed: number; ei: number; br: number; sg: number; sa: number; sv: number; bt: number; bp: number; bv: number; bd: number
   /** Paapie, sent only by whichever screen runs it, and only when it changed: present, x, z, yaw, activity, following */
   pt?: number; px?: number; pz?: number; py?: number; pa?: number; pf?: number
+  /** Clover the goat, the same fields as Paapie's */
+  qt?: number; qx?: number; qz?: number; qy?: number; qa?: number; qf?: number
   /** the hollow's night ghost, from the screen that runs it: state (0 hidden, 1 wander, 2 chase, 3 boo), x, z, the slot it is after */
   gs?: number; gx?: number; gz?: number; gt?: number
   /** Nightfall (only while in a run, `hs: 0` once after leaving): seed, difficulty, objective bits, supplies taken, my condition (1 light, 2 hiding, 4 hurt, 8 frozen, 16 in the jeep, 32 safe at the exit), ending */
@@ -86,6 +88,7 @@ export function cleanState(s: unknown): NetState | null {
     ct: o.ct === 1 || o.ct === 2 ? o.ct : 0, ...(o.ch === 1 ? { ch: 1 } : {}),
     ...(o.yt === 1 || o.yt === 2 ? { yt: o.yt } : {}),
     ...(typeof o.yx === 'number' && typeof o.yz === 'number' ? { yx: num(o.yx, -460, 460) ?? 0, yz: num(o.yz, -460, 460) ?? 0, yw: num(o.yw, -1e4, 1e4) ?? 0, yv: num(o.yv, -10, 10) ?? 0, ys: num(o.ys, -1, 1) ?? 0 } : {}),
+    ...(o.qt === 1 ? { qt: 1, qx: num(o.qx, -400, 400) ?? 0, qz: num(o.qz, -400, 400) ?? 0, qy: num(o.qy, -10, 10) ?? 0, qa: Math.floor(num(o.qa, 0, 31) ?? 0), qf: o.qf ? 1 : 0 } : {}),
     ...(typeof o.jc === 'number' ? { jc: Math.floor(num(o.jc, 0, 0x7fff) ?? 0) } : {}),
     ...(typeof o.ac === 'number' ? { am: Math.floor(num(o.am, 0, 5) ?? 0), aq: num(o.aq, 0, 8) ?? 0, hh: o.hh ? 1 : 0, ...(o.dg ? { dg: 1 } : {}), ac: Math.floor(num(o.ac, 0, 6) ?? 0), ...(o.rd ? { rd: 1 } : {}) } : {}),
     ...(typeof o.hs === 'number' ? { hs: Math.floor(num(o.hs, 0, 399) ?? 0), hd: Math.floor(num(o.hd, 0, 2) ?? 0), hm: Math.floor(num(o.hm, 0, 0xfffffff) ?? 0), hi: Math.floor(num(o.hi, 0, 0xffff) ?? 0), hp: Math.floor(num(o.hp, 0, 63) ?? 0), he: Math.floor(num(o.he, 0, 5) ?? 0) } : {}),

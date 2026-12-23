@@ -49,10 +49,12 @@ export interface GaitOut { legs: [Leg, Leg]; arm: [number, number]; elbow: [numb
  * phase: radians, one full cycle = 2π. L1/L2 in rig-local metres, stride in rig-local metres.
  * ground: ground height under each foot relative to the root (terrain-aware feet).
  */
-export function solveGait(phase: number, L1: number, L2: number, stride: number, duty: number, runIn: number, ground: [number, number]): GaitOut {
+export function solveGait(phase: number, L1: number, L2: number, stride: number, duty: number, runIn: number, ground: [number, number], hipZ: [number, number] = [0, 0], ankle = 0): GaitOut {
   const { fast, run } = pace(runIn), leg = L1 + L2
   const lift = 0.1 * leg * (1 + 0.35 * fast + 0.7 * run)        // how high the swinging foot clears the ground
-  const reachMax = 0.985 * leg + 0.035
+  // ankle > 0: the leg is solved to the ankle, `ankle` metres above the sole, and the foot stays flat under it (solving to a point
+  // along the shin slid the flat shoe forward and back by the shin's sweep at every step)
+  const reachMax = 0.985 * (leg - ankle) + 0.035
   const u0 = (((phase / (2 * Math.PI)) % 1) + 1) % 1
   const tr = [0, 1].map((i) => track((u0 + i * 0.5) % 1, duty, stride, lift))
   // pelvis height: where it would like to be (a slightly soft knee; springy and a little lower when running), but never so high
@@ -61,14 +63,15 @@ export function solveGait(phase: number, L1: number, L2: number, stride: number,
   const runWant = 0.93 * leg - 0.045 * Math.cos(4 * Math.PI * (u0 - duty / 2))
   let hip = walkTop + (runWant - walkTop) * run
   const gnd = [clamp(ground[0], -0.4, 0.4), clamp(ground[1], -0.4, 0.4)]
-  const cap = (i: number) => gnd[i] + tr[i].y + Math.sqrt(Math.max(1e-4, reachMax * reachMax - tr[i].z * tr[i].z))
+  // hipZ: each hip joint's forward offset when the pelvis turns with the stride; the foot path stays where it is on the ground
+  const cap = (i: number) => gnd[i] + tr[i].y + ankle + Math.sqrt(Math.max(1e-4, reachMax * reachMax - (tr[i].z - hipZ[i]) ** 2))
   const c0 = cap(0), c1 = cap(1), k = 0.025                      // soft minimum of the two caps, so the dip has no kink
   const sm = (a: number, b: number) => { const h = clamp(0.5 + 0.5 * (b - a) / k, 0, 1); return b + (a - b) * h - k * h * (1 - h) }
   hip = sm(hip, sm(c0, c1)) // soft minimum of the wish and both feet's reach
   const out: Leg[] = [], zs: number[] = []
   for (let i = 0; i < 2; i++) {
     const t = tr[i]
-    const s = solveLeg(L1, L2, t.z, -(hip - t.y - gnd[i]))
+    const s = solveLeg(L1, L2 - ankle, t.z - hipZ[i], -(hip - t.y - gnd[i] - ankle))
     // heel strike, flat, then toe-off; toe lifts before landing
     const toe = t.swing < 0 ? (t.v < 0.1 ? -10 * (1 - t.v / 0.1) : t.v > 0.72 ? 24 * sstep(0.72, 1, t.v) : 0) : (t.v > 0.7 ? -16 * sstep(0.7, 1, t.v) : 0)
     out.push({ hip: s.hip, knee: s.knee, footPitch: -(s.hip + s.knee) + toe, z: t.z, y: t.y })

@@ -28,7 +28,7 @@ import { Tether } from './tether'
 import { inRidge, ridgeWaterDist } from './ridge'
 import { Cottage } from './cottage'
 import { COOK_T, DISHES, type Dish } from './cooking'
-import { Paapie } from './paapie'
+import { CLOVER, Paapie } from './paapie'
 import { Ball } from './ball'
 import { sound } from '../audio/sound'
 import { bakeMap } from './minimap'
@@ -107,6 +107,8 @@ export class Game {
   /** a short camera shake (seconds) */
   shake(k: number) { this.shakeT = Math.max(this.shakeT, k) }
   paapie!: Paapie
+  /** Clover the goat kid: the same brain as Paapie on a goat body, no fetching */
+  clover!: Paapie
   readonly ball = new Ball()
   readonly village = new Village()
   readonly wild = new Wildlife()
@@ -230,7 +232,7 @@ export class Game {
     this.ctl.yaw = this.ctl.faceYaw = 2.1
     const garden = buildGarden(q); this.scene.add(garden.group, ...this.benches.map((b) => b.group)); this.homeExtra.push(garden.group)
     this.veg.flowerSpots.push(...garden.spots) // the butterflies find the garden
-    this.paapie = new Paapie(mobile ? 3 : 5); this.cottage = new Cottage(q); this.scene.add(this.cottage.group, this.cottage.coffee.held, this.paapie.group, this.ball.mesh)
+    this.paapie = new Paapie(mobile ? 3 : 5); this.clover = new Paapie(5, CLOVER); this.cottage = new Cottage(q); this.scene.add(this.cottage.group, this.cottage.coffee.held, this.paapie.group, this.clover.group, this.ball.mesh)
     { // the landing marker shown while aiming a throw: a ring where it will land and a dotted arc to it
       this.aimRing = new THREE.Mesh(new THREE.RingGeometry(0.26, 0.34, 28).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#fff4d6', transparent: true, opacity: 0.85, depthWrite: false }))
       const g = new THREE.BufferGeometry(); this.aimPos = new THREE.BufferAttribute(new Float32Array(26 * 3), 3); g.setAttribute('position', this.aimPos)
@@ -239,7 +241,7 @@ export class Game {
     }
      this.veg.flowerSpots.push(...this.cottage.spots)
     const tulips = buildTulipPatches(q, this.veg.solids); this.scene.add(tulips.group); this.homeExtra.push(tulips.group); this.veg.flowerSpots.push(...tulips.spots) // and the wild tulips
-    this.ctl.solids = [...this.veg.solids, ...this.village.solids, ...this.hollow.solids, this.swing.solid, ...garden.solids, ...this.benches.flatMap((b) => b.solids), ...this.cottage.solids, ...this.caves.solids]; this.paapie.solids = this.ctl.solids; this.paapie.onHeart = (p) => this.ambient.spawnHeart(p); this.ctl.swing = this.swing; this.ctl.boat = this.boat; this.ctl.car = this.car; this.car.solids = this.ctl.solids; this.parkCar(); this.ctl.bike = this.bike; this.bike.solids = this.ctl.solids; this.parkBike(); this.ctl.bigTrees = this.veg.bigTrees
+    this.ctl.solids = [...this.veg.solids, ...this.village.solids, ...this.hollow.solids, this.swing.solid, ...garden.solids, ...this.benches.flatMap((b) => b.solids), ...this.cottage.solids, ...this.caves.solids]; this.paapie.solids = this.clover.solids = this.ctl.solids; this.paapie.onHeart = this.clover.onHeart = (p) => this.ambient.spawnHeart(p); this.ctl.swing = this.swing; this.ctl.boat = this.boat; this.ctl.car = this.car; this.car.solids = this.ctl.solids; this.parkCar(); this.ctl.bike = this.bike; this.bike.solids = this.ctl.solids; this.parkBike(); this.ctl.bigTrees = this.veg.bigTrees
     this.ctl.ev = { ...ev, step: (side, power, wet) => { if (this.avatar.footfall === undefined) { sound.step(wet ? 'water' : 'grass', side, power, 0); if (wet) this.water.splash(this.ctl.pos.x, this.ctl.pos.z, 0.25 + power * 0.3) } }, splash: (x, z) => { this.water.splash(x, z, 1.8); setTimeout(() => this.water.ripple(x, z, 1.2), 160) }, ripple: (x, z, s) => { this.water.ripple(x, z, s); ev.ripple?.(x, z, s) }, heart: (p) => { this.spawnHeart(p); ev.heart?.(p) } }
 
     this.scene.add(this.acts.group, this.wild.group, this.village.group, this.events.group, this.caves.group, this.hunt.group); this.homeExtra.push(this.caves.group, this.hunt.group);
@@ -315,7 +317,7 @@ export class Game {
   /** back to the home screen without reloading: drop the partner connection, return to Momo, stop the keys */
   reset() {
     this.travel.reset(); this.mp?.dispose(); this.mp = null; this.picnic.clear(); this.hollow.reset(); this.adventure = new Adventure(this); this.tether.reset(); this.ctl.held = null; this.horror.quit(false)
-    this.ball.hide(); this.aim.on = false; this.throwing = false; this.aimRing.visible = this.aimDots.visible = false; this.paapie.setAuthority(true)
+    this.ball.hide(); this.aim.on = false; this.throwing = false; this.aimRing.visible = this.aimDots.visible = false; this.paapie.setAuthority(true); this.clover.setAuthority(true)
     this.charId = null; this.setRig(new Avatar()); this.teleport(0, 0, 2.1); this.car.v = 0; this.carOwner = 'none'; this.parkCar(); this.bikeOwner = 'none'; this.parkBike(); sound.engine(0, 0, 0, 0)
     this.outer.reset()
     this.ctl.quiet = false; this.mySlot = 0
@@ -356,7 +358,7 @@ export class Game {
   /** the meadow's meshes: hidden while you are in a destination (Travel) */
   homeObjects(): THREE.Object3D[] {
     return [...this.homeExtra, this.veg.group, this.water.group, this.car.group, this.car.effects, this.bike.group, this.swing.group, this.boat.group, this.boat.dock, this.flock.group,
-      this.hollow.group, ...this.ghost.parts, ...this.benches.map((b) => b.group), this.cottage.group, this.paapie.group, this.ball.mesh, this.acts.group, this.wild.group,
+      this.hollow.group, ...this.ghost.parts, ...this.benches.map((b) => b.group), this.cottage.group, this.paapie.group, this.clover.group, this.ball.mesh, this.acts.group, this.wild.group,
       this.village.group, this.horror.root, this.aimRing, this.aimDots, ...this.outer.objects]
   }
   /** the sky from the settings, with the weather a destination always has (snow in the peaks) */
@@ -627,7 +629,11 @@ export class Game {
   /** pet Paapie: crouch beside it, then it wiggles with joy (the brain's screen runs it; your partner's sees it too) */
   petPup() { const p = this.paapie; this.ctl.petAt(p.pos.x, p.pos.z, () => { p.pet(); this.spawnHeart(p.headPos()); this.mp?.emit('pet') }) }
   /** the whistle: a finger to the lips, the sound, and Paapie hears it (this screen or the other, whichever runs it) */
-  whistle() { this.ctl.whistleFx(() => { sound.whistle(1); this.paapie.hear('me'); this.mp?.emit('whistle') }) }
+  whistle() { this.ctl.whistleFx(() => { sound.whistle(1); this.paapie.hear('me'); this.clover.hear('me'); this.mp?.emit('whistle') }) }
+  /** Clover within reach? (the Pet Clover chip) */
+  goatNear() { return !this.travel.away && this.clover.distTo(this.ctl.pos.x, this.ctl.pos.z) < 3.2 && !this.ctl.seat }
+  /** pet Clover: crouch beside it, it wiggles and bleats; `pet` with x 1 tells the other screen it was the goat */
+  petGoat() { const p = this.clover; this.ctl.petAt(p.pos.x, p.pos.z, () => { p.pet(); this.spawnHeart(p.headPos()); this.mp?.emit('pet', { x: 1 }) }) }
   /** the ball: take it from a pocket into the hand (or put it away again) */
   ballToHand() {
     const b = this.ball
@@ -811,15 +817,15 @@ export class Game {
       this.zoneT = 0.5; const z = this.ctl.flying ? null : zoneAt(this.ctl.pos.x, this.ctl.pos.z)
       if (z !== this.zone) { this.zone = z; const Z = z && ZONES.find((q) => q.name === z); if (Z) { this.ctl.ev.message?.(Z.note); if (!getProgress().places.includes(z)) updateProgress((p) => { p.places.push(z); return p }) } }
     }
-    if (away) this.paapie.setAuthority(false) // whoever stays home looks after Paapie
+    if (away) { this.paapie.setAuthority(false); this.clover.setAuthority(false) } // whoever stays home looks after the pets
     else { // the cottage (door, hearth, roof) and Paapie, who follows you both
       const inn = this.cottage.update(dt, this.ctl.pos.x, this.ctl.pos.z, this.camera.position)
       if (inn === 'in') this.ctl.ev.message?.('Warm in here. The fire is crackling.')
       const r = this.mp?.remote, other = r && r.status === 'online' && r.here ? r.pos : null, pc = this.petCtx
-      this.paapie.setAuthority(!other || this.mySlot === 0) // one screen runs Paapie's brain; the other shows what it sends
+      this.paapie.setAuthority(!other || this.mySlot === 0); this.clover.setAuthority(!other || this.mySlot === 0) // one screen runs Paapie's brain; the other shows what it sends
       pc.me = this.ctl.pos; pc.meYaw = this.ctl.yaw; pc.meMoving = this.ctl.speed > 0.4; pc.mePosture = this.ctl.posture; pc.other = other
       pc.spots = this.veg.flowerSpots; pc.trees = this.veg.bigTrees; pc.butterflies = this.ambient.butterflyPos; pc.night = this.nightK
-      this.paapie.update(dt, Date.now() / 1000, pc)
+      this.paapie.update(dt, Date.now() / 1000, pc); this.clover.update(dt, Date.now() / 1000, pc)
       // the ball: in a hand, in the air, on the grass, or in Paapie's mouth
       const b = this.ball
       if (b.state === 'hand' && b.owner === 'remote' && !other) b.hide()

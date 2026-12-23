@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { Goat } from '../character/proc/Goat'
 import { LEGS, Puppy } from '../character/proc/Puppy'
 import { sound } from '../audio/sound'
 import type { NetState } from '../net/state'
@@ -14,6 +15,20 @@ const rr = (a: number, b: number) => a + Math.random() * (b - a)
 
 /** what Paapie is doing, as sent to the other screen (a small integer) */
 export const ACT = { STAND: 0, SIT: 1, LIE: 2, SLEEP: 3, SNIFF: 4, SCRATCH: 5, WATCH: 6, PLAY: 7, PET: 8, GREET: 9, PICKUP: 10, DROP: 11, ALERT: 12, CARRY: 13 } as const
+/** what makes one pet differ from another on the same brain: its body, its wire keys, its voice, where it lives */
+export interface PetKind {
+  body: () => Puppy
+  /** the NetState key prefix: 'p' (pt, px, pz, py, pa, pf) for Paapie, 'q' for Clover */
+  key: 'p' | 'q'
+  /** chases the ball */
+  fetch: boolean
+  voice: (kind: 'yip' | 'happy', dist: number) => void
+  /** where it starts and where it curls up by the fire, in cottage-local units */
+  spawn: [number, number]; hearth: [number, number]
+}
+export const PAAPIE: PetKind = { body: () => new Puppy(), key: 'p', fetch: true, voice: (k, d) => sound.pup(k, d), spawn: [3, 8], hearth: [0.15, -1.45] }
+/** Clover the goat kid: no fetching, a high little bleat (the sheep's recording, sped up), naps beside Paapie at the fire */
+export const CLOVER: PetKind = { body: () => new Goat(), key: 'q', fetch: false, voice: (k, d) => sound.baa(d, 0, k === 'happy' ? 1.6 : 1.45), spawn: [-3, 8], hearth: [0.9, -1.3] }
 export interface Person { x: number; y?: number; z: number }
 export interface Ctx {
   me: THREE.Vector3; meYaw: number; meMoving: boolean; mePosture: string
@@ -62,16 +77,19 @@ export class Paapie {
   private tmpV = new THREE.Vector3(); private prev = new THREE.Vector3(); private lookV = new THREE.Vector3(); private lookP = new THREE.Vector3()
   private gh = [0, 0, 0, 0]
 
-  constructor(_shells = 5) {
-    try { this.build(); this.ok = true } catch (e) { console.warn('Paapie model failed', e) }
-    this.pos.set(COTTAGE.x + 3, 0, COTTAGE.z + 8); this.pos.y = height(this.pos.x, this.pos.z)
+  readonly kind: PetKind
+  constructor(_shells = 5, kind: PetKind = PAAPIE) {
+    this.kind = kind
+    try { this.build(); this.ok = true } catch (e) { console.warn('Pet model failed', e) }
+    this.pos.set(COTTAGE.x + kind.spawn[0], 0, COTTAGE.z + kind.spawn[1]); this.pos.y = height(this.pos.x, this.pos.z)
+    if (!this.valid(this.pos.x, this.pos.z)) this.placeNear({ x: this.pos.x, z: this.pos.z })
     this.group.position.copy(this.pos)
   }
 
   /* ================================================================== the model ================================================================== */
 
   private build() {
-    this.pup = new Puppy(); this.group.add(this.pup.root)
+    this.pup = this.kind.body(); this.group.add(this.pup.root)
     this.group.updateMatrixWorld(true)
   }
 
@@ -88,7 +106,7 @@ export class Paapie {
   /** petted: a happy wiggle, eyes closed (the brain's screen decides; the other one sees the activity) */
   pet(secs = 3.4) {
     if (!this.authority || this.fph > 0) return
-    this.beginDo(ACT.PET, secs); sound.pup('happy', 0)
+    this.beginDo(ACT.PET, secs); this.kind.voice('happy', 0)
   }
   get heading() { return this.yaw }
   /** curl up where it is and fall asleep (a player is lying down beside it); only the screen that runs the brain acts */
@@ -100,18 +118,19 @@ export class Paapie {
   /** a whistle from 'me' or the 'remote' player: Paapie looks up, gets excited and comes; a second whistle sends it off to play */
   hear(by: 'me' | 'remote') {
     if (!this.authority) return
-    if (this.followOn) { this.followOn = false; this.fph = 0; this.beginDo(ACT.PLAY, 1.8); sound.pup('yip', 0); return }
+    if (this.followOn) { this.followOn = false; this.fph = 0; this.beginDo(ACT.PLAY, 1.8); this.kind.voice('yip', 0); return }
     this.followBy = by; this.fph = 0; this.st = 'react'; this.reactT = this.act === ACT.SLEEP || this.act === ACT.LIE ? 0.6 : 0.3; this.goal = null; this.setAct(ACT.ALERT)
   }
   /** what the other screen's dog sent */
   receive(s: NetState, now: number) {
-    if (this.authority || !s.pt) return
-    const n = this.net, x = s.px ?? 0, z = s.pz ?? 0
-    if (!n.init || Math.hypot(x - this.pos.x, z - this.pos.z) > 8) { this.pos.set(x, height(x, z), z); this.yaw = s.py ?? 0; n.vx = n.vz = 0; n.init = true }
+    const k = this.kind.key, v = (f: string) => (s as unknown as Record<string, number | undefined>)[k + f]
+    if (this.authority || !v('t')) return
+    const n = this.net, x = v('x') ?? 0, z = v('z') ?? 0
+    if (!n.init || Math.hypot(x - this.pos.x, z - this.pos.z) > 8) { this.pos.set(x, height(x, z), z); this.yaw = v('y') ?? 0; n.vx = n.vz = 0; n.init = true }
     else if (n.t > 0 && now - n.t > 0.02) { n.vx = (x - n.x) / (now - n.t); n.vz = (z - n.z) / (now - n.t) }
-    n.x = x; n.z = z; n.yaw = s.py ?? 0; n.t = now
-    if ((s.pa ?? 0) !== this.act) this.setAct(s.pa ?? 0)
-    this.followOn = !!s.pf
+    n.x = x; n.z = z; n.yaw = v('y') ?? 0; n.t = now
+    if ((v('a') ?? 0) !== this.act) this.setAct(v('a') ?? 0)
+    this.followOn = !!v('f')
   }
   /** what to send this frame (only when something changed, plus a slow heartbeat), or null */
   payload(now: number): Partial<NetState> | null {
@@ -120,7 +139,8 @@ export class Paapie {
     const due = now - s.t > 1.5 || (now - s.t > 0.15 && (moved > 0.07 || this.act !== s.act || f !== s.f || Math.abs(angDiff(this.yaw, s.yaw)) > 0.1))
     if (!due) return null
     s.t = now; s.x = this.pos.x; s.z = this.pos.z; s.yaw = this.yaw; s.act = this.act; s.f = f
-    return { pt: 1, px: this.pos.x, pz: this.pos.z, py: Math.atan2(Math.sin(this.yaw), Math.cos(this.yaw)), /* wrapped: the wire clamps to ±10 */ pa: this.act, pf: f }
+    const k = this.kind.key
+    return { [k + 't']: 1, [k + 'x']: this.pos.x, [k + 'z']: this.pos.z, [k + 'y']: Math.atan2(Math.sin(this.yaw), Math.cos(this.yaw)), /* wrapped: the wire clamps to ±10 */ [k + 'a']: this.act, [k + 'f']: f } as Partial<NetState>
   }
 
   private setAct(a: number) { if (a !== this.act) { this.act = a; this.actT = 0 } }
@@ -145,6 +165,7 @@ export class Paapie {
 
   /** the ball is in the mouth after a pickup and let go at the drop: the same rule on both screens, from the activity alone */
   private ballLogic(ball: Ball) {
+    if (!this.kind.fetch) return
     const holding = this.act === ACT.CARRY || (this.act === ACT.PICKUP && this.actT > 0.42) || (this.act === ACT.DROP && this.actT < 0.34)
     if (holding && ball.state !== 'mouth') ball.toMouth()
     else if (!holding && ball.state === 'mouth') ball.dropAt(this.pos.x + Math.sin(this.yaw) * 0.55, this.pos.z + Math.cos(this.yaw) * 0.55)
@@ -162,7 +183,7 @@ export class Paapie {
   /* ---------------------------------------------------------------- the brain ---------------------------------------------------------------- */
   private valid(x: number, z: number) {
     if (edgeR(x, z) > WORLD.edge - 8) return false
-    if (waterDepth(x, z) > 0.12 || slope(x, z) > 0.5) return false
+    if (waterDepth(x, z) > 0.12 || slope(x, z) > 0.5 || inCottage(x, z)) return false
     const l = cottageLocal(x, z); if (l.lx > -9.4 && l.lx < 4 && l.lz > -12.7 && l.lz < 3.4 && (l.lx < -2 || l.lz < -2)) return false // the annex and back wing
     return Math.hypot(x - COTTAGE.x, z - COTTAGE.z) / COTTAGE_K >= 5.4 // the house is for following into
   }
@@ -181,7 +202,7 @@ export class Paapie {
     this.yipT -= dt
 
     // a ball was thrown: Paapie notices it (once per throw)
-    if (ball.seq !== this.seenSeq && this.fph === 0 && (ball.state === 'air' || ball.state === 'rest') && this.st !== 'react') {
+    if (this.kind.fetch && ball.seq !== this.seenSeq && this.fph === 0 && (ball.state === 'air' || ball.state === 'rest') && this.st !== 'react') {
       this.seenSeq = ball.seq; this.fph = 1; this.fphT = this.act === ACT.SLEEP ? 0.9 : 0.5; this.goal = null; this.st = 'think'; this.setAct(ACT.ALERT); this.lookRef = ball.mesh.position
     }
 
@@ -202,7 +223,7 @@ export class Paapie {
         else { goal = this.target.set(thrower.x, 0, thrower.z); want = d > 8 ? 4.6 : d > 3.5 ? 3.0 : 1.7 }
       } else if (this.fph === 5) { // lower the head and let go
         this.faceTo(thrower.x, thrower.z, dt)
-        if (this.fphT <= 0) { this.fph = 6; this.fphT = 3.4; this.setAct(ACT.GREET); sound.pup('happy', dMe); this.onHeart?.(this.headPos()) }
+        if (this.fphT <= 0) { this.fph = 6; this.fphT = 3.4; this.setAct(ACT.GREET); this.kind.voice('happy', dMe); this.onHeart?.(this.headPos()) }
       } else if (this.fph === 6) { this.faceTo(thrower.x, thrower.z, dt); if (this.fphT <= 0) { this.fph = 0; this.st = 'think'; this.setAct(ACT.STAND); this.idleT = 0; this.nextAsk = now + rr(30, 60) } }
       this.drive(dt, goal, want)
       return
@@ -212,7 +233,7 @@ export class Paapie {
       this.reactT -= dt
       const by: Person = this.followBy === 'remote' && other ? other : me
       this.faceTo(by.x, by.z, dt); this.lookRef = this.lookV.set(by.x, (by.y ?? 0) + 1.3, by.z)
-      if (this.reactT <= 0) { this.st = 'come'; this.walkT = 0; this.lookRef = null; sound.pup('yip', dMe) }
+      if (this.reactT <= 0) { this.st = 'come'; this.walkT = 0; this.lookRef = null; this.kind.voice('yip', dMe) }
       this.drive(dt, null, 0); return
     }
     if (this.st === 'come') {
@@ -222,7 +243,7 @@ export class Paapie {
         const ux = (this.pos.x - by.x) / d, uz = (this.pos.z - by.z) / d, x = by.x + ux * 28, z = by.z + uz * 28
         if (this.valid(x, z)) { this.pos.set(x, height(x, z), z); this.speed = 0 }
       }
-      if (d < 3.8 || this.walkT > 30) { this.followOn = true; this.beginDo(ACT.GREET, 2.2); sound.pup('happy', d); this.onHeart?.(this.headPos()) }
+      if (d < 3.8 || this.walkT > 30) { this.followOn = true; this.beginDo(ACT.GREET, 2.2); this.kind.voice('happy', d); this.onHeart?.(this.headPos()) }
       else { this.drive(dt, this.target.set(by.x, 0, by.z), d > 14 ? 11 : d > 6 ? 7.5 : 4.5); return }
     }
 
@@ -249,7 +270,7 @@ export class Paapie {
       const w = inL ? (Math.hypot(this.pos.x - door.x, this.pos.z - door.z) > 1.1 ? door : inner) : (Math.hypot(this.pos.x - door.x, this.pos.z - door.z) > 1.0 ? door : porch)
       goal = this.target.set(w.x, 0, w.z); want = 2.4; this.idleT = 0
     } else if (inL && inD && lead === c.me && this.stillT > 7 && d < 6) { // you have settled indoors: curl up by the fire
-      const h = cottageWorld(0.15, -1.45)
+      const h = cottageWorld(this.kind.hearth[0], this.kind.hearth[1])
       if (Math.hypot(h.x - this.pos.x, h.z - this.pos.z) > 0.4) { goal = this.target.set(h.x, 0, h.z); want = 1.6; this.idleT = 0 }
       else { this.hold(dt, 5, ACT.LIE, ACT.SLEEP); return }
     } else if (d > 5.0 || (leaderMoving && d > 3.9)) {
@@ -318,7 +339,7 @@ export class Paapie {
     if (now > this.nextAsk && dNear < 45) W(40, 'ask', () => { // come over and ask for attention
       this.nextAsk = now + rr(45, 90)
       const a = Math.atan2(this.pos.x - near.x, this.pos.z - near.z), look = new THREE.Vector3(near.x, (near.y ?? 0) + 1.2, near.z)
-      this.go(new THREE.Vector3(near.x + Math.sin(a) * 1.9, 0, near.z + Math.cos(a) * 1.9), 3.0, () => { this.beginDo(ACT.GREET, rr(5, 8), look); sound.pup('yip', dNear); this.joy = 1 })
+      this.go(new THREE.Vector3(near.x + Math.sin(a) * 1.9, 0, near.z + Math.cos(a) * 1.9), 3.0, () => { this.beginDo(ACT.GREET, rr(5, 8), look); this.kind.voice('yip', dNear); this.joy = 1 })
     })
     if (!opts.length) { this.lastPick = ''; this.beginDo(ACT.STAND, 2); return }
     let sum = 0; for (const o of opts) sum += o[0]

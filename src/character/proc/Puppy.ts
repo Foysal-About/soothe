@@ -45,13 +45,13 @@ const UP = new THREE.Vector3(0, 1, 0)
 const c0 = new THREE.Color(), c1 = new THREE.Color(), c2 = new THREE.Color()
 
 /** paint an ellipsoid-ish part: `bot` underneath fading into `top`, with a faint strand ripple so flat colour never shows */
-function fur(g: THREE.BufferGeometry, top: string, bot: string, lo = 0.3, hi = 0.75): THREE.BufferGeometry {
+export function fur(g: THREE.BufferGeometry, top: string, bot: string, lo = 0.3, hi = 0.75): THREE.BufferGeometry {
   g.computeBoundingBox(); const b = g.boundingBox!, h = b.max.y - b.min.y || 1
   c0.set(top); c1.set(bot)
   return tintGeo(g, (x, y, z) => c2.copy(c1).lerp(c0, sm(lo, hi, (y - b.min.y) / h)).multiplyScalar(0.97 + 0.05 * Math.sin(x * 83 + y * 61 + z * 71)))
 }
 /** one soft tuft pointing along `dir` from `at` (root inside the body), painted root -> tip */
-function tuft(at: THREE.Vector3, dir: THREE.Vector3, len: number, rad: number, from: string, to: string): THREE.BufferGeometry {
+export function tuft(at: THREE.Vector3, dir: THREE.Vector3, len: number, rad: number, from: string, to: string): THREE.BufferGeometry {
   const g = ellipsoid(rad, len / 2, rad * 0.7, 8); g.translate(0, len * 0.4, 0)
   c0.set(from); c1.set(to)
   tintGeo(g, (_x, y) => c2.copy(c0).lerp(c1, clamp(y / len, 0, 1)))
@@ -75,21 +75,24 @@ function makeMats(c: PuppyConfig): Mats {
   }
 }
 
-const J = (parent: THREE.Object3D, name: string, x = 0, y = 0, z = 0) => { const g = new THREE.Group(); g.name = name; g.position.set(x, y, z); parent.add(g); return g }
+export const J = (parent: THREE.Object3D, name: string, x = 0, y = 0, z = 0) => { const g = new THREE.Group(); g.name = name; g.position.set(x, y, z); parent.add(g); return g }
 
 export class Puppy {
   readonly root = new THREE.Group()
   readonly mouth = new THREE.Object3D()           // where a ball is held
   readonly cfg: PuppyConfig
-  private m: Mats
-  private j: Record<string, THREE.Group> = {}
-  private geos: THREE.BufferGeometry[] = []
-  private eyes: THREE.Group[] = []; private lidUp: THREE.Mesh[] = []; private lidDn: THREE.Mesh[] = []; private brows: THREE.Mesh[] = []
-  private blushQ: THREE.Mesh[] = []; private smile!: THREE.Mesh; private tongue!: THREE.Mesh; private mouthIn!: THREE.Mesh
-  private phase = 0; private gait = 0; private blinkT = 2.5; private blink = 0; private rearY = DIM.stand; private frontY = DIM.stand
-  private lastY = 0; private vy = 0; private toe = [0, 0, 0, 0]
-  private ear = [{ a: 0, v: 0 }, { a: 0, v: 0 }]; private twitch = [0, 0]; private twitchT = 4; private wagPh = 0
-  private flop = 0
+  protected m: Mats
+  protected j: Record<string, THREE.Group> = {}
+  protected geos: THREE.BufferGeometry[] = []
+  protected eyes: THREE.Group[] = []; protected lidUp: THREE.Mesh[] = []; protected lidDn: THREE.Mesh[] = []; protected brows: THREE.Mesh[] = []
+  protected blushQ: THREE.Mesh[] = []; protected smile!: THREE.Mesh; protected tongue!: THREE.Mesh; protected mouthIn!: THREE.Mesh
+  protected phase = 0; protected gait = 0; protected blinkT = 2.5; protected blink = 0; protected rearY = this.D.stand; protected frontY = this.D.stand
+  protected lastY = 0; protected vy = 0; protected toe = [0, 0, 0, 0]
+  protected ear = [{ a: 0, v: 0 }, { a: 0, v: 0 }]; protected twitch = [0, 0]; protected twitchT = 4; protected wagPh = 0
+  protected flop = 0
+
+  /** leg and body dimensions (a subclass with longer legs returns its own; a getter, so it works inside the constructor) */
+  protected get D(): typeof DIM { return DIM }
 
   constructor(cfg: PuppyConfig = PUPPY) {
     this.cfg = cfg; this.m = makeMats(cfg)
@@ -100,15 +103,15 @@ export class Puppy {
 
   /* =================================================================== geometry =================================================================== */
 
-  private mesh(parent: THREE.Object3D, parts: THREE.BufferGeometry[], mat: THREE.Material = this.m.fur, shadow = true) {
+  protected mesh(parent: THREE.Object3D, parts: THREE.BufferGeometry[], mat: THREE.Material = this.m.fur, shadow = true) {
     if (!parts.length) return
     const g = parts.length > 1 ? merge(parts) : parts[0]; this.geos.push(g)
     const me = new THREE.Mesh(g, mat); me.castShadow = shadow; me.receiveShadow = true; parent.add(me); return me
   }
 
-  private build() {
+  protected build() {
     const c = this.cfg, m = this.m, r = rng(7), F = c.fluff
-    const body = J(this.root, 'body', 0, DIM.stand, 0)
+    const body = J(this.root, 'body', 0, this.D.stand, 0)
     const pelvis = J(body, 'pelvis', 0, 0, -0.118), chest = J(body, 'chest', 0, 0, 0.118)
     const neck = J(chest, 'neck', 0, 0.045, 0.085), head = J(neck, 'head', 0, 0.035, 0.045)
     Object.assign(this.j, { body, pelvis, chest, neck, head })
@@ -189,13 +192,13 @@ export class Puppy {
 
     // ---- legs: chubby thigh, short furry lower leg with a cream sock, and a round paw with three toes
     for (const l of LEGS) {
-      const up = J(this.root, l.k + '_up', l.x, DIM.stand - 0.03, l.z), low = J(up, l.k + '_low', 0, -DIM.L1, 0), paw = J(low, l.k + '_paw', 0, -DIM.L2, 0)
+      const up = J(this.root, l.k + '_up', l.x, this.D.stand - 0.03, l.z), low = J(up, l.k + '_low', 0, -this.D.L1, 0), paw = J(low, l.k + '_paw', 0, -this.D.L2, 0)
       Object.assign(this.j, { [l.k + '_up']: up, [l.k + '_low']: low, [l.k + '_paw']: paw })
       const th = l.front ? ellipsoid(0.037, 0.068, 0.046, 12) : ellipsoid(0.05, 0.075, 0.062, 14); th.translate(0, l.front ? -0.04 : -0.03, l.front ? 0 : -0.008)
       const ts = [fur(th, c.coat, c.coat, 0, 1)]
       if (!l.front) for (let i = 0; i < n(3); i++) ts.push(tuft(new THREE.Vector3(Math.sign(l.x) * 0.02, -0.01 - i * 0.012, -0.05), new THREE.Vector3(0, -0.2, -1), 0.04, 0.014, c.coat, c.cream))
       this.mesh(up, ts, m.fur)
-      const lw = limb(DIM.L2 - 0.012, 0.024, 0.02, 10); lw.translate(0, 0.006, 0)
+      const lw = limb(this.D.L2 - 0.012, 0.024, 0.02, 10); lw.translate(0, 0.006, 0)
       this.mesh(low, [fur(lw, c.cream, c.cream, 0, 1)], m.fur)
       const pw = [fur(ellipsoid(0.034, 0.022, 0.044, 14), c.cream, c.cream, 0, 1)]; place(pw[0], 0, -0.01, 0.012)
       for (const tx of [-0.013, 0, 0.013]) { const t = ellipsoid(0.01, 0.009, 0.012, 8); place(t, tx, -0.017, 0.048 - Math.abs(tx) * 0.5); pw.push(fur(t, c.cream, c.cream, 0, 1)) }
@@ -224,12 +227,12 @@ export class Puppy {
     const breath = Math.sin(t * (sleep > 0.4 ? 1.7 : 2.6)) * (0.0025 + lie * 0.003)
     const hop = Math.abs(Math.sin(t * 8.5)) * 0.016 * happy * (still ? 1 : 0) * (1 - low)
     const bob = Math.sin(this.phase * Math.PI * 4) * (this.gait === 0 ? 0.004 : 0.009) * moveW
-    let rear = DIM.stand + bob + gal * sw * 0.03 + bow * 0.045 + hop, front = DIM.stand + bob - gal * sw * 0.03 - bow * 0.095 + hop
+    let rear = this.D.stand + bob + gal * sw * 0.03 + bow * 0.045 + hop, front = this.D.stand + bob - gal * sw * 0.03 - bow * 0.095 + hop
     rear = lerp(rear, 0.118, sit); front = lerp(front, 0.27, sit)
     rear = lerp(rear, 0.1, lie); front = lerp(front, 0.125 + breath * 2, lie)
     rear += (gh[2] + gh[3]) / 2 * 0.85; front += (gh[0] + gh[1]) / 2 * 0.85
     this.rearY = damp(this.rearY, rear, 22, dt); this.frontY = damp(this.frontY, front + breath, 22, dt)
-    const yb = (this.rearY + this.frontY) / 2, pitch = -Math.atan2(this.frontY - this.rearY, DIM.span)
+    const yb = (this.rearY + this.frontY) / 2, pitch = -Math.atan2(this.frontY - this.rearY, this.D.span)
     this.vy = (yb - this.lastY) / Math.max(dt, 1e-3); this.lastY = yb
     J.body.position.set(0, yb, 0); J.body.rotation.set(pitch, 0, Math.sin(this.phase * Math.PI * 2) * 0.03 * moveW * (this.gait === 0 ? 1 : 0.4))
     J.body.scale.set(1 + breath * 2, 1 + breath * 5 + (pant(f) ? 0.01 * Math.sin(t * 13) : 0), 1)
@@ -241,7 +244,7 @@ export class Puppy {
 
     // ---- legs
     LEGS.forEach((l, i) => {
-      const hy = (l.front ? this.frontY : this.rearY) - DIM.hipDrop, hz = l.z
+      const hy = (l.front ? this.frontY : this.rearY) - this.D.hipDrop, hz = l.z
       let fz = l.z, fy = gh[i], fx = l.x * 1.05
       const u = (this.phase + G.off[i]) % 1, A = G.duty * stride / 2
       const gz = u < G.duty ? A * (1 - 2 * u / G.duty) : -A + 2 * A * ((u - G.duty) / (1 - G.duty))
@@ -251,7 +254,7 @@ export class Puppy {
       fz = lerp(fz, l.front ? 0.27 : -0.02, lie); fx = lerp(fx, l.front ? l.x * 0.85 : l.x * 1.8, lie)                  // lie: front paws out like a sphinx
       if (l.front) fz += bow * 0.07
       if (i === 3 && f.scratch > 0.01) { const k = f.scratch; fz = lerp(fz, 0.1 + Math.sin(t * 20) * 0.02, k); fy = lerp(fy, 0.2 + Math.abs(Math.sin(t * 20)) * 0.03, k); fx = lerp(fx, -0.07, k) }
-      this.leg(i, l, hy, hz, fx, fy + DIM.pawH, fz)
+      this.leg(i, l, hy, hz, fx, fy + this.D.pawH, fz)
     })
 
     // ---- head: gaze, nods, curious tilts; the head cancels part of the body tilt so it stays level
@@ -302,7 +305,7 @@ export class Puppy {
 
   /** two-bone IK for one leg in the vertical plane through the hip, then the joint angles (and a little splay sideways) */
   private leg(i: number, l: typeof LEGS[number], hy: number, hz: number, fx: number, fy: number, fz: number) {
-    const J = this.j, up = J[l.k + '_up'], low = J[l.k + '_low'], paw = J[l.k + '_paw'], { L1, L2 } = DIM
+    const J = this.j, up = J[l.k + '_up'], low = J[l.k + '_low'], paw = J[l.k + '_paw'], { L1, L2 } = this.D
     up.position.set(l.x, hy, hz)
     const dy = fy - hy, dz = fz - hz
     const D = clamp(Math.hypot(dy, dz), 0.04, L1 + L2 - 0.003), a = Math.atan2(-dz, -dy)
