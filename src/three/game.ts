@@ -383,7 +383,7 @@ export class Game {
   /** swap the player's body (e.g. Momo -> the chosen BF/GF character) */
   setRig(rig: Rig) {
     this.scene.remove(this.avatar.root); this.avatar.dispose?.()
-    this.avatar = rig; rig.ground = height; this.scene.add(rig.root); this.ctl.legLen = rig.legLen
+    this.avatar = rig; rig.ground = height; this.scene.add(rig.root); this.ctl.legLen = rig.legLen; this.ctl.human = !!rig.human
   }
   /** which body the player has on (sent to the partner); Momo counts as null */
   charId: CharId | null = null
@@ -757,7 +757,7 @@ export class Game {
 
     // smooth camera angles, then drive the avatar relative to them
     this.cam.smooth(dt)
-    this.ctl.legLen = this.avatar.legLen
+    this.ctl.legLen = this.avatar.legLen; this.ctl.human = !!this.avatar.human
     const inBoat = this.ctl.inBoat // in the boat the keys row (W/S) and turn it around (A/D) instead of walking
     if (inBoat && this.rowing) this.boat.row(inp.y, inp.x)
     // the boat moves first, so whoever sits in it is placed on this frame's boat, not last frame's (no jitter at speed)

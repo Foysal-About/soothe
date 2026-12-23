@@ -14,6 +14,8 @@ export interface Rig {
   height: number
   /** hip-to-ground length in metres; strides and seat heights are derived from it */
   legLen: number
+  /** walks like a person: the pace and cadence follow the speed (gait.ts `human`); the controller and the partner's phase clock must use the same flag */
+  human?: boolean
   apply(f: AvatarFrame): void
   /** world position of the right hand (a ball is held there); not every body has one */
   handWorld?(out: THREE.Vector3): THREE.Vector3

@@ -44,6 +44,8 @@ export const MESSAGES = [
 ]
 
 export const WALK = 2.15, FAST = 3.1, RUN = 4.3, ACCEL = 9, DECEL = 12 // m/s and m/s²: an easy walk, a brisk walk and a jog that answer the stick at once
+/** a person's body (Rig.human) gets going over a step or two and stops in one or two: a snap to full speed read as mechanical */
+const ACCEL_H = 5, DECEL_H = 7
 const RUN_AFTER = 0.9 // seconds Shift is held on the keyboard before the brisk walk turns into a run
 // jumping: take-off speed and gravity give about 0.6 s in the air and 2.5 m across at a run
 const JUMP_V = 5.2, GRAVITY = 16, AIR_ACC = 3
@@ -83,6 +85,7 @@ export class Controller {
   breathAmt = 0; breathing = false; breathPhase: string | null = null
   quiet = false
   legLen = 0.472 // metres; set from the rig so strides match the ground speed
+  human = false // the rig walks like a person (Rig.human): same gait rule as the body, or the feet slide
   emoteSeq = 0
   moving = false; manual = false; inWater = false
   swing: Swing | null = null; boat: Boat | null = null; car: Car | null = null; bike: Bike | null = null; seat: { slot: number; ride: Ride } | null = null; tilt = 0
@@ -525,7 +528,7 @@ export class Controller {
     const dvx = Math.sin(this.speedDir) * wantSpeed, dvz = Math.cos(this.speedDir) * wantSpeed
     let ex = dvx - this.vx, ez = dvz - this.vz
     const slip = !this.air && this.ice?.(this.pos.x, this.pos.z) ? (wantSpeed > 0 ? 0.28 : 0.08) : 1 // skating: a push builds speed slowly and it carries
-    const el = Math.hypot(ex, ez), lim = (this.air ? AIR_ACC : wantSpeed > this.speed ? ACCEL : DECEL) * dt * slip
+    const el = Math.hypot(ex, ez), lim = (this.air ? AIR_ACC : wantSpeed > this.speed ? (this.human ? ACCEL_H : ACCEL) : this.human ? DECEL_H : DECEL) * dt * slip
     if (el > lim && el > 1e-9) { ex *= lim / el; ez *= lim / el }
     this.vx += ex; this.vz += ez
     this.speed = Math.hypot(this.vx, this.vz)
@@ -582,7 +585,7 @@ export class Controller {
     this.backing = backpedal
     if (this.walkW > 0) {
       const p0 = this.phase
-      this.phase += gait(this.gaitSpeed, this.legLen, this.run).rate * dt * (backpedal ? -1 : 1)
+      this.phase += gait(this.gaitSpeed, this.legLen, this.run, this.human).rate * dt * (backpedal ? -1 : 1)
       const a = Math.floor(p0 / Math.PI), b = Math.floor(this.phase / Math.PI) // a foot lands every half cycle (the gait plants leg 0 at 0 and leg 1 at π)
       if (a !== b && this.walkW > 0.4 && !this.air && !this.swimming) this.ev.step?.(Math.abs(b) & 1, this.run, waterDepth(this.pos.x, this.pos.z) > 0.04)
     }

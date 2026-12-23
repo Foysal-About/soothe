@@ -256,7 +256,7 @@ export class RemotePlayer {
     const run = this.tgt.run
     if (this.walkW > 0) {
       const p0 = this.phase
-      this.phase += gait(Math.min(sp, 6), this.rig.legLen, this.walkW * run).rate * dt
+      this.phase += gait(Math.min(sp, 6), this.rig.legLen, this.walkW * run, !!this.rig.human).rate * dt
       const a = Math.floor(p0 / Math.PI), b = Math.floor(this.phase / Math.PI)
       if (a !== b && this.walkW > 0.4 && this.status === 'online' && this.here && this.rig.footfall === undefined) { const d = Math.hypot(this.pos.x - this.game.ctl.pos.x, this.pos.z - this.game.ctl.pos.z); sound.step(depth > 0.04 ? 'water' : 'grass', Math.abs(b) & 1, run, d) }
     }

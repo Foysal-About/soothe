@@ -20,7 +20,7 @@ function slip(id: 'cb' | 'cg', speed: number, run: number) {
   const dt = 1 / 60, p = clone(POSTURES.stand), track: THREE.Vector3[][] = [[], []]
   let phase = 0, z = 0
   for (let k = 0; k < 360; k++) {
-    phase += gait(speed, rig.legLen, run).rate * dt; z += speed * dt
+    phase += gait(speed, rig.legLen, run, true).rate * dt; z += speed * dt
     rig.root.position.set(0, 0, z); rig.root.updateMatrixWorld(true)
     const f: AvatarFrame = { p, walkW: 1, phase, run, speed, swim: 0, swimCycle: 0, swimSpeed: 0, t: k * dt, blink: 0, idleBreath: 0.5, lookYaw: 0, lookPitch: 0, turnLean: 0, speedLean: 0, dt, post: 'stand', rev: false, emote: null, fly: 0, jump: null }
     rig.apply(f)
@@ -56,7 +56,7 @@ function stopGlide(id: 'cb' | 'cg', speed0: number) {
   for (let k = 0; k < 240; k++) {
     if (k >= 120) { v = Math.max(0, v - 12 * dt); w *= Math.exp(-dt * 9); if (w < 0.003) w = 0 } // DECEL, and walkW fading out
     gs += (v - gs) * (1 - Math.exp(-dt * 40)); z += v * dt // as Controller.gaitSpeed
-    if (w > 0) phase += gait(gs, rig.legLen, 0).rate * dt
+    if (w > 0) phase += gait(gs, rig.legLen, 0, true).rate * dt
     rig.root.position.set(0, 0, z); rig.root.updateMatrixWorld(true)
     rig.apply({ p, walkW: w, phase, run: 0, speed: gs, swim: 0, swimCycle: 0, swimSpeed: 0, t: k * dt, blink: 0, idleBreath: 0.5, lookYaw: 0, lookPitch: 0, turnLean: 0, speedLean: 0, dt, post: 'stand', rev: false, emote: null, fly: 0, jump: null })
     rig.sk.foot.forEach((ft, i) => track[i].push(ft.getWorldPosition(new THREE.Vector3())))
@@ -77,3 +77,24 @@ for (const id of ['cb', 'cg'] as const) {
     }
   })
 }
+
+test('the upper body leans into a start, sits back against a stop and settles (secondary motion)', () => {
+  const rig = new ProceduralHuman(PRESETS.cb); rig.terrain = false
+  const dt = 1 / 60, p = clone(POSTURES.stand), pitch: number[] = []
+  let phase = 0, z = 0, v = 0, w = 0
+  for (let k = 0; k < 300; k++) {
+    const want = k < 150 ? 2.15 : 0
+    v = want > v ? Math.min(want, v + 5 * dt) : Math.max(want, v - 7 * dt) // ACCEL_H / DECEL_H
+    w += ((v > 0.15 ? 1 : 0) - w) * (1 - Math.exp(-dt * (v > 0.15 ? 7 : 9)))
+    phase += gait(v, rig.legLen, 0, true).rate * dt; z += v * dt
+    rig.root.position.set(0, 0, z); rig.root.updateMatrixWorld(true)
+    rig.apply({ p, walkW: w, phase, run: 0, speed: v, swim: 0, swimCycle: 0, swimSpeed: 0, t: k * dt, blink: 0, idleBreath: 0.5, lookYaw: 0, lookPitch: 0, turnLean: 0, speedLean: 0, dt, post: 'stand', rev: false, emote: null, fly: 0, jump: null })
+    pitch.push(rig.sk.torso.rotation.x)
+  }
+  const avg = (a: number, b: number) => pitch.slice(a, b).reduce((s, x) => s + x, 0) / (b - a)
+  const cruise = avg(100, 150)
+  expect(Math.max(...pitch.slice(5, 40))).toBeGreaterThan(cruise + 0.03) // leaning into the start
+  expect(Math.min(...pitch.slice(150, 200))).toBeLessThan(avg(260, 300) - 0.03) // sitting back against the stop
+  expect(Math.abs(pitch[299] - pitch[290])).toBeLessThan(0.005) // and settled a second later
+  for (const x of pitch) expect(Number.isFinite(x)).toBe(true)
+})

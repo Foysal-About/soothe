@@ -25,6 +25,7 @@ export class ProceduralHuman implements Rig {
   headWorld = new THREE.Vector3()
   height: number
   legLen: number
+  readonly human = true
   terrain = true
   readonly sk: Skeleton
   private mats: Mats
@@ -39,6 +40,11 @@ export class ProceduralHuman implements Rig {
   private tmpV = new THREE.Vector3(); private tmpV2 = new THREE.Vector3(); private tmpV3 = new THREE.Vector3(); private tmpQ = new THREE.Quaternion(); private tmpQ2 = new THREE.Quaternion(); private tmpQ3 = new THREE.Quaternion()
   private tmpE = new THREE.Euler(); private tmpQ4 = new THREE.Quaternion()
   private mo: Motion; private seed = Math.random() * 10
+  // secondary motion: the upper body is carried by the pelvis, not bolted to it. Springs (angle, velocity) for the torso's
+  // follow-through, an inertial nod at each footfall, and the lean into a start or back against a stop (with a small rock as it settles)
+  private tor = { x: 0, vx: 0, y: 0, vy: 0, z: 0, vz: 0 }; private nod = { x: 0, v: 0 }; private rock = { x: 0, v: 0 }
+  private lastHipY = NaN; private lastSpeed = 0; private accF = 0
+  private grade = 0 // the slope along the heading (rise over run), smoothed: lean into a climb, sit back going down
   private prevYaw = 0; private turnRate = 0; private pivW = 0; private pivPhase = 0
   // stopping: both feet planted where they were, then stepped in under the hips one at a time (they used to glide there)
   private settle: { t: number; order: number[]; from: THREE.Vector3[]; go: (boolean | null)[] } | null = null; private setW = 0; private prevW = 0
@@ -87,8 +93,8 @@ export class ProceduralHuman implements Rig {
     if (this.pivW > 0.01) this.pivPhase += 2 * Math.PI * (0.85 + 0.08 * this.turnRate) * dt
     const pw = this.pivW * (1 - w)
     // ---- legs: gait (foot-planted, on the real terrain, solved from hip joints that turn with the stride), swim, jump
-    const wk = w > 0.001 ? walkPose(f, d.L1, d.L2, hipX, root, 0.16 * M.twist, d.ankle) : null
-    const pk = pw > 0.01 ? walkPose({ phase: this.pivPhase, run: 0, speed: 0.2 }, d.L1, d.L2, hipX, root, 0, d.ankle) : null
+    const wk = w > 0.001 ? walkPose(f, d.L1, d.L2, hipX, root, 0.16 * M.twist, d.ankle, true) : null
+    const pk = pw > 0.01 ? walkPose({ phase: this.pivPhase, run: 0, speed: 0.2 }, d.L1, d.L2, hipX, root, 0, d.ankle) : null // old rule on purpose: short shuffling steps, its own clock
     const hips = [p.hipL, p.hipR], knees = [p.kneeL, p.kneeR], toe = [-(p.hipL + p.kneeL) * 0.85, -(p.hipR + p.kneeR) * 0.85], gy = [0, 0]
     if (pk) for (let i = 0; i < 2; i++) { hips[i] = lerp(hips[i], pk.legs[i].hip, pw); knees[i] = lerp(knees[i], pk.legs[i].knee, pw); toe[i] = lerp(toe[i], pk.legs[i].footPitch, pw); gy[i] = pk.ground[i] * pw }
     if (wk) for (let i = 0; i < 2; i++) { hips[i] = lerp(hips[i], wk.legs[i].hip, w); knees[i] = lerp(knees[i], wk.legs[i].knee, w); toe[i] = lerp(toe[i], wk.legs[i].footPitch, w); gy[i] = lerp(gy[i], wk.ground[i], w) }
@@ -156,9 +162,26 @@ export class ProceduralHuman implements Rig {
     }
     // ---- torso: shoulders turn against the hips and level out against the pelvis tilt
     const torsoY = -yawP * 1.6 - twist * 0.02 + Math.sin(this.clock * 0.5) * 0.02 * (1 - w) * (post === 'stand' ? 1 : 0)
-    sk.torso.rotation.x = ((p.torso + w * (1.5 + 9 * f.run * f.run + M.lean) + f.speedLean * 7 - ba * 4 + sq * 12) * (1 - sw)) * rad
-    sk.torso.rotation.y = torsoY
-    sk.torso.rotation.z = -list * 0.75
+    const runK = wk ? wk.run : f.run // the pace the speed really asks for (a jog at 3 m/s even with the brisk key)
+    const gr = this.terrain && w > 0.01 ? clamp((height(r.position.x + syw * 0.6, r.position.z + cy * 0.6) - height(r.position.x - syw * 0.6, r.position.z - cy * 0.6)) / 1.2, -0.6, 0.6) : 0
+    this.grade = damp(this.grade, gr * w * ground, 5, dt)
+    const tX = ((p.torso + w * (1.5 + 9 * runK * runK + M.lean) + f.speedLean * 7 - ba * 4 + sq * 12 + this.grade * 22) * (1 - sw)) * rad
+    // footfall: the pelvis drops at each step and the chest's inertia carries on a moment (a soft nod forward, then back)
+    const hipVy = Number.isFinite(this.lastHipY) ? clamp((hipY - this.lastHipY) / dt, -2, 2) : 0; this.lastHipY = hipY
+    // speeding up leans into it, slowing down sits back against it; the spring lets it rock once and settle
+    const acc = clamp((f.speed - this.lastSpeed) / dt, -10, 10); this.lastSpeed = f.speed; this.accF = damp(this.accF, acc, 10, dt)
+    const nodT = clamp(-hipVy * 0.09, -0.05, 0.05) * walking, rockT = clamp(this.accF * 0.035, -0.16, 0.12) * ground * (1 - sw)
+    const T = this.tor, n2 = Math.ceil(dt / 0.008), h2 = dt / n2
+    const spr = (x: number, v: number, to: number, om: number, z: number) => { const a = om * om * (to - x) - 2 * z * om * v; v += a * h2; return [x + v * h2, v] }
+    for (let q = 0; q < n2; q++) {
+      ;[T.x, T.vx] = spr(T.x, T.vx, tX, 18, 0.65); [T.y, T.vy] = spr(T.y, T.vy, torsoY, 16, 0.6); [T.z, T.vz] = spr(T.z, T.vz, -list * 0.75, 16, 0.6)
+      ;[this.nod.x, this.nod.v] = spr(this.nod.x, this.nod.v, nodT, 20, 0.45); [this.rock.x, this.rock.v] = spr(this.rock.x, this.rock.v, rockT, 7, 0.5)
+    }
+    // no two steps alike: a little drift in the shoulders' turn and roll while walking
+    const nz = (a: number, b: number) => Math.sin(this.clock * a + this.seed * b)
+    sk.torso.rotation.x = T.x + this.nod.x + this.rock.x
+    sk.torso.rotation.y = T.y + (nz(1.3, 1) + nz(2.1, 3)) * 0.006 * walking
+    sk.torso.rotation.z = T.z + (nz(1.7, 5) + nz(0.9, 7)) * 0.005 * walking
     sk.torso.scale.set(1 + 0.01 * idle + 0.05 * ba, 1 + 0.016 * idle + 0.08 * ba, 1 + 0.01 * idle + 0.05 * ba)
     // ---- arms: they hang from the shoulders like pendulums, following the stride a beat late and settling softly, never locked
     // to the legs; each person swings a little differently, one arm a touch more than the other, and the swing drifts slowly
@@ -178,13 +201,15 @@ export class ProceduralHuman implements Rig {
       sk.upper[i].rotation.x = (sp ? lerp(sx, sp.arm[i], sw) : sx) * rad
       sk.upper[i].rotation.z = sp ? lerp(ez, s * sp.armOut[i], sw) : ez
       sk.lower[i].rotation.x = (sp ? lerp(ex, sp.elbow[i], sw) : ex) * rad
+      sk.hand[i].rotateX(clamp(-this.armV[i] * 0.0009, -0.22, 0.22) * walking * (1 - sw)) // the wrist trails the swing, loose
     }
     // ---- head and gaze: the head holds its heading while the shoulders turn beneath it
     const net = yawP + torsoY
     this.look.yaw = damp(this.look.yaw, f.lookYaw + p.lookX * 0.4, 6, dt); this.look.pitch = damp(this.look.pitch, f.lookPitch + p.lookY * -0.2, 6, dt)
     sk.neck.rotation.set(this.look.pitch * 0.4, this.look.yaw * 0.4 - net * 0.5, Math.sin(phase + 1.1) * 0.02 * w - list * 0.25) // the neck takes out what is left of the pelvis tilt: the head stays level
-    sk.head.rotation.set((-(p.torso + w * 5 + sq * 12) * 0.4 * (1 - sw) + p.lookY * -12 + (sp ? sp.headPitch * sw : 0)) * rad * 0.8 + this.look.pitch * 0.6 + Math.sin(phase * 2) * 0.02 * w + Math.sin(this.clock * 0.7) * 0.012,
+    sk.head.rotation.set((-(p.torso + w * 5 + sq * 12) * 0.4 * (1 - sw) + p.lookY * -12 + (sp ? sp.headPitch * sw : 0)) * rad * 0.8 + this.look.pitch * 0.6 + Math.sin(phase * 2) * 0.02 * w + Math.sin(this.clock * 0.7) * 0.012 - this.grade * 0.23, // eyes stay on the path on a slope
       this.look.yaw * 0.6 - net * 0.4, Math.sin(this.clock * 0.43) * 0.012)
+    sk.head.rotation.x -= 0.55 * (this.nod.x + this.rock.x) // the head stays level while the chest nods and rocks
     // ---- face: blink, happy squint (arc > 0), peaceful closed eyes (arc < 0), smile, gaze with tiny saccades
     this.sacT -= dt; if (this.sacT < 0) { this.sac = [(Math.random() - 0.5) * 0.12, (Math.random() - 0.5) * 0.08]; this.sacT = 0.7 + Math.random() * 2.6 }
     const closed = p.arc < 0 ? clamp(-p.arc, 0, 1) : 0, happy = p.arc > 0 ? clamp(p.arc, 0, 1) : 0
@@ -192,7 +217,7 @@ export class ProceduralHuman implements Rig {
     sk.face.update(open, happy, p.smile, p.mouth, p.blush, clamp(this.look.yaw * 0.5 + this.sac[0], -0.38, 0.38), clamp(this.look.pitch * 0.4 + this.sac[1] - p.lookY * 0.15, -0.3, 0.3), clamp(p.head * 0.02 + happy * 0.4, -1, 1))
     // ---- hair swings with the body: it lifts back when moving, trails turns and settles
     if (this.pivot) {
-      const s = this.sway, tx = -clamp(f.speed / 3.2, 0, 1) * 0.28 - (p.torso + sq * 12) * 0.006 + (f.fly ?? 0) * 0.5 - this.tuck * 0.18, tz = -f.turnLean * 2.2 + Math.sin(phase * 2) * 0.03 * w
+      const s = this.sway, tx = -clamp(f.speed / 3.2, 0, 1) * 0.28 - (p.torso + sq * 12) * 0.006 + (f.fly ?? 0) * 0.5 - this.tuck * 0.18 - this.nod.x * 2.5 + this.rock.x * 1.5, tz = -f.turnLean * 2.2 + Math.sin(phase * 2) * 0.03 * w
       const k = 38, c = 7.5, n = Math.ceil(dt / 0.01), h = dt / n // small steps: one long frame must not blow the spring up
       for (let i = 0; i < n; i++) { s.vx += (k * (tx - s.x) - c * s.vx) * h; s.x += s.vx * h; s.vz += (k * (tz - s.z) - c * s.vz) * h; s.z += s.vz * h }
       this.pivot.rotation.set(s.x + Math.sin(phase * 2) * 0.05 * w - this.look.pitch * 0.4, 0, s.z)

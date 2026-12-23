@@ -47,3 +47,22 @@ describe('three paces: walk, brisk walk, run', () => {
     expect(Math.max(...hs) - Math.min(...hs)).toBeLessThan(0.075)
   })
 })
+
+describe('human gait (Pip and Prom)', () => {
+  const L1 = 0.441, L2 = 0.459, ank = 0.075, leg = L1 + L2
+  const spm = (s: number, r: number) => (60 * gait(s, leg, r, true).rate) / Math.PI
+  test('cadence is a person\'s: about 110-130 steps/min walking, 190-210 running (was 185 at the walk speed and 236 at the run)', () => {
+    expect(spm(1.15, 0)).toBeGreaterThan(105); expect(spm(1.15, 0)).toBeLessThan(130)
+    expect(spm(2.15, 0)).toBeLessThan(160); expect(spm(4.3, 1)).toBeGreaterThan(185); expect(spm(4.3, 1)).toBeLessThan(215)
+    expect(gait(0, leg, 0, true).rate).toBe(0)
+  })
+  test('the pace follows the speed: 3 m/s is a run whatever key is held', () => {
+    expect(gait(1.15, leg, 0, true).run).toBe(0); expect(gait(3.1, leg, 0.5, true).run).toBe(1); expect(gait(3.1, leg, 0.5, true).duty).toBeLessThan(0.5)
+  })
+  test('a walking stance leg is nearly straight at mid-stance (it was a 36° crouch)', () => {
+    const g = gait(1.15, leg, 0, true)
+    let k = 99
+    for (let i = 0; i < 100; i++) { const o = solveGait((i / 100) * 2 * Math.PI, L1, L2, g.stride, g.duty, g.run, [0, 0], [0, 0], ank, true); if (Math.abs(o.legs[0].z) < 0.03 && o.legs[0].y < 0.01) k = Math.min(k, o.legs[0].knee) }
+    expect(k).toBeLessThan(20)
+  })
+})
