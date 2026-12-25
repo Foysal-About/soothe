@@ -35,7 +35,7 @@ import { sound } from '../audio/sound'
 import { WorldAudio, stepPower } from '../audio/world'
 import { bakeAtlas, bakeMap } from './minimap'
 import { buildNature, loadNature } from './nature'
-import { OrbitCamera } from './camera'
+import { BOOM, OrbitCamera } from './camera'
 import { Input, buzz } from './input'
 import { Ambient } from './ambient'
 import { SKY_KINDS, WEATHERS, getSettings, onSettings, seasonNow, setSettings, type Settings } from '../settings'
@@ -261,7 +261,7 @@ export class Game {
     }
      this.veg.flowerSpots.push(...this.cottage.spots)
     const tulips = buildTulipPatches(q, this.veg.solids); this.scene.add(tulips.group); this.homeExtra.push(tulips.group); this.veg.flowerSpots.push(...tulips.spots) // and the wild tulips
-    this.ctl.solids = [...this.veg.solids, ...this.village.solids, ...this.hollow.solids, this.swing.solid, ...garden.solids, ...this.benches.flatMap((b) => b.solids), ...this.cottage.solids, ...this.caves.solids]; this.paapie.solids = this.clover.solids = this.ctl.solids; this.paapie.onHeart = this.clover.onHeart = (p) => this.ambient.spawnHeart(p); this.ctl.swing = this.swing; this.ctl.boat = this.boat; this.ctl.car = this.car; this.car.solids = this.ctl.solids; this.parkCar(); this.ctl.bike = this.bike; this.bike.solids = this.ctl.solids; this.parkBike(); this.ctl.bigTrees = this.veg.bigTrees
+    this.cam.col.walls = [...garden.solids, ...this.cottage.solids]; this.ctl.solids = [...this.veg.solids, ...this.village.solids, ...this.hollow.solids, this.swing.solid, ...garden.solids, ...this.benches.flatMap((b) => b.solids), ...this.cottage.solids, ...this.caves.solids]; this.paapie.solids = this.clover.solids = this.ctl.solids; this.paapie.onHeart = this.clover.onHeart = (p) => this.ambient.spawnHeart(p); this.ctl.swing = this.swing; this.ctl.boat = this.boat; this.ctl.car = this.car; this.car.solids = this.ctl.solids; this.parkCar(); this.ctl.bike = this.bike; this.bike.solids = this.ctl.solids; this.parkBike(); this.ctl.bigTrees = this.veg.bigTrees
     this.ctl.ev = { ...ev, step: (_side, power, wet) => { if (this.avatar.footfall === undefined) { this.audio.myStep(stepPower(this.ctl.speed)); if (wet) this.water.splash(this.ctl.pos.x, this.ctl.pos.z, 0.25 + power * 0.3) } }, splash: (x, z) => { this.water.splash(x, z, 1.8); this.audio?.splash(x, z, 0.8); setTimeout(() => this.water.ripple(x, z, 1.2), 160) }, ripple: (x, z, s) => { this.water.ripple(x, z, s); ev.ripple?.(x, z, s) }, heart: (p) => { this.spawnHeart(p); ev.heart?.(p) } }
 
     this.scene.add(this.acts.group, this.wild.group, this.village.group, this.events.group, this.caves.group, this.hunt.group); this.homeExtra.push(this.caves.group, this.hunt.group);
@@ -417,7 +417,7 @@ export class Game {
     this.baseFov = this.lowQuality ? (a < 1 ? 70 : 2 * Math.atan(Math.tan(35 * Math.PI / 180) / a) * 180 / Math.PI) : a < 0.8 ? 70 : 58
     this.camera.fov = this.baseFov + this.fovX
     this.camera.updateProjectionMatrix()
-    this.cam.dist = Math.max(this.cam.dist, this.lowQuality || a < 0.8 ? 6.4 : 5.4)
+    if (!this.cam.zoomed) this.cam.dist = this.lowQuality || a < 0.8 ? BOOM.phone : BOOM.desk // the close shoulder camera, until the player zooms
     this.gov.skip() // a rotation or fullscreen hitch must not count toward a quality change
   }
   private ro = new ResizeObserver(() => this.resize()) // fires after the rotated layout settles, unlike window 'resize'
@@ -936,6 +936,7 @@ export class Game {
     this.cam.indoor = (this.inHouse || (!away && this.caves.k > 0.5)) && !this.ctl.flyW ? 1 : 0
     this.cam.jumping = this.ctl.air && !this.ctl.flying
     this.cam.under = this.ctl.dive > 0.4
+    this.cam.swim = this.ctl.swimming && !this.ctl.seat
     this.cam.update(dt, this.ctl.pos, this.ctl.posture, this.avatar.height, this.ctl.flyW, this.ctl.seat || this.ctl.flying ? 0 : this.ctl.speed)
     if (!away) this.outer.camera(dt) // the helicopter's cockpit view, the observatory telescope
     if (this.shakeT > 0) { this.shakeT -= dt; const a = this.shakeT * 0.3; this.camera.position.x += (Math.random() - 0.5) * a; this.camera.position.y += (Math.random() - 0.5) * a; this.camera.position.z += (Math.random() - 0.5) * a }

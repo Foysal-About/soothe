@@ -19,7 +19,8 @@ const tick = () => {
   const c = g.ctl, yaw = c.yaw, rx = Math.cos(yaw), rz = -Math.sin(yaw)
   o.root.position.set(c.pos.x + rx * 0.75, 0, c.pos.z + rz * 0.75); o.root.position.y = height(o.root.position.x, o.root.position.z); o.root.rotation.y = yaw - 0.35
   o.apply(idleFrame(t, 1 / 60, null))
-  g.cam.dist = Number(q.get('d') ?? 2.3); g.cam.pitch = Number(q.get('p') ?? 0.1); g.cam.yaw = yaw + Math.PI + Number(q.get('cy') ?? 0.5)
+  if (q.get('d')) g.cam.dist = Number(q.get('d')); if (q.get('p')) g.cam.pitch = Number(q.get('p')) // otherwise the game's own camera
+  g.cam.yaw = yaw + Math.PI + Number(q.get('cy') ?? 0.5)
   requestAnimationFrame(tick)
 }
 tick()
