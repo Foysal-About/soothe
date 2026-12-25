@@ -9,7 +9,6 @@ describe('wildlife', () => {
     expect(a.group.children.length).toBeGreaterThan(15)
     a.group.children.forEach((c, i) => { const o = b.group.children[i]; expect(c.position.distanceTo(o.position)).toBeLessThan(1e-6) })
   })
-  it('talks', () => { const w = new Wildlife(); const v = w.near(new THREE.Vector3(0, 0, 0)); expect(v === null || typeof v.name === 'string').toBe(true) })
   it('a crouched, still person is approached and befriended; a runner scares it off', () => {
     const w = new Wildlife(), far = [new THREE.Vector3(500, 0, 500)]
     w.update(2000, 0.016, far, 0)

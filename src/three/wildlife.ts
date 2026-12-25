@@ -1,11 +1,10 @@
-// Rabbits, deer, ducks and three villagers. Like the sheep they move by the wall clock and fixed hashes, so both
+// Rabbits, deer, ducks, songbirds, squirrels and leaping fish (the villagers are people now: npc/). Like the sheep they move by the wall clock and fixed hashes, so both
 // partners see the same animals in the same places with nothing sent. Only the fright at a person is local.
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { PASTURE } from './landmarks'
 import { LAKES, POND, height, slope, waterDepth, waterLevel } from './terrain'
 import { inRidge } from './ridge'
-import { VILLAGE, vWorld } from './village'
 
 const hash = (a: number, b: number) => { const n = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return n - Math.floor(n) }
 const sm = (x: number) => { const t = Math.max(0, Math.min(1, x)); return t * t * (3 - 2 * t) }
@@ -51,28 +50,6 @@ function deer(doe: boolean) {
   const legG = part(blob(0.04, '#5d3f2a', 0, -0.35, 0, 1, 8.5, 1))
   const legs = [[0.12, 0.4], [-0.12, 0.4], [0.12, -0.4], [-0.12, -0.4]].map(([x, z]) => { const l = new THREE.Group(); l.position.set(x, 0.7, z); l.add(new THREE.Mesh(legG, mat)); g.add(l); return l })
   return { g, body, head, legs }
-}
-
-export interface Villager { name: string; role: string; lines: string[] }
-const FOLK: Villager[] = [
-  { name: 'Old Wren', role: 'fisher', lines: ['Shh. The koi are shy today. Sit if you like.', 'Forty years at this pond and I still have not caught the moon one.', 'Fish bite best when you stop wanting them to.'] },
-  { name: 'Pip the hiker', role: 'hiker', lines: ['Walking the whole meadow. No hurry at all.', 'I hear there are star shells hidden out there. Warm means close.', 'Ever seen deer at dusk? Walk slowly and they stay.'] },
-  { name: 'Rosa', role: 'baker', lines: ['Fresh buns at dawn. You are early, or very late.', 'Everyone in Lindenbrook leaves the door open. Come back whenever.', 'Have you been out to the islands? Bring a friend, the swim is lovely.'] },
-  { name: 'Tobi', role: 'child', lines: ['Race you round the well! No, wait, I always win.', 'I found a shell by the lake. It was still warm.', 'Is that your dog? Can he come to my birthday?'] },
-  { name: 'Elder Hale', role: 'elder', lines: ['I planted these lindens when I was your age.', 'The village is small. The sky over it is not.', 'Sit by the well a moment. Listen.'] },
-  { name: 'Marl', role: 'shepherd', lines: ['The sheep do as they please. I just keep them company.', 'The lamb thinks it is the boss of the flock.', 'A quiet day is a good day.'] },
-]
-export const VILLAGERS = FOLK
-
-interface Npc { root: THREE.Group; head: THREE.Object3D; who: Villager; walk?: { pts: THREE.Vector2[]; len: number; yaw: number; dist: number; speed: number } }
-
-function folk(cloak: string, hat: string, skin = '#f0c9a4') {
-  const g = new THREE.Group()
-  const body = new THREE.Mesh(part(blob(0.3, cloak, 0, 0.5, 0, 1, 1.6, 1), blob(0.1, '#6b4a30', 0.3, 0.55, 0.05, 0.6, 2.2, 0.6)), mat)
-  const head = new THREE.Group(); head.position.set(0, 1.32, 0)
-  head.add(new THREE.Mesh(part(blob(0.16, skin, 0, 0, 0), blob(0.02, '#2a2220', 0.06, 0.02, 0.14), blob(0.02, '#2a2220', -0.06, 0.02, 0.14), blob(0.07, '#e9a090', 0.09, -0.04, 0.13, 1, 0.6, 0.4), blob(0.07, '#e9a090', -0.09, -0.04, 0.13, 1, 0.6, 0.4), blob(0.22, hat, 0, 0.14, 0, 1, 0.22, 1), blob(0.13, hat, 0, 0.22, 0, 1, 0.9, 1)), mat))
-  g.add(body, head); g.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true })
-  return { g, head }
 }
 
 /**
@@ -228,7 +205,6 @@ export class Wildlife {
   private walkers: Walker[] = []
   private legsOf = new Map<Walker, THREE.Group[]>()
   private ducks: { root: THREE.Group; ph: number; r: number; w: number }[] = []
-  private npcs: Npc[] = []
   onSeen?: (species: string) => void
   /** a deer or rabbit came all the way to you while you kept low and still */
   onFriend?: (species: string, at: THREE.Vector3) => void
@@ -250,36 +226,10 @@ export class Wildlife {
     // ducks: a small flock paddles round the pond
     const duckG = part(blob(0.13, '#f1e9d6', 0, 0.08, 0, 0.9, 0.7, 1.4), blob(0.07, '#2f7a5a', 0, 0.22, 0.14), blob(0.03, '#f0a030', 0, 0.21, 0.22, 1, 0.6, 1.4), blob(0.07, '#f1e9d6', 0, 0.12, -0.17, 0.7, 0.8, 1))
     for (let i = 0; i < 5; i++) { const root = new THREE.Group(); root.add(new THREE.Mesh(duckG, mat)); root.traverse((o) => { o.castShadow = true }); this.ducks.push({ root, ph: hash(i, 9) * 6.28, r: 4 + hash(i, 10) * (POND.r - 7), w: (0.05 + hash(i, 11) * 0.05) * (i % 2 ? 1 : -1) }); this.group.add(root) }
-    this.setupFolk()
     this.group.add(this.birds.group, this.leaps.fish, this.squirrels.group)
   }
 
   private add(w: Walker) { this.walkers.push(w); this.group.add(w.root) }
-
-  private setupFolk() {
-    // Old Wren sits on the pond shore facing the water
-    { const a = 2.6, cx = POND.x, cz = POND.z; let r = POND.r + 12; while (r > 2 && waterDepth(cx + Math.cos(a) * r, cz + Math.sin(a) * r) < 0.2) r -= 0.5
-      r += 1.6; const x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r
-      const { g, head } = folk('#7a9a8a', '#c9a24a'); g.scale.y = 0.8; g.position.set(x, height(x, z), z); g.rotation.y = Math.atan2(cx - x, cz - z)
-      const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.02, 2, 5), new THREE.MeshLambertMaterial({ color: '#7b5a3a' })); rod.position.set(0.3, 1.2, 0.8); rod.rotation.x = 1.0; g.add(rod)
-      this.group.add(g); this.npcs.push({ root: g, head, who: FOLK[0] }) }
-    // Marl stands by the pasture with his flock
-    { const x = PASTURE.x + PASTURE.r * 0.5, z = PASTURE.z; const { g, head } = folk('#a86f4a', '#d8c9a0'); g.position.set(x, height(x, z), z); g.rotation.y = 2.4
-      const staff = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.025, 1.7, 5), new THREE.MeshLambertMaterial({ color: '#6f4f31' })); staff.position.set(0.34, 0.85, 0.05); g.add(staff)
-      this.group.add(g); this.npcs.push({ root: g, head, who: FOLK[5] }) }
-    // the village: Rosa at her stall, Tobi running round the well, Elder Hale beside it
-    { const p = vWorld(-3.6, 3.1), { g, head } = folk('#e8d8c0', '#f4ecdc'); g.position.set(p.x, height(p.x, p.z), p.z); g.rotation.y = VILLAGE.yaw + 0.3 + Math.PI; this.group.add(g); this.npcs.push({ root: g, head, who: FOLK[2] }) }
-    { const p = vWorld(2.8, -1.6), { g, head } = folk('#7d8aa8', '#e8e2d0'); g.position.set(p.x, height(p.x, p.z), p.z); g.rotation.y = VILLAGE.yaw + 2.6; this.group.add(g); this.npcs.push({ root: g, head, who: FOLK[4] }) }
-    { const pts = Array.from({ length: 10 }, (_, k) => { const a = (k / 10) * 6.283, p = vWorld(Math.sin(a) * 5, Math.cos(a) * 5); return new THREE.Vector2(p.x, p.z) })
-      let len = 0; for (let k = 0; k < pts.length; k++) len += pts[k].distanceTo(pts[(k + 1) % pts.length])
-      const { g, head } = folk('#e8b84a', '#c0504a'); g.scale.setScalar(0.7); this.group.add(g); this.npcs.push({ root: g, head, who: FOLK[3], walk: { pts, len, yaw: 0, dist: 0, speed: 1.5 } }) }
-    // Pip walks a loop of dry waypoints round the meadow
-    { const pts: THREE.Vector2[] = []
-      for (let k = 0; k < 14; k++) { const a = (k / 14) * 6.283; for (let r = 62; r > 20; r -= 3) { const x = Math.cos(a) * r + Math.sin(a * 2) * 6, z = Math.sin(a) * r; if (waterDepth(x, z) < 0.01 && slope(x, z) < 0.35 && !inRidge(x, z)) { pts.push(new THREE.Vector2(x, z)); break } } }
-      let len = 0; for (let k = 0; k < pts.length; k++) len += pts[k].distanceTo(pts[(k + 1) % pts.length])
-      const { g, head } = folk('#c97b5a', '#4f7a55'); this.group.add(g)
-      this.npcs.push({ root: g, head, who: FOLK[1], walk: { pts, len, yaw: 0, dist: 0, speed: 0.9 } }) }
-  }
 
   private spot(i: number, k: number, w: Walker) {
     const a = hash(i + 1, k) * 6.283, d = Math.sqrt(hash(k, i + 2)) * w.spec.range
@@ -343,27 +293,6 @@ export class Wildlife {
       d.root.rotation.y = Math.atan2(-Math.sin(a) * Math.sign(d.w), Math.cos(a) * Math.sign(d.w)); d.root.rotation.z = Math.sin(wall * 1.6 + d.ph) * 0.04
       if (!(d as { seen?: boolean }).seen && people.some((p) => Math.hypot(p.x - x, p.z - z) < 16)) { (d as { seen?: boolean }).seen = true; this.onSeen?.('duck') }
     })
-    // villagers: Pip walks, everyone turns to look at someone close by
-    this.npcs.forEach((n) => {
-      const wk = n.walk
-      if (wk) {
-        const s = (wall * wk.speed) % wk.len; let acc = 0, a = wk.pts[0], b = wk.pts[1 % wk.pts.length], t = 0
-        for (let k = 0; k < wk.pts.length; k++) { const p = wk.pts[k], q = wk.pts[(k + 1) % wk.pts.length], l = p.distanceTo(q); if (s <= acc + l) { a = p; b = q; t = (s - acc) / l; break } acc += l }
-        const x = a.x + (b.x - a.x) * t, z = a.y + (b.y - a.y) * t
-        wk.yaw = turn(wk.yaw, Math.atan2(b.x - a.x, b.y - a.y), 1 - Math.exp(-dt * 3)); wk.dist = s
-        n.root.position.set(x, height(x, z) + Math.abs(Math.sin(s * 3.4)) * 0.04, z); n.root.rotation.y = wk.yaw
-      }
-      const p = people.find((q) => Math.hypot(q.x - n.root.position.x, q.z - n.root.position.z) < 7)
-      const want = p ? Math.atan2(p.x - n.root.position.x, p.z - n.root.position.z) - n.root.rotation.y : 0
-      n.head.rotation.y += (Math.max(-1, Math.min(1, Math.atan2(Math.sin(want), Math.cos(want)))) - n.head.rotation.y) * (1 - Math.exp(-dt * 4))
-    })
   }
 
-  /** the villager within talking distance, if any */
-  near(pos: THREE.Vector3): Villager | null {
-    for (const n of this.npcs) if (Math.hypot(pos.x - n.root.position.x, pos.z - n.root.position.z) < 3.4) return n.who
-    return null
-  }
-  private said = new Map<string, number>()
-  talk(v: Villager) { const i = this.said.get(v.name) ?? 0; this.said.set(v.name, i + 1); return `${v.name}: “${v.lines[i % v.lines.length]}”` }
 }

@@ -382,6 +382,7 @@ export class Multiplayer {
     else if (n === 'coffee') this.game.partnerCoffee()
     else if (n === 'cook') this.game.partnerCook(Math.round(d.x ?? 0))
     else if (n === 'cave') this.game.partnerPassage(Math.round(d.x ?? 0))
+    else if (n === 'npc') this.game.crowd.remoteTalk(Math.round(d.x ?? -1), (d.z ?? 0) > 0.5, r.pos)
     else if (n === 'jnote') { partnerWrote(); this.onNote?.(`${this.name} wrote in your journal.`) }
     else if (n === 'bell') { if (Math.hypot(this.game.ctl.pos.x - r.pos.x, this.game.ctl.pos.z - r.pos.z) < 40) sound.chime('bell') }
     else if (n === 'horn') { const far = Math.hypot(this.game.camera.position.x - r.pos.x, this.game.camera.position.z - r.pos.z); sound.horn(Math.max(0.15, 1 - far / 90)) }

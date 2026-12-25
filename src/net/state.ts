@@ -71,7 +71,9 @@ export const EVENTS = ['wave', 'heart', 'hug', 'breathe', 'sunset', 'push', 'kis
   // shared journal (append only): `jnote` = I wrote or took out a page (no text: the partner fetches)
   'jnote',
   // vehicles (append only): `rotor` = the helicopter's engine started (x 1) or stopped (x 0); `toot` = the train whistle, `burner` = the balloon's burner
-  'rotor', 'toot', 'burner', 'telescope']
+  'rotor', 'toot', 'burner', 'telescope',
+  // the crowd (append only): `npc` = I started (z 1) or ended (z 0) a conversation with person x (index in npc/people.ts PEOPLE)
+  'npc']
 
 /** Anything arriving from the other browser is clamped and whitelisted before it touches the scene. */
 export function cleanState(s: unknown): NetState | null {

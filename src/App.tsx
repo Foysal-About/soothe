@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { NpcTalk } from './ui/NpcTalk'
 import { Game } from './three/game'
 import { AimPad } from './ui/AimPad'
 import { Joystick } from './ui/Joystick'
@@ -95,6 +96,7 @@ export default function App() {
   const [night, setNight] = useState(false) // Nightfall is running
   const [nfStart, setNfStart] = useState(false)
   const [chained, setChained] = useState(false)
+  const [npc, setNpc] = useState<{ id: number; name: string } | null>(null); const [talkId, setTalkId] = useState<number | null>(null) // the person you could talk to, and the conversation open now
   const [av, setAv] = useState<ActView | null>(null); const [actOpen, setActOpen] = useState(false); const [huntOpen, setHuntOpen] = useState(false); const fs = useFullscreen()
   const [pup, setPup] = useState({ near: false, goat: false, fire: false, busy: false, follow: false, hold: false, house: false, inside: false, brew: false, cook: false }) // Paapie, Clover, the hearth and the house
   const [panel, setPanel] = useState<Panel | 'pause' | 'leave' | 'journal' | null>(null)
@@ -130,6 +132,7 @@ export default function App() {
       setNight(g.horror.on)
       const ci = g.benchNear(), c = { i: ci, on: g.ctl.onBench, pal: ci >= 0 && g.partnerOnBench(ci), bed: ci >= 0 && g.benches[ci].spot.kind === 'kbed' }
       setBn((o) => (o.i === c.i && o.on === c.on && o.pal === c.pal && o.bed === c.bed ? o : c))
+      { const n = g.travel.away ? null : g.crowd.near; setNpc((o) => ((o?.id ?? -1) === (n?.id ?? -1) ? o : n ? { id: n.id, name: n.name } : null)) }
       if (g.acts) { const v = { ...g.actView(), folk: g.villagerNear() }, j = JSON.stringify(v); setAv((o) => (o && JSON.stringify(o) === j ? o : v)) }
       setFlying(g.ctl.flying && g.ctl.flyPhase !== 'landing'); setSwim(g.ctl.swimming)
       setChained(g.tether.on)
@@ -155,6 +158,7 @@ export default function App() {
       })
     } catch (e) { setError(String(e)); return }
     g.input.onLock = setLocked
+    g.onTalk = (id) => { if (document.pointerLockElement) document.exitPointerLock(); g.input.hold(true); setTalkId(id) }
     game.current = g
     if (import.meta.env.DEV) (window as unknown as { game: Game }).game = g
     const id = requestAnimationFrame(() => setReady(true))
@@ -354,6 +358,13 @@ export default function App() {
           {drag && <button className="chip pointer-events-auto !min-h-9 !px-3 !text-xs" onClick={() => game.current?.adventure?.drag()}><Icon n="hand" size={15} />G · {drag}</button>}
         </div>
       )}
+
+      {ui && npc && talkId === null && !panel && (
+        <div className="absolute left-1/2 top-[34%] flex -translate-x-1/2 flex-col items-center gap-2" role="group" aria-label="Talk">
+          <button className="chip" onClick={() => game.current?.talkVillager()}><Icon n="chat" />E · Talk to {npc.name}</button>
+        </div>
+      )}
+      {talkId !== null && game.current && <NpcTalk crowd={game.current.crowd} id={talkId} onClose={() => { setTalkId(null); game.current?.input.hold(!!panelRef.current) }} />}
 
       {ui && (sw.near || sw.on) && (
         <div className="absolute left-1/2 top-[24%] flex -translate-x-1/2 flex-col items-center gap-2" role="group" aria-label="Swing">

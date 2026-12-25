@@ -41,6 +41,7 @@ const P: Record<string, string> = {
   home: 'M3 11l9-7 9 7M5 9.5V20h14V9.5M10 20v-5h4v5',
   push: 'M5 12h12M13 7l5 5-5 5',
   map: 'M4 6l5-2 6 2 5-2v14l-5 2-6-2-5 2zM9 4v14M15 6v14',
+  chat: 'M4 5h16v10H9l-5 4zM8 9h8M8 12h5',
   globe: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.5 2.5 3.8 5.5 3.8 9s-1.3 6.5-3.8 9c-2.5-2.5-3.8-5.5-3.8-9S9.5 5.5 12 3z',
 }
 export type IconName = keyof typeof P

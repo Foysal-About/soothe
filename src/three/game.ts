@@ -22,7 +22,7 @@ import { Bike } from './bike'
 import { buildWorldProps } from './world'
 import { Flock } from './sheep'
 import { Bench, buildGarden, buildTulipPatches } from './garden'
-import { BENCHES, CAR_SPOT, COTTAGE, cottageLocal, cottageWorld, inCottage } from './landmarks'
+import { BENCHES, CAR_SPOT, COTTAGE, GARDEN, SCENIC, cottageLocal, cottageWorld, inCottage } from './landmarks'
 import { Adventure } from './adventure'
 import { Tether } from './tether'
 import { inRidge, ridgeWaterDist } from './ridge'
@@ -42,7 +42,7 @@ import { Picnic } from './picnic'
 import { Hollow, HOLLOW_EDGE, HOLLOW_GATE } from './hollow'
 import { Activities, type ActView } from './activities'
 import { Wildlife } from './wildlife'
-import { Village, ZONES, zoneAt } from './village'
+import { VILLAGE, Village, ZONES, zoneAt } from './village'
 import { getProgress, remember, update as updateProgress } from '../progress'
 import { Travel } from './travel'
 import { airOK, fromWire, walkOK } from './atlas'
@@ -53,6 +53,11 @@ import { Hunt, SOUVENIRS } from './hunt'
 import { CAVES, Caves, arrival, type CaveSite } from './caves'
 import { OuterWorld } from './outerworld'
 import { Governor, LADDER, TIERS, type Tier } from './quality'
+import { Crowd, type Tip } from './npc/crowd'
+import { phaseOf } from './npc/plan'
+import { GROTTO } from './caves'
+import { ALPENROSE, COVE, FARMSTEAD, MERE, OBSERVATORY } from './outer'
+import { BASE_CAMP } from './ridge'
 
 const FOG = 0.0034
 /** metres from x,z to the nearest open water (pond or river), roughly; far away reads as 40 */
@@ -141,7 +146,12 @@ export class Game {
     'The roses are out. Stay as long as you like.', 'A quiet corner, all in bloom.', 'Breathe in. Everything here is flowering.',
     'Watch the water for a while.', 'Let the river do the moving.', 'The whole meadow, all at once. Take your time.',
     'The porch light is on. Stay a while.', 'Warm, and the fire is right there.', 'Soft blankets, and nowhere to be.',
-    'The sun sets right over there. Stay for it.', 'The sun comes up over everything from here.', 'On a clear night, the whole sky.', 'The lake is still. Unpack the basket whenever.', 'Mirror-flat water. Nothing needs doing.', 'Clover as far as you can see.', 'Bluebells all around. Breathe slowly.'][i] ?? 'Sit a while. Nothing needs doing.'))
+    'The sun sets right over there. Stay for it.', 'The sun comes up over everything from here.', 'On a clear night, the whole sky.', 'The lake is still. Unpack the basket whenever.', 'Mirror-flat water. Nothing needs doing.', 'Clover as far as you can see.', 'Bluebells all around. Breathe slowly.',
+    'The well, the chimneys, the bread smell. Stay a while.', 'Right in the middle of Lindenbrook. People wave as they pass.'][i] ?? 'Sit a while. Nothing needs doing.'))
+  /** the people of Soothe (npc/): who is near, the talk prompt, conversations */
+  readonly crowd: Crowd
+  /** set by App: open the conversation panel with this person */
+  onTalk?: (id: number) => void
   readonly input: Input
   readonly cam: OrbitCamera
   private soundT = 0
@@ -253,6 +263,18 @@ export class Game {
     this.ctl.ev = { ...ev, step: (side, power, wet) => { if (this.avatar.footfall === undefined) { sound.step(wet ? 'water' : 'grass', side, power, 0); if (wet) this.water.splash(this.ctl.pos.x, this.ctl.pos.z, 0.25 + power * 0.3) } }, splash: (x, z) => { this.water.splash(x, z, 1.8); setTimeout(() => this.water.ripple(x, z, 1.2), 160) }, ripple: (x, z, s) => { this.water.ripple(x, z, s); ev.ripple?.(x, z, s) }, heart: (p) => { this.spawnHeart(p); ev.heart?.(p) } }
 
     this.scene.add(this.acts.group, this.wild.group, this.village.group, this.events.group, this.caves.group, this.hunt.group); this.homeExtra.push(this.caves.group, this.hunt.group);
+    { // the people: their day follows the shared sky and weather, so both partners see the same crowd with nothing sent
+      const wet = () => { const w = getSettings().weather; return w === 'rain' || w === 'storm' || w === 'snow' }
+      this.crowd = new Crowd(mobile, (T) => phaseOf(getSettings().sky, getSettings().cycle, T), wet)
+      this.crowd.benches = this.benches; this.crowd.solids = this.ctl.solids; this.crowd.attach(canvas); this.scene.add(this.crowd.group)
+      const tip = (name: string, p: { x: number; z: number }, why: string): Tip => ({ name, x: p.x, z: p.z, why })
+      this.crowd.tips = [tip('Lindenbrook', VILLAGE, 'Market stall, a well and the best buns anywhere.'), tip('Palm Cove', COVE, 'Turquoise water and a tiki bar on the sand.'), tip('Long Mere', MERE, 'Cabins, jetties and a campfire after dark.'),
+        tip('Hayfield', FARMSTEAD, 'Windmills, a big red barn and sunflowers.'), tip('Alpenrose', ALPENROSE, 'A snowy hamlet up the mountain road.'), tip('the observatory', OBSERVATORY, 'Look through the telescope on a clear night.'),
+        tip('Lumen Ridge', BASE_CAMP, 'A proper climb, best done with a friend.'), tip('Emerald Hollow', HOLLOW_GATE, 'A jungle full of glowing orchids. Not after dark, though.'), tip('the flower garden', GARDEN, 'Roses, tulips and a heart-shaped bed.'),
+        tip('the pond', POND, 'Koi, lily pads and a swing in the old tree.'), tip(GROTTO.name, GROTTO, 'A cave full of glowworms.'), tip(SCENIC[0].name, SCENIC[0], 'The best sunset in the whole meadow.')]
+      this.crowd.onTalk = (id, on) => this.mp?.emit('npc', { x: id, z: on ? 1 : 0 })
+      this.crowd.onMet = () => updateProgress((p) => { p.count.talk++; return p })
+    }
     this.hunt.onSay = (s) => this.ctl.ev.message?.(s)
     this.hunt.onOpen = (sv, day) => { // both screens: the souvenir goes in the journal (once per day)
       if (getProgress().hunt.day === day && getProgress().hunt.stage >= 5) return
@@ -322,6 +344,9 @@ export class Game {
     if (T.sm && this.sun.shadow.mapSize.x !== T.sm) { this.sun.shadow.mapSize.set(T.sm, T.sm); this.sun.shadow.map?.dispose(); this.sun.shadow.map = null }
     const sc = this.sun.shadow.camera as THREE.OrthographicCamera; sc.left = -T.ext; sc.right = T.ext; sc.top = T.ext; sc.bottom = -T.ext; sc.updateProjectionMatrix()
     this.quality.grassFar = this.grassFar0 * T.gf
+    { // fewer people drawn, nearer, on a cheaper step (the rest go on living, unseen)
+      const c = this.crowd, base = this.gov.start >= 3 ? 6 : this.lowQuality ? 9 : 16
+      c.budget = Math.max(3, Math.round(base * Math.min(1.25, T.gf) ** 1.5)); c.visR = this.lowQuality ? 52 : 72; c.fullR = this.lowQuality ? 18 : 28; c.shadowR = this.lowQuality ? 12 : 20 }
     this.resize()
   }
 
@@ -483,8 +508,9 @@ export class Game {
     else { const p = this.acts.light_fire(this.ctl.pos, this.ctl.faceYaw); if (p) this.mp?.emit('campfire', { x: p.x, z: p.z }) }
   }
   /** a treat or a brush: Paapie wiggles, hearts rise; counts toward a badge */
-  villagerNear() { if (this.travel.away) return null; const v = this.wild.near(this.ctl.pos); return v ? v.name : null }
-  talkVillager() { const v = this.wild.near(this.ctl.pos); if (!v) return; this.ctl.ev.message?.(this.wild.talk(v)); updateProgress((p) => { p.count.talk++; return p }) }
+  villagerNear() { return this.travel.away ? null : this.crowd.near?.name ?? null }
+  /** talk with the person in front of you (the App opens the conversation panel) */
+  talkVillager() { const n = this.crowd.near; if (n && !this.travel.away) this.onTalk?.(n.id) }
   carePup(kind: 'treat' | 'groom') {
     const p = this.paapie; if (this.pupNear() === false) return
     this.ctl.petAt(p.pos.x, p.pos.z, () => { p.pet(kind === 'treat' ? 4 : 5); this.spawnHeart(p.headPos()); this.mp?.emit('pet'); updateProgress((s) => { s.count.pup++; return s }); this.ctl.ev.message?.(kind === 'treat' ? 'Paapie crunches the treat and wags all over.' : 'Brushed until soft. Paapie leans into it.') })
@@ -500,7 +526,7 @@ export class Game {
   /** Space on foot: a jump (in flight Space climbs, in the car it is the handbrake; hiding in Nightfall it holds your breath) */
   jump() { if (this.input.active && !this.ctl.flying && !this.ctl.seat && !(this.frozen > 0) && !this.horror.hiding) { if (this.ctl.jump()) { this.mp?.sendNow(); buzz(12) } } }
   /** E: the mountain's current interaction if there is one, else a wave */
-  interact() { if (this.horror?.interact()) return; if (this.travel.away) { const v = this.travel.view(); if (v.spot?.kind === 'use') { this.travel.use(v.spot.i); return } } if (!this.adventure?.interact()) this.ctl.wave() }
+  interact() { if (this.horror?.interact()) return; if (this.travel.away) { const v = this.travel.view(); if (v.spot?.kind === 'use') { this.travel.use(v.spot.i); return } } if (this.adventure?.interact()) return; if (this.crowd.near && this.onTalk) { this.talkVillager(); return } this.ctl.wave() }
   /** letter keys the input does not handle itself (Nightfall's L, R, T, V) */
   key(k: string) { if (k === 'v' && !this.horror?.on && this.outer.toggleCockpit()) return; this.horror?.key(k) }
   /** Q: offer your hand, take theirs, or let go */
@@ -830,6 +856,13 @@ export class Game {
     if (!away) this.swing.update(dt, t)
     const people = this.people; people.length = 0; people.push(this.ctl.pos); if (this.mp?.remote) people.push(this.mp.remote.pos)
     if (!away) { this.flock.update(Date.now() / 1000, dt, people); this.wild.update(Date.now() / 1000, dt, people, this.nightK, this.moods()); this.village.setNight(this.nightK) }
+    { const r = this.mp?.remote, pal = r && r.status === 'online' && r.here && r.rig.root.visible ? r : null, st = getSettings(), c = this.ctl
+      this.crowd.update(dt, Date.now() / 1000, {
+        me: c.pos, meSpeed: c.speed, meYaw: c.faceYaw, meBusy: !!c.seat || c.flying || c.swimming || this.frozen > 0 || !!c.held || !!c.inVehicle,
+        pal: pal ? pal.pos : null, palSpeed: pal ? pal.speed : 0, palName: pal ? this.mp!.name : null, palPerched: !!pal?.perched,
+        pup: away ? null : this.paapie.pos, camera: this.camera, phase: phaseOf(st.sky, st.cycle, Date.now() / 1000), weather: st.weather, season: seasonNow(st.season),
+        shadows: this.sun.castShadow, off: away || this.horror.on,
+      }) }
     { const r = this.mp?.remote, cf = this.cottage.coffee, live = r && r.rig.root.visible // a mug in hand goes everywhere with you
       if (this.ctl.flying) cf.putDown('me')
       cf.update(dt, { me: this.handPos(this.avatar, this.ctl.pos, this.ctl.yaw, this.cupA), pal: live ? this.handPos(r.rig, r.pos, r.yaw, this.cupB) : null }, { me: this.ctl.yaw, pal: r?.yaw ?? 0 }) }
@@ -1024,7 +1057,7 @@ export class Game {
     this.disposed = true; cancelAnimationFrame(this.raf)
     this.ro.disconnect(); this.input.dispose(); document.removeEventListener('visibilitychange', this.vis); clearTimeout(this.lostT)
     this.canvas.removeEventListener('webglcontextlost', this.ctxLost); this.canvas.removeEventListener('webglcontextrestored', this.ctxBack)
-    this.unsub(); this.picnic.dispose(); this.veil.remove()
+    this.unsub(); this.picnic.dispose(); this.veil.remove(); this.crowd.dispose()
     this.mp?.dispose(); this.mp = null
     // shortcut: scene geometry and textures are left to the GC, not disposed; fine while the App mounts one Game for the page's life
     this.renderer.dispose()

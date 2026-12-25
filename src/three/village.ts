@@ -3,7 +3,7 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { ISLANDS, LAKES, POND, ROADS, addWalk, height, roadDist, slope, waterLevel } from './terrain'
-import { COTTAGE, GARDEN, KEEP_CLEAR, NO_GRASS, PASTURE } from './landmarks'
+import { BENCHES, COTTAGE, GARDEN, KEEP_CLEAR, NO_GRASS, PASTURE } from './landmarks'
 import { BASE_CAMP, inRidge } from './ridge'
 import type { Solid } from './vegetation'
 
@@ -33,6 +33,10 @@ KEEP_CLEAR.push({ x: VILLAGE.x, z: VILLAGE.z, r: VILLAGE.r + 4 }, ...ISLANDS.map
 NO_GRASS.push((x, z) => (x - VILLAGE.x) ** 2 + (z - VILLAGE.z) ** 2 < 8.2 ** 2)
 
 export const vWorld = (lx: number, lz: number) => { const s = Math.sin(VILLAGE.yaw), c = Math.cos(VILLAGE.yaw); return { x: VILLAGE.x + lx * c + lz * s, z: VILLAGE.z - lx * s + lz * c } }
+/** two café tables on the green, each with two stools facing across it (the villagers sit there: npc/places.ts) */
+export const VILLAGE_CAFE = [[3.5, 2.3], [4.5, -1.5]].map(([lx, lz]) => ({ ...vWorld(lx, lz), yaw: VILLAGE.yaw + Math.atan2(lx, lz) + Math.PI / 2 }))
+// two benches on the green, facing the well: anyone can sit on them, players and villagers alike (game.ts has their hello lines)
+for (const [lx, lz] of [[-5.7, 0.8], [0.4, -6.2]]) { const p = vWorld(lx, lz); BENCHES.push({ x: p.x, z: p.z, y: height(p.x, p.z), yaw: Math.atan2(VILLAGE.x - p.x, VILLAGE.z - p.z) }) }
 
 /** named places: entering one says its name once and writes it in the journal */
 export const ZONES = [
@@ -129,6 +133,12 @@ export class Village {
     for (const [lx, lz] of [[5.2, 5.2], [-5.2, 5.2], [5.5, -4.4], [-5.5, -4.6]]) {
       at(lamp(), lx, lz, 0, lit); const g = new THREE.Mesh(new THREE.SphereGeometry(0.15, 8, 6), this.glow), p = vWorld(lx, lz); g.position.set(p.x, height(p.x, p.z) + 2.72, p.z); this.group.add(g)
       const l = new THREE.PointLight('#ffc27a', 0, 9, 1.8); l.position.copy(g.position); this.group.add(l); this.lampLights.push(l)
+    }
+    for (const t of VILLAGE_CAFE) { // a round table, a cup left on it, and two stools facing across it
+      const p = [cyl(0.44, 0.44, 0.05, 0, 0.74, 0, '#b08a5c', 16), cyl(0.045, 0.06, 0.72, 0, 0.36, 0, '#3a3530', 8), cyl(0.22, 0.25, 0.04, 0, 0.02, 0, '#3a3530', 10), cyl(0.035, 0.03, 0.08, 0.14, 0.8, 0.08, '#f1e6d6', 8)]
+      for (const k of [1, -1]) p.push(cyl(0.19, 0.19, 0.05, 0, 0.44, -0.62 * k, '#8b6a45', 12), cyl(0.025, 0.03, 0.44, 0, 0.22, -0.62 * k, '#3a3530', 6))
+      const m = new THREE.Mesh(mergeGeometries(p)!, lit); m.position.set(t.x, height(t.x, t.z), t.z); m.rotation.y = t.yaw; m.castShadow = true; m.receiveShadow = true; this.group.add(m)
+      this.solids.push({ x: t.x, z: t.z, r: 0.5 })
     }
     { const s = vWorld(6.2, 10.5), post = box(0.14, 1.8, 0.14, 0, 0.9, 0, '#6a4a2e')
       const sign = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.8, 0.08), new THREE.MeshLambertMaterial({ map: signTexture() })); sign.position.set(s.x, height(s.x, s.z) + 1.5, s.z); sign.rotation.y = VILLAGE.yaw + 0.25; sign.castShadow = true
