@@ -19,6 +19,8 @@ export interface NetState { x: number; y: number; z: number; yaw: number; sp: nu
   tm?: number
   /** which body they play (bf, gf, cb, cg); absent = the one their role starts with */
   cid?: CharId
+  /** a Red body's look (hair, colour, outfit, shoes, accessories), packed by encodeLook; absent for other bodies */
+  rl?: number
   /** the boat's sideways offset from the middle of the river (A/D steering) */
   bl?: number
   /** the car: which seat I am in (0 none, 1 driver, 2 passenger), and, only from whoever runs the car, where it is (x, z, heading, speed, steering, brake) */
@@ -72,6 +74,8 @@ export const EVENTS = ['wave', 'heart', 'hug', 'breathe', 'sunset', 'push', 'kis
   'jnote',
   // vehicles (append only): `rotor` = the helicopter's engine started (x 1) or stopped (x 0); `toot` = the train whistle, `burner` = the balloon's burner
   'rotor', 'toot', 'burner', 'telescope',
+  // characters (append only): `dress` = I chose a body for you (x index in CHAR_IDS); an older build ignores it
+  'dress',
   // the crowd (append only): `npc` = I started (z 1) or ended (z 0) a conversation with person x (index in npc/people.ts PEOPLE)
   'npc']
 
@@ -86,7 +90,7 @@ export function cleanState(s: unknown): NetState | null {
     x, y, z, yaw, sp: num(o.sp, 0, 40) ?? 0, run: num(o.run, 0, 1) ?? 0, po: POST.includes(o.po as string) ? (o.po as NetState['po']) : 'stand',
     em, ed: em ? num(o.ed, 0, 60) ?? 3 : 0, ei: Math.floor(num(o.ei, 0, 1e9) ?? 0), br: o.br ? 1 : 0, sg: o.sg === 1 || o.sg === 2 ? o.sg : 0, sa: num(o.sa, -1, 1) ?? 0, sv: num(o.sv, -8, 8) ?? 0,
     bt: o.bt === 1 || o.bt === 2 ? o.bt : 0, bp: num(o.bp, 0, 500) ?? 0, bv: num(o.bv, -3, 3) ?? 0, bd: o.bd === -1 ? -1 : 1,
-    pt: o.pt === 1 ? 1 : 0, px: num(o.px, -400, 400) ?? 0, pz: num(o.pz, -400, 400) ?? 0, py: num(o.py, -10, 10) ?? 0, pa: Math.floor(num(o.pa, 0, 31) ?? 0), pf: o.pf ? 1 : 0, fl: o.fl ? 1 : 0, ...(isCharId(o.cid) ? { cid: o.cid } : {}), bl: num(o.bl, -6, 6) ?? 0,
+    pt: o.pt === 1 ? 1 : 0, px: num(o.px, -400, 400) ?? 0, pz: num(o.pz, -400, 400) ?? 0, py: num(o.py, -10, 10) ?? 0, pa: Math.floor(num(o.pa, 0, 31) ?? 0), pf: o.pf ? 1 : 0, fl: o.fl ? 1 : 0, ...(isCharId(o.cid) ? { cid: o.cid } : {}), ...(Number.isInteger(o.rl) && (o.rl as number) >= 0 && (o.rl as number) < 1 << 19 ? { rl: o.rl as number } : {}), bl: num(o.bl, -6, 6) ?? 0,
     ct: o.ct === 1 || o.ct === 2 ? o.ct : 0, ...(o.ch === 1 ? { ch: 1 } : {}),
     ...(o.yt === 1 || o.yt === 2 ? { yt: o.yt } : {}),
     ...(typeof o.yx === 'number' && typeof o.yz === 'number' ? { yx: num(o.yx, -460, 460) ?? 0, yz: num(o.yz, -460, 460) ?? 0, yw: num(o.yw, -1e4, 1e4) ?? 0, yv: num(o.yv, -10, 10) ?? 0, ys: num(o.ys, -1, 1) ?? 0 } : {}),

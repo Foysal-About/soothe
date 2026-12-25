@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { Safe } from './ui/Safe'
 import { NpcTalk } from './ui/NpcTalk'
 import { Game } from './three/game'
 import { AimPad } from './ui/AimPad'
@@ -115,7 +116,8 @@ export default function App() {
   // fetch the couple's characters as soon as someone signs in (while they are on the home screen); Momo-only visits never need them
   useEffect(() => { if (me) void loadAssets().catch((e) => console.warn('character models failed to load', e)) }, [me])
   useEffect(() => {
-    const id = setInterval(() => {
+    const id = setInterval(() => { try { tick() } catch (e) { console.error('[soothe] hud update failed', e) } }, 250)
+    const tick = () => {
       const g = game.current; if (!g) return
       const n = { near: g.swingNear(), on: g.ctl.onSwing, pal: !!g.mp?.remoteSeated }
       setSw((o) => (o.near === n.near && o.on === n.on && o.pal === n.pal ? o : n))
@@ -138,7 +140,7 @@ export default function App() {
       setChained(g.tether.on)
       const u = { near: g.pupNear(), goat: g.goatNear(), fire: g.fireNear(), busy: g.paapie.fetching, follow: g.paapie.following, hold: g.holdingBall, house: g.houseNear(), inside: g.inHouse && !g.ctl.flying, brew: g.brewing, cook: g.cookBusy }
       setPup((o) => (o.near === u.near && o.goat === u.goat && o.fire === u.fire && o.busy === u.busy && o.follow === u.follow && o.hold === u.hold && o.house === u.house && o.inside === u.inside && o.brew === u.brew && o.cook === u.cook ? o : u))
-    }, 250)
+    }
     return () => clearInterval(id)
   }, [])
   const state = useRef({ started: false, quiet: false })
@@ -191,6 +193,8 @@ export default function App() {
     const loop = dev || dummy, net = loop ? new LoopNet(mine, w.code, dev ? undefined : (st) => localSaveState(me.user.id, st)) : new Net(me), mp = new Multiplayer(g, net, dev ? null : other)
     mp.onNote = say
     mp.onPartner = (m, st) => setPartner(m ? { name: m.display, status: st } : null)
+    mp.onDress = (id, from) => { equipRef.current(id); say(`${from} chose ${charCard(id).name} for you. Change it any time from the menu.`) }
+    g.onPartnerClick = () => { g.input.hold(true); setPanel('dress') }
     net.onStatus = (s, why) => { setLink(s); if (why === 'kicked') say('Soothe is open somewhere else, so this window has gone quiet.') }
     setPartner(other ? { name: other.display, status: loop ? 'offline' : other.status } : null)
     g.mp = mp; g.restore(dev ? null : s, dev ? null : other?.state ?? null); g.cam.reveal() // arrive with a slow crane down to your shoulder
@@ -228,7 +232,9 @@ export default function App() {
   const open = (p: typeof panel) => { setPanel(p); game.current?.input.hold(!!p) }
   const resume = () => open(null)
   /** wear a character: remembered for next time, and swapped at once when the world is running */
+  const equipRef = useRef<(id: CharId) => void>(() => {})
   const equip = (id: CharId) => { keepChar(id, me); setMyChar(id); const g = game.current; if (state.current.started && g) { if (!g.mp) g.mySlot = charCard(id).role === 'gf' ? 1 : 0; g.equip(id) } }
+  equipRef.current = equip
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && state.current.started && !panelRef.current && !document.pointerLockElement) open('pause') }
     addEventListener('keydown', k); return () => removeEventListener('keydown', k)
@@ -280,7 +286,7 @@ export default function App() {
     <div className="fixed inset-0 overflow-hidden bg-[#cfe3ee]">
       <canvas ref={canvas} className="game-canvas absolute inset-0 h-full w-full touch-none" onPointerDown={() => quiet && setQuiet(false)} aria-label="A peaceful open meadow. Move Momo with WASD or the joystick, look with the mouse or by dragging." />
       {/* the in-game interface keeps clear of a landscape phone's notch and rounded corners; the picture stays full-bleed */}
-      <div className="hud">
+      <div className="hud"><Safe name="hud">
 
       <div className={`pointer-events-none absolute left-5 top-4 text-2xl font-bold tracking-tight text-cream [text-shadow:0_2px_10px_rgba(47,74,54,.55)] transition-opacity duration-700 sm:left-8 sm:top-6 ${ui ? 'opacity-95' : 'opacity-0'}`}>soothe</div>
 
@@ -499,9 +505,11 @@ export default function App() {
         {started && canFullscreen() && <button aria-label={fs ? 'Exit fullscreen' : 'Fullscreen'} title="Fullscreen" className="chip ico" onClick={() => void toggleFullscreen()}>{fs ? '⤡' : '⤢'}</button>}
         {started && <button aria-label="Menu" title="Menu (Esc)" className="chip ico" onClick={() => open('pause')}><Icon n="menu" /></button>}
       </div>
-      </div>
+      </Safe></div>
+      <Safe name="panels">
       {panel === 'pause' && <PauseMenu coupled={coupled} code={me?.world?.code} onResume={resume} onSettings={() => setPanel('settings')} onCharacters={() => setPanel('characters')} onJournal={() => setPanel('journal')} onHome={() => (coupled ? setPanel('leave') : goHome())} />}
       {panel === 'characters' && <CharacterPicker current={myChar ?? defaultChar(me?.world?.myRole ?? 'bf')} onEquip={equip} onClose={() => (started ? setPanel('pause') : setPanel(null))} />}
+      {panel === 'dress' && <CharacterPicker forName={partner?.name ?? 'them'} current={game.current?.mp?.remote?.charId ?? 'gf'} onEquip={(id) => { game.current?.mp?.dress(id); say(`You chose ${charCard(id).name} for ${partner?.name ?? 'them'}.`); resume() }} onClose={resume} />}
       {panel === 'leave' && <LeaveConfirm code={me?.world?.code} onStay={() => setPanel('pause')} onLeave={goHome} />}
       {panel === 'settings' && <SettingsPanel me={me} onMe={setMe} onClose={() => (started ? setPanel('pause') : setPanel(null))} />}
       {panel === 'journal' && <JournalPanel shared={coupled} onClose={() => setPanel('pause')} />}
@@ -514,6 +522,7 @@ export default function App() {
         <Home onPanel={setPanel} me={me} onMe={setMe} ready={ready} error={error} onPlay={begin}
           onAccount={() => { try { sessionStorage.removeItem('soothe-guest') } catch { /* fine */ } signOut().finally(() => location.reload()) }} />
       )}
+      </Safe>
     </div>
   )
 }

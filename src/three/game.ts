@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { Avatar } from './avatar'
 import { makeRig } from './skinned'
 import { charCard, makeCharacter, type CharId } from '../character/proc/registry'
+import { encodeLook, isRed, savedLook } from '../character/real/looks'
 import { defaultLook } from '../character/rig'
 import { hipPivot, type Rig } from '../character/rig'
 import type { Multiplayer, RemotePlayer } from './multiplayer'
@@ -319,11 +320,15 @@ export class Game {
   }
 
   /** a tap or click on the world: say hi to the player's character, ripple the water, or capture the mouse */
+  /** set by App: the partner's body was tapped */
+  onPartnerClick?: () => void
   private click(e: PointerEvent) {
     const r = this.canvas.getBoundingClientRect()
     this.ray.setFromCamera(this.ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), this.camera)
     if (this.ctl.inCar || this.ctl.onBike || this.ctl.inVehicle) { if (e.pointerType === 'mouse' && !this.input.locked) this.canvas.requestPointerLock?.(); return }
     if (this.ray.intersectObject(this.avatar.root, true).length) return this.ctl.tap()
+    const pr = this.mp?.remote
+    if (pr && pr.status === 'online' && pr.rig.root.visible && this.onPartnerClick && this.ray.intersectObject(pr.rig.root, true).length) { this.onPartnerClick(); return } // tap your partner: choose a character for them
     // march along the ray to find where the tap meets the ground
     for (let d = 2; d < 120; d += 0.6) {
       this.ray.ray.at(d, this.tmp)
@@ -441,9 +446,11 @@ export class Game {
   }
   /** which body the player has on (sent to the partner); Momo counts as null */
   charId: CharId | null = null
+  /** a Red body's packed look (sent to the partner as `rl`), null for other bodies */
+  redCode: number | null = null
   /** put on a character: position, camera, seat and progress are untouched, only the body is swapped */
   private lastFoot = -1
-  equip(id: CharId) { this.charId = id; this.setRig(makeCharacter(id, defaultLook(charCard(id).role), makeRig)) }
+  equip(id: CharId) { this.charId = id; this.redCode = isRed(id) ? encodeLook(savedLook(id)) : null; this.setRig(makeCharacter(id, defaultLook(charCard(id).role), makeRig)) }
   /** place the player instantly (used to restore the saved position) */
   /** sky and weather are shared in a couple: a change made here is sent once, one that came from the partner (netSky) is not sent back */
   skyKey = ''; netSky = ''
@@ -792,12 +799,16 @@ export class Game {
   /* ---------------- frame ---------------- */
   private loop = (now: number) => {
     if (this.disposed) return
-    const dt = Math.max(1e-4, Math.min(0.05, (now - this.last) / 1000)); this.last = now
-    this.step(dt, now / 1000)
-    this.renderer.render(this.scene, this.camera)
+    // the next frame is booked first: an exception anywhere below used to end the loop for good (the game froze until a reload)
     this.raf = requestAnimationFrame(this.loop)
+    const dt = Math.max(1e-4, Math.min(0.05, (now - this.last) / 1000)); this.last = now
+    try { this.step(dt, now / 1000) } catch (e) { this.fault('step', e) }
+    try { this.renderer.render(this.scene, this.camera) } catch (e) { this.fault('render', e) }
     if (this.qual === 'auto') { const to = this.gov.frame(now, !document.hidden && !this.cineOn); if (to !== null) this.applyTier(LADDER[to]) }
   }
+  /** a frame that threw: logged (the first, then at most every 5 s), and the game carries on with the next frame */
+  private faultAt = -1e9
+  private fault(where: string, e: unknown) { const t = performance.now(); if (t - this.faultAt > 5000) { this.faultAt = t; console.error(`[soothe] frame ${where} failed`, e) } }
 
   /** Auto quality (quality.ts): one step cheaper when the frame rate sags, one back when it has been smooth a while */
   private gov = new Governor()

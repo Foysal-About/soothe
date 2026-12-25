@@ -171,7 +171,7 @@ export class Net {
   // joined, sync and send only run once the channel is open (after SUBSCRIBED), so this.ch is set there
   private async joined() {
     this.at = Date.now()
-    await this.ch!.track({ at: this.at, tab: this.tab })
+    try { await this.ch!.track({ at: this.at, tab: this.tab }) } catch { /* presence comes back on the next sync; play goes on */ }
     let fresh = this.me
     try { fresh = await toMe(); this.me = fresh } catch { /* keep what we had */ }
     const w = fresh.world!
@@ -206,8 +206,9 @@ export class Net {
     if (this.closed) return
     if (m.t === 's' && m.s) { this.latest = m.s; this.dirty = true } // saved over HTTP every few seconds, even while the channel is down
     const ch = this.ch; if (this.status !== 'online' || !ch) return
-    if (m.t === 's' && m.s) void ch.send({ type: 'broadcast', event: 's', payload: m.s })
-    else if (m.t === 'e') void ch.send({ type: 'broadcast', event: 'e', payload: { n: m.n, d: m.d } })
+    const drop = () => {} // a send that fails (socket mid-reconnect) is simply lost: the next state message supersedes it
+    if (m.t === 's' && m.s) ch.send({ type: 'broadcast', event: 's', payload: m.s }).catch(drop)
+    else if (m.t === 'e') ch.send({ type: 'broadcast', event: 'e', payload: { n: m.n, d: m.d } }).catch(drop)
   }
 
   /** save the latest position to the database so the world remembers it (clamped server-side) */
@@ -215,7 +216,8 @@ export class Net {
     if (!this.dirty || !this.latest) return
     this.dirty = false
     const s = this.latest
-    await this.sb?.rpc('save_state', { p_state: { x: s.x, y: s.y, z: s.z, yaw: s.yaw, po: s.po, kb: s.kb ?? 0, sg: s.sg, bt: s.bt, bp: s.bp, bd: s.bd, ct: s.ct, cx: s.cx, cz: s.cz, cw: s.cw, yt: s.yt, yx: s.yx, yz: s.yz, yw: s.yw, ch: s.ch, fl: s.fl, jc: s.jc } }) // before 0007 runs the server keeps only the position
+    const r = await Promise.resolve(this.sb?.rpc('save_state', { p_state: { x: s.x, y: s.y, z: s.z, yaw: s.yaw, po: s.po, kb: s.kb ?? 0, sg: s.sg, bt: s.bt, bp: s.bp, bd: s.bd, ct: s.ct, cx: s.cx, cz: s.cz, cw: s.cw, yt: s.yt, yx: s.yx, yz: s.yz, yw: s.yw, ch: s.ch, fl: s.fl, jc: s.jc } })).catch((e: unknown) => ({ error: e })) // before 0007 runs the server keeps only the position
+    if (r?.error && this.latest === s) this.dirty = true // offline or refused: try again on the next tick, never throw into the game
   }
 
   /** save once more (unless another window took over) and leave the channel */

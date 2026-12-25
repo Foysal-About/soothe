@@ -5,7 +5,7 @@ import type { NetLike } from '../net/loopback'
 import type { Game } from './game'
 import { defaultLook, hipPivot, type AvatarFrame, type Rig } from '../character/rig'
 import { makeRig } from './skinned'
-import { defaultChar, makeCharacter, type CharId } from '../character/proc/registry'
+import { CHAR_IDS, defaultChar, makeCharacter, type CharId } from '../character/proc/registry'
 import { gait } from '../character/gait'
 import { height as groundY, waterDepth } from './terrain'
 import { SUN_YAW } from './sky'
@@ -102,8 +102,12 @@ export class RemotePlayer {
   private game: Game
   /** the body they chose (from their messages); null until they say, then their role's own */
   private cid: CharId | null = null
+  /** their Red look (packed), if they wear a Red body */
+  private rl: number | null = null
+  /** the body they wear now */
+  get charId(): CharId { return this.cid ?? defaultChar(this.member.role ?? 'gf') }
   constructor(game: Game, member: Member) {
-    this.game = game; this.member = member; this.status = member.status; this.cid = member.state?.cid ?? null
+    this.game = game; this.member = member; this.status = member.status; this.cid = member.state?.cid ?? null; this.rl = member.state?.rl ?? null
     this.build()
     if (member.state) this.snap(member.state)
     this.applyStatus()
@@ -113,7 +117,7 @@ export class RemotePlayer {
     const m = this.member
     this.rig?.dispose?.(); if (this.rig) this.game.scene.remove(this.rig.root)
     const role = m.role ?? 'gf'
-    this.rig = makeCharacter(this.cid ?? defaultChar(role), m.appearance ?? defaultLook(role), makeRig); this.rig.ground = groundY // feet on the slope, same as ours
+    this.rig = makeCharacter(this.cid ?? defaultChar(role), m.appearance ?? defaultLook(role), makeRig, this.rl); this.rig.ground = groundY // feet on the slope, same as ours
     this.game.scene.add(this.rig.root)
     this.rig.root.visible = !!m.state || this.buf.length > 0 // a rebuilt rig stays shown once we have heard from them
   }
@@ -172,7 +176,9 @@ export class RemotePlayer {
       this.game.bike.receive({ x: s.yx, z: s.yz, yaw: s.yw ?? 0, v: s.yv ?? 0, steer: s.ys ?? 0 })
       if (this.game.bikeOwner !== 'me' || s.yt === 1) this.game.bikeOwner = 'remote'
     }
+    const restyled = s.rl !== undefined && s.rl !== this.rl; if (s.rl !== undefined) this.rl = s.rl
     if (s.cid && s.cid !== (this.cid ?? defaultChar(this.member.role ?? 'gf'))) { this.cid = s.cid; this.build(); this.applyStatus() } // they changed character: swap the body, keep everything else
+    else if (restyled && s.cid && (s.cid === 'rb' || s.cid === 'rg')) { this.build(); this.applyStatus() } // same Red body, new hair or clothes
     if (s.jc) this.game.hollow.merge(s.jc)
     this.ch = s.ch ?? 0
     this.adv = { am: s.am ?? 0, aq: s.aq ?? 0, hh: s.hh ?? 0, dg: s.dg ?? 0, ac: s.ac ?? 0, rd: s.rd ?? 0 }
@@ -303,6 +309,8 @@ export class Multiplayer {
   remote: RemotePlayer | null = null
   onNote?: (text: string) => void
   onPartner?: (m: Member | null, status: Presence) => void
+  /** the partner chose a body for me (App equips it, so it is saved like my own choice) */
+  onDress?: (id: CharId, from: string) => void
   private sendAcc = 0; private lastKey = ''
 
   private game: Game; readonly net: NetLike
@@ -310,7 +318,7 @@ export class Multiplayer {
   constructor(game: Game, net: NetLike, partner: Member | null) {
     this.game = game; this.net = net
     if (partner) this.remote = new RemotePlayer(game, partner)
-    net.onMsg = (m) => this.onMsg(m)
+    net.onMsg = (m) => { try { this.onMsg(m) } catch (e) { console.error('[soothe] partner message failed', e) } } // one bad message must not break the channel's dispatch
     const ev = game.ctl.ev, orig = this.origHeart = ev.heart // every heart you make, by tap, hug or button, floats up for them too
     ev.heart = (p) => { orig?.(p); this.emit('heart') }
     journalHooks.wrote = () => this.emit('jnote')
@@ -383,6 +391,7 @@ export class Multiplayer {
     else if (n === 'cook') this.game.partnerCook(Math.round(d.x ?? 0))
     else if (n === 'cave') this.game.partnerPassage(Math.round(d.x ?? 0))
     else if (n === 'npc') this.game.crowd.remoteTalk(Math.round(d.x ?? -1), (d.z ?? 0) > 0.5, r.pos)
+    else if (n === 'dress') { const id = CHAR_IDS[Math.round(d.x ?? -1)]; if (id) this.onDress?.(id, this.name) }
     else if (n === 'jnote') { partnerWrote(); this.onNote?.(`${this.name} wrote in your journal.`) }
     else if (n === 'bell') { if (Math.hypot(this.game.ctl.pos.x - r.pos.x, this.game.ctl.pos.z - r.pos.z) < 40) sound.chime('bell') }
     else if (n === 'horn') { const far = Math.hypot(this.game.camera.position.x - r.pos.x, this.game.camera.position.z - r.pos.z); sound.horn(Math.max(0.15, 1 - far / 90)) }
@@ -449,7 +458,7 @@ export class Multiplayer {
     if (this.sendAcc >= every || key !== this.lastKey) {
       this.sendAcc = 0; this.lastKey = key; sent.x = c.pos.x; sent.y = c.pos.y; sent.z = c.pos.z; sent.yaw = c.yaw
       const w = toWire(c.pos.x, c.pos.z)
-      this.net.send({ t: 's', s: { tm: Math.round(performance.now()) % 1e7, x: w.x, y: c.pos.y, z: w.z, yaw: Math.atan2(Math.sin(c.yaw), Math.cos(c.yaw)), sp: c.speed, run: c.run, po: c.posture, em: c.emote?.n ?? null, ed: c.emote?.d ?? 0, ei: c.emoteSeq, br: c.breathing ? 1 : 0, sg, sa: sg ? c.swing!.angle : 0, sv: sg ? c.swing!.vel : 0, bt, bp: b.p, bv: b.v, bd: b.dir, bl: b.lat, fl: c.flying || this.game.tether.hopping ? 1 : 0, ch: this.game.tether.on ? 1 : 0, ...(this.game.charId ? { cid: this.game.charId } : {}), ...this.carFields(ct, car), ...this.bikeFields(yt), ...this.game.fleet.payload(vme), ...(this.game.hollow.mask ? { jc: this.game.hollow.mask } : {}), ...this.game.adventure?.payload(), ...this.skyFields(), ...this.game.horror.payload(), ...pup, ...kid, ...boo, ...this.realmFields(w.rg), ...this.game.hunt.payload() } })
+      this.net.send({ t: 's', s: { tm: Math.round(performance.now()) % 1e7, x: w.x, y: c.pos.y, z: w.z, yaw: Math.atan2(Math.sin(c.yaw), Math.cos(c.yaw)), sp: c.speed, run: c.run, po: c.posture, em: c.emote?.n ?? null, ed: c.emote?.d ?? 0, ei: c.emoteSeq, br: c.breathing ? 1 : 0, sg, sa: sg ? c.swing!.angle : 0, sv: sg ? c.swing!.vel : 0, bt, bp: b.p, bv: b.v, bd: b.dir, bl: b.lat, fl: c.flying || this.game.tether.hopping ? 1 : 0, ch: this.game.tether.on ? 1 : 0, ...(this.game.charId ? { cid: this.game.charId } : {}), ...(this.game.redCode != null ? { rl: this.game.redCode } : {}), ...this.carFields(ct, car), ...this.bikeFields(yt), ...this.game.fleet.payload(vme), ...(this.game.hollow.mask ? { jc: this.game.hollow.mask } : {}), ...this.game.adventure?.payload(), ...this.skyFields(), ...this.game.horror.payload(), ...pup, ...kid, ...boo, ...this.realmFields(w.rg), ...this.game.hunt.payload() } })
     }
   }
 
@@ -471,6 +480,8 @@ export class Multiplayer {
   /* ---- couple actions ---- */
   private partnerPos() { const r = this.remote; return r ? r.pos : null }
   wave() { this.game.ctl.wave(); this.emit('wave') }
+  /** choose a body for the partner: their screen equips it and their next state message shows it here */
+  dress(id: CharId) { this.emit('dress', { x: CHAR_IDS.indexOf(id) }) }
   dance() { this.game.ctl.dance() }
   /** walk up and slow dance together; their screen turns them toward you and joins in when they are close */
   slowDance() {

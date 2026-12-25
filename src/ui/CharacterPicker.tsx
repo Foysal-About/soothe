@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { CHARACTERS, charCard, type CharId } from '../character/proc/registry'
 import { CharPreview } from '../three/charPreview'
+import { RedStyle } from './RedStyle'
+import { isRed } from '../character/real/looks'
 
 /** The character screen: a live 3D stage (drag to turn, wheel to zoom), four characters to pick from, and one Equip button. */
-export function CharacterPicker({ current, onEquip, onClose }: { current: CharId; onEquip: (id: CharId) => void; onClose: () => void }) {
+/** `forName`: choosing for the partner (their body changes on both screens) instead of for yourself */
+export function CharacterPicker({ current, onEquip, onClose, forName }: { current: CharId; onEquip: (id: CharId) => void; onClose: () => void; forName?: string }) {
   const canvas = useRef<HTMLCanvasElement>(null), stage = useRef<CharPreview | null>(null)
   const [sel, setSel] = useState<CharId>(current)
   const [thumbs, setThumbs] = useState<Partial<Record<CharId, string>>>({})
@@ -37,7 +40,7 @@ export function CharacterPicker({ current, onEquip, onClose }: { current: CharId
 
   const card = charCard(sel), equipped = sel === current
   return (
-    <div className="cp fixed inset-0 z-[60] overflow-hidden" role="dialog" aria-modal="true" aria-label="Choose your character">
+    <div className="cp fixed inset-0 z-[60] overflow-hidden" role="dialog" aria-modal="true" aria-label={forName ? `Choose a character for ${forName}` : 'Choose your character'}>
       <div className="cp-bg" aria-hidden />
       <div className="relative mx-auto grid h-full max-w-6xl grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] gap-4 p-4 max-[760px]:grid-cols-1 max-[760px]:grid-rows-[minmax(0,1fr)_auto] sm:p-6 [@media(max-height:500px)]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] [@media(max-height:500px)]:grid-rows-1 [@media(max-height:500px)]:p-2">
         <div className="relative min-h-0 overflow-hidden rounded-[28px] cp-stage">
@@ -51,7 +54,7 @@ export function CharacterPicker({ current, onEquip, onClose }: { current: CharId
         <div className="flex min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-[.18em] text-moss/55">Your character</p>
+              <p className="text-xs font-semibold uppercase tracking-[.18em] text-moss/55">{forName ? `For ${forName}` : 'Your character'}</p>
               <h2 className="font-serif text-3xl font-semibold text-moss max-[560px]:text-2xl">{card.name}</h2>
               <p className="mt-0.5 max-w-[34ch] text-sm text-moss/70">{card.blurb}</p>
             </div>
@@ -63,16 +66,17 @@ export function CharacterPicker({ current, onEquip, onClose }: { current: CharId
                 <button role="option" aria-selected={sel === c.id} onClick={() => setSel(c.id)} className="cp-card" data-on={sel === c.id}>
                   <span className="cp-thumb" style={{ background: `linear-gradient(160deg, ${c.swatch[0]}33, ${c.swatch[1]}55)` }}>
                     {thumbs[c.id] ? <img src={thumbs[c.id]} alt="" draggable={false} /> : <span className="font-serif text-3xl text-moss/40">{c.name[0]}</span>}
-                    {c.id === current && <span className="cp-badge">Equipped</span>}
+                    {c.id === current && <span className="cp-badge">{forName ? 'Wearing' : 'Equipped'}</span>}
                   </span>
                   <span className="mt-1 block text-sm font-bold leading-tight text-moss">{c.name}</span>
-                  <span className="block text-[11px] font-semibold uppercase tracking-wider text-moss/50">{c.kind === 'proc' ? 'New' : 'Original'}</span>
+                  <span className="block text-[11px] font-semibold uppercase tracking-wider text-moss/50">{c.kind === 'real' ? 'Realistic' : c.kind === 'proc' ? 'New' : 'Original'}</span>
                 </button>
               </li>
             ))}
           </ul>
-          <button className="cta mt-auto w-full !text-lg" disabled={equipped || busy} onClick={() => onEquip(sel)}>{equipped ? '✓ Equipped' : busy ? 'One moment…' : `Equip ${card.name}`}</button>
-          <p className="text-center text-xs text-moss/55">You keep your place, your progress and your partner. Your partner sees the change at once.</p>
+          {isRed(sel) && !forName && <RedStyle key={sel} id={sel} onChange={() => { void stage.current?.show(sel, true); if (sel === current) onEquip(sel) }} />}
+          <button className="cta mt-auto w-full !text-lg" disabled={equipped || busy} onClick={() => onEquip(sel)}>{equipped ? (forName ? `✓ ${forName} wears ${card.name}` : '✓ Equipped') : busy ? 'One moment…' : forName ? `Give ${forName} ${card.name}` : `Equip ${card.name}`}</button>
+          <p className="text-center text-xs text-moss/55">{forName ? `${forName} keeps their place and progress, and can always change back.` : 'You keep your place, your progress and your partner. Your partner sees the change at once.'}</p>
         </div>
       </div>
     </div>

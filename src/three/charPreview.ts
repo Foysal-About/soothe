@@ -4,6 +4,19 @@ import { defaultLook } from '../character/rig'
 import { applyEmote, clone, POSTURES, type Pose } from '../character/pose'
 import { charCard, makeCharacter, type CharId } from '../character/proc/registry'
 import { assets, loadAssets } from './models'
+import { encodeLook, isRed, savedLook } from '../character/real/looks'
+
+const thumbs = new Map<string, string>()
+/**
+ * One renderer for every portrait. Each new WebGLRenderer is a new WebGL context, and browsers keep only about 16: past that
+ * they drop the oldest, which is the game's own canvas (a dropped context never comes back, so the world went dark for good
+ * after the picker had been opened a few times).
+ */
+let thumbR: THREE.WebGLRenderer | null = null
+const thumbRenderer = () => {
+  if (!thumbR) { thumbR = new THREE.WebGLRenderer({ canvas: document.createElement('canvas'), antialias: true, alpha: true, preserveDrawingBuffer: true }); thumbR.outputColorSpace = THREE.SRGBColorSpace; thumbR.toneMapping = THREE.ACESFilmicToneMapping }
+  return thumbR
+}
 import { makeRig } from './skinned'
 
 /** an idle frame for a rig that is standing in place; `emote` (name, seconds in, duration) layers a gesture on top */
@@ -60,8 +73,8 @@ export class CharPreview {
   }
 
   /** show a character: the procedural ones appear at once; the GLB ones fetch their models first (once) */
-  async show(id: CharId) {
-    if (this.cur?.id === id) return
+  async show(id: CharId, force = false) {
+    if (this.cur?.id === id && !force) return
     const my = ++this.token
     if (charCard(id).kind === 'glb' && !assets) { this.onLoading?.(true); try { await loadAssets() } catch { this.onLoading?.(false); return } this.onLoading?.(false) }
     if (my !== this.token || this.disposed) return
@@ -78,13 +91,15 @@ export class CharPreview {
   /** a small portrait of a procedural character (or one whose models are already loaded) as an image URL */
   static thumb(id: CharId, size = 220): string | null {
     if (charCard(id).kind === 'glb' && !assets) return null
-    const c = document.createElement('canvas'); c.width = size; c.height = Math.round(size * 1.15)
-    const r = new THREE.WebGLRenderer({ canvas: c, antialias: true, alpha: true, preserveDrawingBuffer: true }); r.setSize(c.width, c.height, false); r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping
+    const key = `${id}:${isRed(id) ? encodeLook(savedLook(id)) : ''}:${size}`, hit = thumbs.get(key)
+    if (hit) return hit // portraits are kept (per look for a Red body, which takes a moment to build)
+    const r = thumbRenderer(), c = r.domElement; r.setPixelRatio(1); r.setSize(size, Math.round(size * 1.15), false)
     const sc = new THREE.Scene(); sc.add(new THREE.HemisphereLight('#fff4e4', '#b8c8a6', 1.3)); const k = new THREE.DirectionalLight('#fff0d8', 2.4); k.position.set(2, 3, 3.5); sc.add(k)
     const rig = makeCharacter(id, defaultLook(charCard(id).role), makeRig); rig.apply(idleFrame(0.3, 0.016, null)); rig.apply(idleFrame(0.3, 0.016, null)); rig.root.rotation.y = 0.35; sc.add(rig.root)
     const cam = new THREE.PerspectiveCamera(24, c.width / c.height, 0.1, 30), h = rig.height; cam.position.set(0, h * 0.74, 3.6); cam.lookAt(0, h * 0.74, 0)
     r.render(sc, cam); const url = c.toDataURL('image/png')
-    rig.dispose?.(); r.dispose(); return url
+    thumbs.set(key, url)
+    rig.dispose?.(); r.renderLists.dispose(); return url
   }
 
   private loop = () => {
@@ -114,6 +129,6 @@ export class CharPreview {
   dispose() {
     this.disposed = true; cancelAnimationFrame(this.raf)
     this.canvas.removeEventListener('pointerdown', this.down); removeEventListener('pointermove', this.move); removeEventListener('pointerup', this.up); this.canvas.removeEventListener('wheel', this.wheel)
-    this.cur?.rig.dispose?.(); this.out?.rig.dispose?.(); this.renderer.dispose()
+    this.cur?.rig.dispose?.(); this.out?.rig.dispose?.(); this.renderer.dispose(); this.renderer.forceContextLoss() // free the context now, not at GC
   }
 }

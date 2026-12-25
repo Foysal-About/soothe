@@ -4,8 +4,9 @@ import { swimPose } from '../swim'
 import { walkPose } from '../../three/walk'
 import { height } from '../../three/terrain'
 import { MOTION, type CharacterConfig, type Motion } from './config'
+import type { Face } from './face'
 import { makeHair, type Hair } from './hair'
-import { makeMaterials, type Mats } from './materials'
+import { makeMaterials } from './materials'
 import { bareSkin, dress } from './outfit'
 import { buildSkeleton, type Skeleton } from './skeleton'
 
@@ -28,11 +29,13 @@ export class ProceduralHuman implements Rig {
   readonly human = true
   terrain = true
   readonly sk: Skeleton
-  private mats: Mats
+  /** the materials this rig owns (disposed with it; shared textures are not) */
+  protected own: THREE.Material[]
   private hair: Hair
   private pivot: THREE.Group | null = null
   // smoothed state
-  private tuck = 0; private squat = 0; private gripW = 0; private handW = 0; private emoteK = 0; private emoteN = ''
+  private tuck = 0; private squat = 0; private emoteK = 0; private emoteN = ''
+  protected gripW = 0; protected handW = 0
   private lastHand = new THREE.Vector3(); private lastSide: 'l' | 'r' = 'r'
   private look = { yaw: 0, pitch: 0 }; private sac = [0, 0]; private sacT = 1
   private sway = { x: 0, vx: 0, z: 0, vz: 0 }
@@ -52,13 +55,16 @@ export class ProceduralHuman implements Rig {
   private armS = [0, 0]; private armV = [0, 0]; private elS = [0, 0]; private elV = [0, 0] // arm swing and elbow springs (degrees)
   private ikS = new THREE.Vector3(); private ikT = new THREE.Vector3(); private ikP = new THREE.Vector3(); private ikE = new THREE.Vector3(); private ikD = new THREE.Vector3()
 
-  constructor(cfg: CharacterConfig) {
+  /** `kit`: a body built elsewhere on the same joint tree (Red); without it the rounded parts of this folder are used */
+  constructor(cfg: CharacterConfig, kit?: { sk: Skeleton; hair: Hair; own: THREE.Material[] }) {
     this.mo = { ...MOTION, ...cfg.motion }
-    this.mats = makeMaterials(cfg)
-    this.sk = buildSkeleton(cfg, this.mats, bareSkin(cfg))
-    dress(this.sk, cfg, this.mats)
+    if (kit) { this.sk = kit.sk; this.hair = kit.hair; this.own = kit.own } else {
+      const mats = makeMaterials(cfg); this.own = Object.values(mats)
+      this.sk = buildSkeleton(cfg, mats, bareSkin(cfg))
+      dress(this.sk, cfg, mats)
+      this.hair = makeHair(cfg, this.sk.face as Face, mats)
+    }
     this.armRest = [...this.sk.upper, ...this.sk.lower, ...this.sk.hand].map((b) => [b, b.quaternion.clone()] as const)
-    this.hair = makeHair(cfg, this.sk.face, this.mats)
     this.sk.head.add(this.hair.still)
     if (this.hair.sway) {
       const c = this.sk.face.center, py = c.y + 0.03, pz = c.z - 0.02
@@ -336,8 +342,7 @@ export class ProceduralHuman implements Rig {
   }
 
   dispose() {
-    const own = new Set<THREE.Material>(Object.values(this.mats))
-    own.forEach((m) => m.dispose())
+    new Set(this.own).forEach((m) => m.dispose())
     this.root.traverse((o) => { const g = (o as THREE.Mesh).geometry; if (g) g.dispose() }) // textures are shared and stay
   }
 }

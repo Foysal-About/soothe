@@ -15,10 +15,13 @@ export interface Skeleton {
   neck: THREE.Group; head: THREE.Group
   thigh: THREE.Group[]; calf: THREE.Group[]; foot: THREE.Group[]
   upper: THREE.Group[]; lower: THREE.Group[]; hand: THREE.Group[]
-  face: Face
+  face: FaceLike
   dim: { L1: number; L2: number; UA: number; FA: number; ankle: number; torsoLen: number; shoulderY: number; neckLen: number; hipX: number; shoulderX: number; head: number }
   byName: Map<string, THREE.Object3D>
 }
+
+/** what the rig needs from a face: a head group, its size for framing, and the per-frame expression update */
+export interface FaceLike { head: THREE.Group; center: THREE.Vector3; radius: number; update(open: number, arc: number, smile: number, mouth: number, blush: number, gx: number, gy: number, brow: number): void }
 
 export function buildSkeleton(cfg: CharacterConfig, m: Mats, naked: { arms: boolean; legs: boolean }): Skeleton {
   const b = cfg.body, k = b.limb
