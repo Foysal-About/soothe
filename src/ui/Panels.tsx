@@ -44,7 +44,8 @@ const SKIES: [SkyKind, string][] = [['sunrise', 'Sunrise'], ['day', 'Day'], ['su
 const SEASON: [Season, string][] = [['spring', 'Spring'], ['summer', 'Summer'], ['autumn', 'Autumn'], ['winter', 'Winter'], ['auto', 'Calendar']]
 const WEATHER: [Weather, string][] = [['clear', 'Clear'], ['rain', 'Rain'], ['snow', 'Snow'], ['mist', 'Mist'], ['storm', 'Storm']]
 const KEYS: [string, string][] = [
-  ['Walk', 'W A S D or arrow keys'], ['Run', 'Hold Shift'], ['Look around', 'Move the mouse, or drag'], ['Zoom', 'Mouse wheel'],
+  ['Walk', 'W A S D or arrow keys'], ['Slow walk', 'Hold Alt'], ['Brisk walk', 'Caps Lock on'], ['Jog', 'Hold Shift (keep holding to sprint)'],
+  ['Look around', 'Move the mouse, or drag'], ['Zoom', 'Mouse wheel'],
   ['Fly', 'F, then Space up, C down, Shift faster'],
   ['Wave', 'E'], ['Map', 'M'], ['Photo', 'P'], ['Menu', 'Esc'],
 ]

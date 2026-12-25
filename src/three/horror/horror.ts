@@ -315,8 +315,8 @@ export class Horror {
   /** stamina, exhaustion and injury shape the movement intent (before the controller) */
   move<T extends { x: number; y: number; run: boolean; fast?: boolean }>(inp: T, dt: number): T {
     if (!this.on) return inp
-    const c = this.game.ctl, running = c.speed > 3.5 && !c.flying, hand = this.game.adventure.holding
-    if (running) this.stamina = Math.max(0, this.stamina - dt / this.d.sprint * (hand ? 0.55 : 1))
+    const c = this.game.ctl, running = c.speed > 2.8 && !c.flying, hand = this.game.adventure.holding // a jog wears you down, a sprint faster
+    if (running) this.stamina = Math.max(0, this.stamina - dt / this.d.sprint * (hand ? 0.55 : 1) * (c.speed > 4.4 ? 1.6 : 1))
     else this.stamina = Math.min(1, this.stamina + dt / (this.injured > 0 ? 16 : 9) * (c.speed < 0.3 ? 1.5 : 1))
     if (this.stamina <= 0 && !this.exhausted) { this.exhausted = true; this.say('Out of breath…') }
     if (this.exhausted && this.stamina > 0.35) this.exhausted = false

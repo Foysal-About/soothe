@@ -4,6 +4,7 @@ import { HILLS, POND, WORLD, edgeR, height, pondShore, slope, waterDepth, waterL
 import type { Solid } from './vegetation'
 import type { AvatarFrame } from '../character/rig'
 import { gait } from '../character/gait'
+import { SPEED } from '../character/paces'
 import type { Swing } from './swing'
 import type { Boat, Ride } from './boat'
 import type { Car } from './car'
@@ -43,10 +44,24 @@ export const MESSAGES = [
   'You made it to this moment. That counts.',
 ]
 
-export const WALK = 2.15, FAST = 3.1, RUN = 4.3, ACCEL = 9, DECEL = 12 // m/s and m/s²: an easy walk, a brisk walk and a jog that answer the stick at once
-/** a person's body (Rig.human) gets going over a step or two and stops in one or two: a snap to full speed read as mechanical */
-const ACCEL_H = 5, DECEL_H = 7
-const RUN_AFTER = 0.9 // seconds Shift is held on the keyboard before the brisk walk turns into a run
+/** m/s for a full-size body: a slow stroll, a normal walk, a brisk walk, a jog and a sprint (a small body scales them, `paceK`) */
+export const SLOW = SPEED.slow, WALK = SPEED.walk, FAST = SPEED.brisk, JOG = SPEED.jog, SPRINT = SPEED.sprint
+/** Momo's quick little legs answer the stick at once */
+export const ACCEL = 9, DECEL = 12
+/** a person's body gets going over a step or two (walk in 0.3 s, a sprint in about 1.2) and stops in a step: a snap to full
+ *  speed read as mechanical, and a stop much quicker than a step leaves the legs no time to finish it */
+const ACCEL_H = 4.8, DECEL_H = 5
+const SPRINT_AFTER = 1.1 // seconds Shift is held on the keyboard before the jog opens into a sprint
+/** the stick's push (0..1) to speed: a short flat stretch at each pace, so a thumb can hold a slow walk, a walk, a brisk walk or a
+ *  jog without wobbling between them; the last few percent of the push is the sprint */
+const STICK: [number, number][] = [[0.12, 0.5], [0.24, SLOW], [0.32, SLOW], [0.42, WALK], [0.52, WALK], [0.6, FAST], [0.72, FAST], [0.8, JOG], [0.92, JOG], [0.98, SPRINT]]
+export function stickSpeed(m: number) {
+  if (m <= STICK[0][0]) return 0
+  for (let i = 1; i < STICK.length; i++) if (m <= STICK[i][0]) { const [a, va] = STICK[i - 1], [b, vb] = STICK[i]; return va + ((vb - va) * (m - a)) / (b - a) }
+  return SPRINT
+}
+/** the pace value the gaits and step sounds use: 0 a walk, 0.5 a brisk walk, 1 a run */
+const paceOf = (v: number) => v <= WALK ? 0 : v <= FAST ? (0.5 * (v - WALK)) / (FAST - WALK) : Math.min(1, 0.5 + (0.5 * (v - FAST)) / (JOG - FAST))
 // jumping: take-off speed and gravity give about 0.6 s in the air and 2.5 m across at a run
 const JUMP_V = 5.2, GRAVITY = 16, AIR_ACC = 3
 const smooth = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
@@ -54,8 +69,10 @@ const rnd = (a: number, b: number) => a + Math.random() * (b - a)
 const ease = (t: number) => t * t * (3 - 2 * t)
 const angDiff = (a: number, b: number) => Math.atan2(Math.sin(b - a), Math.cos(b - a))
 
-/** movement intent: run = Shift or a full stick push, fast = a firm stick push, kb = it comes from the keyboard */
-export interface Input { x: number; y: number; run: boolean; fast?: boolean; kb?: boolean; lift?: number }
+/** movement intent: run = may run (Shift, a near-full stick push; a held Shift or a full push sprints), fast = a brisk walk (a firm
+ *  push, Caps Lock), slow = a slow walk (Alt), kb = it comes from the keyboard. Without `run` the stick is capped at a brisk walk,
+ *  without `run` or `fast` at a walk (Nightfall's exhaustion, hand in hand, pulling someone along) */
+export interface Input { x: number; y: number; run: boolean; fast?: boolean; slow?: boolean; kb?: boolean; lift?: number }
 
 // flight: cruise speed, how fast it speeds up / slows, climb rate, and the lowest and highest the body may fly
 const FLY = 9, FLY_FAST = 36, FLY_ACC = 5, FLY_DEC = 3.5, CLIMB = 5, MIN_ALT = 0.8, MAX_ALT = 70, TREE_TOP = 14
@@ -87,6 +104,8 @@ export class Controller {
   breathAmt = 0; breathing = false; breathPhase: string | null = null
   quiet = false
   legLen = 0.472 // metres; set from the rig so strides match the ground speed
+  /** speeds scale with the square root of leg length (the same Froude number, so a small body looks as unhurried): Momo ~0.72 */
+  get paceK() { return Math.min(1, Math.max(0.6, Math.sqrt(this.legLen / 0.9))) }
   human = false // the rig walks like a person (Rig.human): same gait rule as the body, or the feet slide
   emoteSeq = 0
   moving = false; manual = false; inWater = false
@@ -495,7 +514,7 @@ export class Controller {
       else if (c.k === 'walk') {
         const dx = c.x - this.pos.x, dz = c.z - this.pos.z, dist = Math.hypot(dx, dz)
         if (dist < (c.r ?? 0.3) || this.stuck > 1.2) { this.cur = null; this.stuck = 0 }
-        else { wantSpeed = WALK * 1.06 * Math.min(1, 0.35 + dist / 2.5); faceDir = Math.atan2(dx, dz); this.speedDir = faceDir }
+        else { wantSpeed = WALK * this.paceK * 1.06 * Math.min(1, 0.35 + dist / 2.5); faceDir = Math.atan2(dx, dz); this.speedDir = faceDir }
       } else if (c.k === 'breath') {
         const T = 12, cyc = Math.floor(this.tt / T), q = this.tt % T, ph = q < 4 ? 'in' : q < 6 ? 'hold' : 'out'
         if (ph !== this.breathPhase) { this.breathPhase = ph; this.ev.breath?.(ph, cyc + 1) }
@@ -509,15 +528,18 @@ export class Controller {
       // camera-relative: forward (sin, cos) of the camera yaw times y, plus its right (-cos, sin) times x
       const d = this.move.set(Math.sin(camYaw) * input.y - Math.cos(camYaw) * input.x, 0, Math.cos(camYaw) * input.y + Math.sin(camYaw) * input.x)
       if (d.lengthSq() > 1) d.normalize()
-      // pace: 0 walk, 1 brisk walk, 2 run. Shift on the keyboard starts brisk and becomes a run; the stick picks by how far it is pushed.
+      // pace. Keyboard: a walk; Alt a slow walk, Caps Lock a brisk one; Shift a jog that opens into a sprint once held for a moment.
+      // The stick picks by how far it is pushed (STICK), capped by the flags (see Input).
       this.shiftT = input.run && input.kb && mag > 0.2 ? this.shiftT + dt : 0
-      const tier = input.run ? (input.kb && this.shiftT < RUN_AFTER ? 1 : 2) : input.fast ? 1 : 0
-      // the stick ramps through every speed (walk up to 0.62, brisk to 0.93, run beyond), with no gap and no step
-      wantSpeed = tier === 2 ? RUN * Math.min(1, mag) : tier === 1 ? (input.kb ? FAST : WALK + (FAST - WALK) * smooth(0.62, 0.93, mag)) : WALK * Math.min(1, mag / 0.62)
+      let v: number
+      if (input.kb) v = input.run ? (this.shiftT >= SPRINT_AFTER ? SPRINT : JOG) : input.slow ? SLOW : input.fast ? FAST : WALK
+      else { v = stickSpeed(mag); if (!input.run) v = Math.min(v, input.fast ? FAST : WALK) }
+      if (this.legLen < 0.6) v = Math.min(v, JOG) // Momo's little legs top out at a scamper
+      wantSpeed = v * this.paceK
       backpedal = !this.swimming && input.y < -0.4 && Math.abs(input.x) < 0.55
-      if (backpedal) { wantSpeed *= 0.7; faceDir = camYaw; this.speedDir = Math.atan2(d.x, d.z) }
+      if (backpedal) { wantSpeed = Math.min(wantSpeed * 0.7, WALK * 0.8 * this.paceK); faceDir = camYaw; this.speedDir = Math.atan2(d.x, d.z) } // a walk played backwards: never a backwards jog
       else { faceDir = Math.atan2(d.x, d.z); this.speedDir = faceDir }
-      this.runT = tier / 2
+      this.runT = paceOf(backpedal ? 0 : v)
     } else { this.shiftT = 0; if (!this.manual) this.runT = 0 }
 
     wantSpeed *= waterK
@@ -525,12 +547,18 @@ export class Controller {
     // the velocity vector itself accelerates, so the heading can never jump: a turn bends the path instead of sliding sideways
     if (wantSpeed > 0 && !backpedal && !this.air) { // the body pivots toward the new heading before it picks up speed
       const off = Math.abs(angDiff(this.yaw, Math.atan2(Math.sin(this.speedDir), Math.cos(this.speedDir))))
-      wantSpeed *= 1 - 0.7 * smooth(0.7, 2.5, off) * (this.speed < RUN * 0.8 ? 1 : 0.5)
+      wantSpeed *= 1 - 0.7 * smooth(0.7, 2.5, off) * (this.speed < JOG * 0.8 ? 1 : 0.5)
+    }
+    if (wantSpeed > 0 && !this.air && !this.swimming) { // steep ground ahead slows a climb (and a little the way down)
+      const ax = this.pos.x + Math.sin(this.speedDir) * 0.6, az = this.pos.z + Math.cos(this.speedDir) * 0.6, g = (height(ax, az) - this.pos.y) / 0.6
+      wantSpeed *= 1 - 0.35 * smooth(0.12, 0.7, g) - 0.12 * smooth(0.25, 0.8, -g)
     }
     const dvx = Math.sin(this.speedDir) * wantSpeed, dvz = Math.cos(this.speedDir) * wantSpeed
     let ex = dvx - this.vx, ez = dvz - this.vz
     const slip = !this.air && this.ice?.(this.pos.x, this.pos.z) ? (wantSpeed > 0 ? 0.28 : 0.08) : 1 // skating: a push builds speed slowly and it carries
-    const el = Math.hypot(ex, ez), lim = (this.air ? AIR_ACC : wantSpeed > this.speed ? (this.human ? ACCEL_H : ACCEL) : this.human ? DECEL_H : DECEL) * dt * slip
+    const person = this.legLen >= 0.6 // the couple's bodies (clip or procedural) move like people; Momo darts
+    const acc = this.air ? AIR_ACC : wantSpeed > this.speed ? (person ? ACCEL_H * (this.speed > JOG * this.paceK ? 0.6 : 1) : ACCEL) : person ? DECEL_H : DECEL // the last push to a sprint builds slower
+    const el = Math.hypot(ex, ez), lim = acc * dt * slip
     if (el > lim && el > 1e-9) { ex *= lim / el; ez *= lim / el }
     this.vx += ex; this.vz += ez
     this.speed = Math.hypot(this.vx, this.vz)
@@ -540,8 +568,10 @@ export class Controller {
 
     if (faceDir !== null && this.posture === 'stand') this.faceYaw = faceDir
     {
-      const d = angDiff(this.yaw, this.faceYaw), want = d * (1 - Math.exp(-dt * (this.swimming ? 4.5 : this.speed > 0.1 ? 9 : 6)))
-      const maxStep = (this.speed > 0.1 ? 520 : 400) * Math.PI / 180 * dt // never snap, whatever the input does
+      // a body turns quickly at a walk and in wide arcs at a sprint; standing, it steps round at a person's pace (feet planted, skinned.ts)
+      const sk = smooth(JOG, SPRINT, this.speed / this.paceK)
+      const d = angDiff(this.yaw, this.faceYaw), want = d * (1 - Math.exp(-dt * (this.swimming ? 4.5 : this.speed > 0.1 ? 9 - 4 * sk : 6)))
+      const maxStep = (this.speed > 0.1 ? 520 - 250 * sk : 280) * Math.PI / 180 * dt // never snap, whatever the input does
       this.yaw += Math.max(-maxStep, Math.min(maxStep, want))
     }
 

@@ -13,6 +13,7 @@ import { defaultLook } from './character/rig'
 import { CharacterPicker } from './ui/CharacterPicker'
 import { charCard, defaultChar, isCharId, saveChar, savedChar, type CharId } from './character/proc/registry'
 import { loadAssets } from './three/models'
+import { LoadBar } from './ui/LoadBar'
 import { Multiplayer } from './three/multiplayer'
 import { Net, api, configured, dummy, hasSession, oauthError, onSignedOut, rememberChar, signOut } from './net/client'
 import type { Me, Presence } from './net/state'
@@ -468,7 +469,7 @@ export default function App() {
       {locked && <div className="reticle" aria-hidden="true"><i /></div>}
       {ui && (
         <div className="pointer-events-none absolute right-5 top-[15.6rem] hidden [@media(max-height:500px)]:!hidden sm:block">
-          <Hint fade t={locked ? 'WASD move · Shift run · Esc free mouse' : 'Click to look · WASD move · M map · P photo'} />
+          <Hint fade t={locked ? 'WASD move · Shift jog, hold to sprint · Esc free mouse' : 'Click to look · WASD move · M map · P photo'} />
         </div>
       )}
       {quiet && <div className="pointer-events-none absolute inset-x-0 bottom-5 flex justify-center"><Hint fade t="Tap anywhere to come back" /></div>}
@@ -480,6 +481,7 @@ export default function App() {
       {nfStart && game.current && <NightfallStart game={game.current} onClose={() => { setNfStart(false); game.current?.input.hold(false) }} />}
       {flash && <div className="pointer-events-none absolute inset-0 z-50 bg-white/80 transition-opacity duration-300" />}
       <RotateCard />
+      <LoadBar />
       <div className={`absolute right-3 z-30 flex gap-2 transition-opacity sm:right-5 ${shot ? 'pointer-events-none opacity-0' : ''} ${ui ? 'top-[9.4rem] sm:top-[12.6rem] [@media(max-height:500px)]:top-2 [@media(max-height:500px)]:right-[7.4rem]' : 'top-3 sm:top-4'}`} style={{ marginTop: 'env(safe-area-inset-top)' }}>
         <button aria-label={muted ? 'Turn sound on' : 'Turn sound off'} aria-pressed={!muted} title={muted ? 'Sound off' : 'Sound on'} className="chip ico" onClick={() => sound.toggle()}><Icon n={muted ? 'mute' : 'sound'} /></button>
         {started && <button aria-label="Take a photo" title="Photo (P)" className="chip ico" onClick={() => void photo()}><Icon n="photo" /></button>}

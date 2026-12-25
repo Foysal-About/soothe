@@ -4,6 +4,7 @@ import type { AvatarFrame, Look, Rig, Role } from '../character/rig'
 import { assets, loadAssets } from './models'
 import { Secondary } from '../character/secondary'
 import { makeFeminineJog, makeFeminineWalk } from '../character/feminineWalk'
+import { PACE_FIT, PACE_FIT_FEM, buildPaces, paceWeights, type PaceSet } from '../character/paces'
 
 // A skinned human driven by real animation clips. Code only decides *which* clip, how fast (from the real ground
 // speed, so feet stay planted), and how they blend. Clothes are shells cut from the body mesh, skinned to the same bones.
@@ -12,11 +13,14 @@ const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v))
 const UP = new THREE.Vector3(0, 1, 0)
 const sstep = (e0: number, e1: number, x: number) => { const t = clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t) }
 const damp = (a: number, b: number, k: number, dt: number) => a + (b - a) * (1 - Math.exp(-k * dt))
+const frac = (x: number) => ((x % 1) + 1) % 1
 
-// metres travelled per clip cycle (measured from the root-motion version of each clip)
-const STRIDE = { walk: 1.23, jog: 5.5, sprint: 5.5, swim: 2.9, crouch: 1.5 }
-// the clips apply() blends; anims.glb keeps the rest of the library for later use
-const USED_CLIPS = new Set(['Idle_Loop', 'Walk_Loop', 'Walk_Feminine', 'Jog_Fwd_Loop', 'Jog_Feminine', 'Sprint_Loop', 'Sitting_Idle_Loop', 'Crouch_Idle_Loop', 'Crouch_Fwd_Loop', 'Swim_Idle_Loop', 'Swim_Fwd_Loop', 'Jump_Start', 'Jump_Loop', 'Jump_Land'])
+// metres travelled per clip cycle (swim and crouch-walk; the five walking and running paces measure their own, paces.ts)
+const STRIDE = { swim: 2.9, crouch: 1.5 }
+// the library clips apply() blends besides the five paces (Pace_*, built at load from Walk_Loop, Jog_Fwd_Loop, Sprint_Loop)
+const USED_CLIPS = new Set(['Idle_Loop', 'Sitting_Idle_Loop', 'Crouch_Idle_Loop', 'Crouch_Fwd_Loop', 'Swim_Idle_Loop', 'Swim_Fwd_Loop', 'Jump_Start', 'Jump_Loop', 'Jump_Land'])
+/** pace clips per body (role and styled or not): built once, shared by every copy of that body (the partner's too) */
+const paceCache = new Map<string, PaceSet>()
 const HAIR: Record<string, string> = {
   short: 'Hair_Buzzed', quiff: 'Hair_SimpleParted', curly: 'Hair_SimpleParted', messy: 'Hair_Buzzed',
   long: 'Hair_Long', ponytail: 'Hair_Long', bob: 'Hair_BuzzedFemale', bun: 'Hair_Buns',
@@ -54,11 +58,11 @@ export class SkinnedHuman implements Rig {
   private tmpQ3 = new THREE.Quaternion(); private tmpQ4 = new THREE.Quaternion(); private tmpQ5 = new THREE.Quaternion(); private tmpV3 = new THREE.Vector3(); private tmpE = new THREE.Euler()
   private pelvisSit = 0.5
   private prevYaw = 0; private turnRate = 0; private grade = 0
-  private pelAvg = -1
   private swT = 0; private crT = 0 // swim and crouch-walk clip time, advanced by their own rate
   private styled = false                      // gf.glb: finished outfit, hair and skirt/hair spring bones (no procedural clothes)
-  private walkName = 'Walk_Loop'; private walkStride = STRIDE.walk
-  private jogName = 'Jog_Fwd_Loop'; private jogStride = STRIDE.jog; private blendLo = 3.3; private blendHi = 3.9 // the brisk walk (3.1 m/s) stays a walk; the run (4.3) is all jog
+  private paces!: PaceSet; private pw = [0, 0, 0, 0, 0]
+  private settled = true                      // after a stop the legs have reached the passing phase (the idle may take over)
+  private ankleH = 0.08; private ballH = 0.03 // ankle and ball-of-foot height above the floor in the idle stance (measured at build)
   private second: Secondary | null = null
   private eyes: THREE.Bone[] = []; private eyeSac = [0, 0]; private eyeNext = 1
   private owned: THREE.BufferGeometry[] = []  // geometry made for this body (clothes, rebound hair); the rest is shared with the cached model
@@ -87,7 +91,7 @@ export class SkinnedHuman implements Rig {
     this.bones.forEach((b, n) => this.rest.set(n, b.quaternion.clone()))
 
     let body: THREE.SkinnedMesh | null = null
-    if (this.styled) this.setupStyled(A)
+    if (this.styled) this.setupStyled()
     this.model.traverse((o) => {
       const m = o as THREE.SkinnedMesh
       if (!this.styled && m.isSkinnedMesh && /superhero/i.test(m.name)) body = m
@@ -99,10 +103,20 @@ export class SkinnedHuman implements Rig {
     }
     if (!this.styled) this.addHair()
     this.mixer = new THREE.AnimationMixer(this.model)
-    const clips = { ...A.clips }; if (this.styled && this.femClip) clips.Walk_Feminine = this.femClip
-    if (this.styled && this.femJog) clips.Jog_Feminine = this.femJog
+    const key = `${this.role}:${this.styled ? 1 : 0}`
+    let ps = paceCache.get(key)
+    if (!ps) {
+      const fem = this.styled && this.role === 'gf', rest = cloneSkinned(this.model) // built on the rest pose, before any clip has played
+      let walk = A.clips.Walk_Loop, jog = A.clips.Jog_Fwd_Loop
+      if (fem && A.clips.Walk_Formal_Loop) { try { walk = makeFeminineWalk(cloneSkinned(this.model), A.clips.Walk_Formal_Loop).clip } catch (e) { console.warn('feminine walk failed', e) } }
+      if (fem) { try { jog = makeFeminineJog(cloneSkinned(this.model), A.clips.Jog_Fwd_Loop).clip } catch (e) { console.warn('feminine jog failed', e) } }
+      ps = buildPaces(rest, A.clips.Idle_Loop, walk, jog, A.clips.Sprint_Loop, fem ? PACE_FIT_FEM : PACE_FIT); paceCache.set(key, ps)
+    }
+    this.paces = ps
+    const clips: Record<string, THREE.AnimationClip> = {}
+    for (const n of USED_CLIPS) if (A.clips[n]) clips[n] = A.clips[n] // the library has 43 clips; an action per clip would be evaluated every frame
+    for (const p of ps.paces) clips[p.name] = p.clip
     for (const [n, clip] of Object.entries(clips)) {
-      if (!USED_CLIPS.has(n)) continue // the library has 43 clips; an action per clip would be evaluated every frame
       const a = this.mixer.clipAction(clip); a.play(); a.paused = false; a.setEffectiveWeight(0); a.setEffectiveTimeScale(0); this.acts.set(n, a)
     }
     // pelvis height in the seated pose decides where the rig sits on a plank (see Controller.legLen)
@@ -110,23 +124,18 @@ export class SkinnedHuman implements Rig {
     this.model.updateMatrixWorld(true)
     const pe = this.bones.get('pelvis')!; this.pelvisSit = pe.getWorldPosition(new THREE.Vector3()).y
     this.acts.get('Sitting_Idle_Loop')!.setEffectiveWeight(0)
+    // the ankle's height when the foot is flat in the idle stance: lower than this (plus a little) means a foot is down (foot lock)
+    const idle = this.acts.get('Idle_Loop')!; idle.setEffectiveWeight(1); idle.time = 0; this.mixer.update(0); this.model.updateMatrixWorld(true)
+    this.ankleH = Math.min(this.bones.get('foot_l')!.getWorldPosition(new THREE.Vector3()).y, this.bones.get('foot_r')!.getWorldPosition(new THREE.Vector3()).y)
+    this.ballH = Math.min(this.bones.get('ball_l')!.getWorldPosition(new THREE.Vector3()).y, this.bones.get('ball_r')!.getWorldPosition(new THREE.Vector3()).y)
+    idle.setEffectiveWeight(0)
     this.root.add(this.model) // only now: measured while parented to an already placed root, the seat height would include the terrain
     this.legLen = this.pelvisSit * 2 * this.scale
     this.ready = true
   }
 
-  private femClip: THREE.AnimationClip | null = null; private femJog: THREE.AnimationClip | null = null
-  /** gf.glb / bf.glb: finished outfit; gf gets the feminine walk + jog, hair/skirt springs; both get eye bones */
-  private setupStyled(A: NonNullable<typeof assets>) {
-    const src = A.clips.Walk_Formal_Loop
-    const fem = this.role === 'gf'                     // the feminine walk and jog restyles are for her; he keeps the stock clips
-    if (fem && src) {
-      try { const f = makeFeminineWalk(cloneSkinned(this.model), src); this.femClip = f.clip; this.walkName = 'Walk_Feminine'; this.walkStride = f.stride } catch (e) { console.warn('feminine walk failed', e) }
-    }
-    const jog = A.clips.Jog_Fwd_Loop
-    if (fem && jog) {
-      try { const j = makeFeminineJog(cloneSkinned(this.model), jog); this.femJog = j.clip; this.jogName = 'Jog_Feminine'; this.jogStride = j.stride } catch (e) { console.warn('feminine jog failed', e) }
-    }
+  /** gf.glb / bf.glb: finished outfit; gf gets hair/skirt springs (and the feminine paces, see build); both get eye bones */
+  private setupStyled() {
     this.eyes = ['eye_l', 'eye_r'].map((n) => this.bones.get(n)).filter(Boolean) as THREE.Bone[]
     this.second = new Secondary(this.model, this.root)
   }
@@ -248,6 +257,7 @@ export class SkinnedHuman implements Rig {
     const dt = Math.min(f.dt ?? 1 / 60, 0.05); this.clock += dt
     const post = f.post ?? 'stand', s = Math.max(0, f.speed), rev = f.rev ? -1 : 1
     const swim = f.swim, moving = s > 0.08
+    this.speedNow = s
     // how fast the body turns, from its heading: turning on the spot steps round instead of sliding the planted feet
     const yawNow = this.root.rotation.y, yr = Math.atan2(Math.sin(yawNow - this.prevYaw), Math.cos(yawNow - this.prevYaw)) / dt; this.prevYaw = yawNow
     this.turnRate = damp(this.turnRate, Math.min(8, Math.abs(yr)), 10, dt)
@@ -261,24 +271,33 @@ export class SkinnedHuman implements Rig {
     this.tJump = damp(this.tJump, j ? 1 : 0, j ? 18 : 10, dt)
     const land = (1 - swim) * (1 - seated) * (1 - this.tLie) * (1 - this.tCrouch) * (1 - this.tJump) * (1 - hang)
 
-    // --- locomotion: stride-matched cycle shared by walk / jog / sprint so blends stay foot-to-foot
+    // --- locomotion: five paces (paces.ts) on one shared cycle, each clip shifted so the left foot's stance lines up, so any
+    // blend stays foot-to-foot; the cadence is the ground speed over the blended stride, so a planted foot moves with the ground
+    const P = this.paces.paces, pw = paceWeights(s, this.pw)
     const pivot = land * (1 - sstep(0.3, 0.9, s)) * sstep(0.9, 2.4, this.turnRate)
-    const bLo = this.blendLo, bHi = this.blendHi, wWalk = Math.max(sstep(0.06, 0.5, s), pivot * 0.65) * (1 - sstep(bLo, bHi, s)), stW = this.walkStride
-    const wJog = sstep(bLo, bHi, s) * (1 - sstep(5.2, 6.6, s))
-    const wSpr = sstep(5.2, 6.6, s)
-    // one cadence for the blend: ground speed over the weighted stride, so the planted foot moves with the ground (averaging per-clip rates slid the feet)
-    const sum = Math.max(1e-3, wWalk + wJog + wSpr), stride = (wWalk * stW + wJog * this.jogStride + wSpr * STRIDE.sprint) / sum
-    const rate = clamp(s / Math.max(0.3, stride), 0.3, 2.7)
-    if (moving) this.cycle = (this.cycle + rev * rate * dt + 1) % 1
-    else if (pivot > 0.05) this.cycle = (this.cycle + clamp(0.75 + this.turnRate * 0.12, 0.75, 1.3) * dt) % 1 // short steps round on the spot
-    if (moving && land * (wWalk + wJog + wSpr) > 0.5) { this.stepAcc += rate * dt; this.footfall = Math.floor((this.stepAcc - 0.08) * 2) } // two feet down per cycle
+    let stride = 0; for (let i = 0; i < 5; i++) stride += pw[i] * P[i].stride
+    const rate = clamp(s / Math.max(0.3, stride), 0, 3)
+    const c0 = this.cycle; let hold = 0
+    if (s > 0.4 || pivot > 0.05) this.settled = false
+    if (moving && s > 0.4) this.cycle = frac(this.cycle + rev * rate * dt)
+    else if (pivot > 0.05) this.cycle = frac(this.cycle + clamp(0.75 + this.turnRate * 0.12, 0.75, 1.3) * dt) // short steps round on the spot
+    else if (!this.settled) {
+      // a stop finishes its step: the cycle carries on to the next point where the feet pass, then the idle stance takes over
+      // (fading the clip out mid-stride slid both feet into the idle stance)
+      const r = this.paces.rest, d = Math.min(frac((r - this.cycle) * rev), frac((r + 0.5 - this.cycle) * rev)), adv = Math.max(rate, 0.9) * dt
+      if (d <= adv || land < 0.3) { this.cycle = frac(this.cycle + rev * d); this.settled = true }
+      else { this.cycle = frac(this.cycle + rev * adv); hold = 1 }
+    }
+    const loco = Math.max(sstep(0.06, 0.4, s), hold, pivot * 0.65) // the legs' share against the idle
+    this.stepAcc += Math.abs(frac(this.cycle - c0 + 0.5) - 0.5) // the cycle, unwrapped
+    if (land * loco > 0.5) this.footfall = Math.floor((this.stepAcc - this.paces.strike) * 2) // two feet down per cycle, at the heel strikes
     const idleT = this.clock
     const cl = (n: string) => this.acts.get(n)!.getClip().duration
 
     this.acts.forEach((a) => a.setEffectiveWeight(0))
-    const wI = this.target('Idle_Loop', land * (1 - sstep(0.06, 0.5, s)) * (1 - pivot * 0.6), dt, 8)
-    const wW = this.target(this.walkName, land * wWalk, dt, 12), wJ = this.target(this.jogName, land * wJog, dt, 12), wS = this.target('Sprint_Loop', land * wSpr, dt, 12)
-    this.setClip('Idle_Loop', wI, idleT); this.setClip(this.walkName, wW, this.cycle * cl(this.walkName)); this.setClip(this.jogName, wJ, this.cycle * cl(this.jogName)); this.setClip('Sprint_Loop', wS, this.cycle * cl('Sprint_Loop'))
+    const wI = this.target('Idle_Loop', land * (1 - loco), dt, 8)
+    this.setClip('Idle_Loop', wI, idleT)
+    for (let i = 0; i < 5; i++) { const p = P[i]; this.setClip(p.name, this.target(p.name, land * loco * pw[i], dt, 12), frac(this.cycle + p.off) * cl(p.name)) }
 
     // --- other states
     const sitW = this.target('Sitting_Idle_Loop', seated, dt, 7)
@@ -299,14 +318,6 @@ export class SkinnedHuman implements Rig {
     let total = 0; this.acts.forEach((a) => { total += a.getEffectiveWeight() })
     if (total > 1e-3 && total < 1) this.acts.forEach((a) => { const w = a.getEffectiveWeight(); if (w) a.setEffectiveWeight(w / total) })
     this.mixer.update(0)
-    // a natural run: the clips bounce the hips far more than a person does, so keep only part of the vertical swing
-    const pel = this.bones.get('pelvis')
-    if (pel) {
-      // the root bone is turned -90° about x, so the pelvis's local z is up (y is fore-aft)
-      this.pelAvg = this.pelAvg < 0 ? pel.position.z : this.pelAvg + (pel.position.z - this.pelAvg) * (1 - Math.exp(-dt * 2.5))
-      const damp = 0.65 * land * (wJog + wSpr)
-      pel.position.z = this.pelAvg + (pel.position.z - this.pelAvg) * (1 - damp)
-    }
     this.model.updateMatrixWorld(true)
     // the slope along the way the body faces: lean into a climb, sit back a little going down
     let grade = 0
@@ -344,12 +355,17 @@ export class SkinnedHuman implements Rig {
 
   ground: ((x: number, z: number) => number) | null = null
   private ikW = 0; private drop = 0
-  private fp = [new THREE.Vector3(), new THREE.Vector3()]; private off = [0, 0]; private lift = [0, 0]
+  private fp = [new THREE.Vector3(), new THREE.Vector3()]; private off = [0, 0]; private lift = [0, 0]; private ballLift = [0, 0]
+  private lp = [new THREE.Vector3(), new THREE.Vector3()]; private held = [false, false]; private lw = [0, 0] // foot lock: where, held, weight
+  private speedNow = 0
+  private ld = [new THREE.Vector3(), new THREE.Vector3()]; private onHeel = [true, true] // the held point's pull on the ankle, and which point is held
   private fq = [new THREE.Quaternion(), new THREE.Quaternion()]; private kS = new THREE.Vector3(); private kE = new THREE.Vector3(); private kP = new THREE.Vector3(); private kD = new THREE.Vector3(); private kN = new THREE.Vector3()
   /** Foot IK on uneven ground. The clips assume a flat floor at the root's height, but the root stands on the ground under the
    *  body's centre: on a slope the uphill foot sank in and the downhill one floated. Each foot keeps its clip height above
    *  the ground under it; the hips drop as far as the lower foot needs, two-bone IK bends each leg, and a planted foot tilts
-   *  to the slope. Runs after the pose and the sit/lie placement; fades out when seated, swimming, jumping, flying or airborne. */
+   *  to the slope. A foot that comes down is locked where it landed (in the world) until it lifts, so what is left of a stride
+   *  mismatch, a stop, a turn or a partner's uneven network motion cannot slide it; it lets go if the body gets too far from it.
+   *  Runs after the pose and the sit/lie placement; fades out when seated, swimming, jumping, flying or airborne. */
   private feet(dt: number, want: number) {
     const g = this.ground, root = this.root
     if (!g) return
@@ -361,6 +377,7 @@ export class SkinnedHuman implements Rig {
     for (let i = 0; i < 2; i++) {
       const f = this.bones.get(`foot_${sides[i]}`)!, p = f.getWorldPosition(this.fp[i])
       this.lift[i] = p.y - ry; this.off[i] = clamp(g(p.x, p.z) - ry, -0.45, 0.45)
+      this.ballLift[i] = this.bones.get(`ball_${sides[i]}`)!.getWorldPosition(this.tmpV).y - ry
     }
     this.drop = damp(this.drop, Math.min(0, this.off[0], this.off[1]) * w, 14, dt)
     this.model.position.y += this.drop / (root.scale.y || 1); root.updateMatrixWorld(true)
@@ -369,6 +386,20 @@ export class SkinnedHuman implements Rig {
       const s = sides[i], th = this.bones.get(`thigh_${s}`)!, ca = this.bones.get(`calf_${s}`)!, ft = this.bones.get(`foot_${s}`)!
       ft.getWorldQuaternion(this.fq[i])
       const T = ft.getWorldPosition(this.fp[i]); T.y += this.off[i] * w - this.drop
+      // down: the heel (the paces carry the ankle 3-4 cm above the idle stance) or the ball (toe-off, and a run lands on it,
+      // heel up). The lock holds the heel while it is down, then the ball (re-anchored where it is, so nothing jumps); the ankle
+      // target keeps the clip's offset from the held point. paces.ts measures each stride with the same rule.
+      const heel = this.lift[i] < this.ankleH + 0.05, down = w > 0.4 && (heel || this.ballLift[i] < this.ballH + 0.035), L = this.lp[i]
+      const P = heel ? T : this.bones.get(`ball_${s}`)!.getWorldPosition(this.tmpV2), D = this.ld[i]
+      if (down && (!this.held[i] || this.onHeel[i] !== heel)) {
+        if (this.held[i]) L.set(P.x + D.x, 0, P.z + D.z) // heel lifted: hold the ball where the held foot has put it
+        else L.set(P.x, 0, P.z)
+        this.held[i] = true; this.onHeel[i] = heel
+      } else if (!down) this.held[i] = false
+      if (this.held[i]) D.set(L.x - P.x, 0, L.z - P.z)
+      if (this.held[i] && D.lengthSq() > (this.turnRate > 0.9 ? 0.12 : 0.2 + 0.03 * this.speedNow) ** 2) this.held[i] = false // the body has gone on: step (a sprint's push-off sweeps unevenly: more slack)
+      this.lw[i] = damp(this.lw[i], this.held[i] ? 1 : 0, this.held[i] ? 40 : 12, dt)
+      if (this.lw[i] > 0.001) { T.x += D.x * this.lw[i]; T.z += D.z * this.lw[i] }
       // two-bone IK, the knee bending forward
       const S = this.kS.copy(th.getWorldPosition(this.tmpV)), E0 = ca.getWorldPosition(this.tmpV2), l1 = S.distanceTo(E0), l2 = E0.distanceTo(ft.getWorldPosition(this.tmpV3))
       const to = this.kD.copy(T).sub(S); let d = to.length(); if (d < 1e-3) continue

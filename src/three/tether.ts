@@ -106,7 +106,7 @@ export class Tether {
     if (away > 0) { wx += ux * away; wz += uz * away } // keep the sideways part: you can circle round them
     let follow = false
     if (Math.hypot(inp.x, inp.y) < 0.15 && d > CHAIN_LEN - 0.1) { const k = Math.min(1, (d - CHAIN_LEN + 0.6) / 0.8); wx = ux * k; wz = uz * k; follow = true }
-    return { ...inp, x: -wx * cs + wz * sn, y: wx * sn + wz * cs, ...(follow ? { run: r.speed > 3.7, fast: r.speed > 2.4 } : {}) }
+    return { ...inp, x: -wx * cs + wz * sn, y: wx * sn + wz * cs, ...(follow ? { run: r.speed > 2.8, fast: r.speed > 1.8 } : {}) }
   }
 
   /** after the controller: fly the hop, hold the chain length, draw the chain */

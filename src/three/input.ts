@@ -1,5 +1,5 @@
 // Keyboard, mouse, touch-drag look and pointer lock for the game canvas. The touch joystick writes `stick` (x right, y down).
-const MOVE_KEYS = ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift', ' ', 'c']
+const MOVE_KEYS = ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift', ' ', 'c', 'alt']
 
 export interface InputHandlers {
   rotate(dx: number, dy: number): void
@@ -36,7 +36,9 @@ export class Input {
   lift = 0
   /** the touch Sprint button (Nightfall) */
   sprint = false
-  readonly axes = { x: 0, y: 0, mag: 0, run: false, fast: false, kb: false, lift: 0 }
+  readonly axes = { x: 0, y: 0, mag: 0, run: false, fast: false, slow: false, kb: false, lift: 0 }
+  /** Caps Lock is on: the keyboard walk is a brisk one (read from every key event, so it follows the light on the key) */
+  private caps = false
 
   constructor(canvas: HTMLCanvasElement, h: InputHandlers) {
     this.canvas = canvas; this.h = h
@@ -62,9 +64,11 @@ export class Input {
     if (!x && !y) { x = this.stick.x; y = -this.stick.y }
     const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l }
     a.x = x; a.y = y; a.mag = l
-    // keyboard: Shift is a brisk walk, and a run once held for a moment (see Controller); joystick: a firm push is a brisk walk, a full push a run
-    a.run = k.has('shift') || this.sprint || (!a.kb && l > 0.93)
-    a.fast = !this.flying && !a.kb && !a.run && l > 0.62
+    // keyboard: Shift is a jog, and a sprint once held for a moment; Alt a slow walk, Caps Lock a brisk one (see Controller).
+    // Joystick: the push picks the pace (Controller.stickSpeed); these flags only mark where it may run (0.76) or walk briskly (0.52)
+    a.run = k.has('shift') || this.sprint || (!a.kb && l > 0.76)
+    a.fast = !this.flying && !a.run && (a.kb ? this.caps : l > 0.52)
+    a.slow = a.kb && k.has('alt')
     a.lift = Math.max(-1, Math.min(1, (k.has(' ') ? 1 : 0) - (this.flying && k.has('c') ? 1 : 0) + this.lift)) // Space up, C down
     return a
   }
@@ -72,13 +76,15 @@ export class Input {
   private kd = (e: KeyboardEvent) => {
     if (!this.active || (e.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable]')) return
     const k = (e.key ?? '').toLowerCase() // Chrome autofill sends key events without a key
+    this.caps = e.getModifierState?.('CapsLock') ?? this.caps
     if (k === ' ' && !e.repeat) this.h.jump?.()
     if (k === 'q' && !e.repeat) this.h.hand?.()
     if (k === 'g' && !e.repeat) this.h.drag?.()
     if (MOVE_KEYS.includes(k)) { e.preventDefault(); this.keys.add(k) } else if (k === 'e' && !e.repeat) this.h.wave(); else if (k === 'f' && !e.repeat) this.h.fly?.(); else if (k === 'h' && !e.repeat) this.h.horn?.(); else if (!e.repeat && k.length === 1) this.h.key?.(k)
   }
   private ku = (e: KeyboardEvent) => {
-    const k = (e.key ?? '').toLowerCase(); this.keys.delete(k)
+    const k = (e.key ?? '').toLowerCase(); this.keys.delete(k); this.caps = e.getModifierState?.('CapsLock') ?? this.caps
+    if (k === 'alt') e.preventDefault() // Windows would focus the browser's menu bar
     // some browsers click a focused button on Space's keyup: a chip clicked earlier (Just watch, Places) must not fire mid-jump
     if (this.active && k === ' ' && !(e.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable]')) e.preventDefault()
   }

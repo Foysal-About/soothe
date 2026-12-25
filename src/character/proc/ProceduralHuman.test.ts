@@ -39,7 +39,7 @@ function slip(id: 'cb' | 'cg', speed: number, run: number) {
 
 for (const id of ['cb', 'cg'] as const) {
   test(`${id}: the planted foot stays put at walk, brisk walk and run`, () => {
-    for (const [speed, run] of [[1.15, 0], [2.15, 0], [3.1, 0.5], [4.3, 1]]) {
+    for (const [speed, run] of [[0.9, 0], [1.5, 0], [2.2, 0.5], [3.3, 1], [5.2, 1]]) { // the controller's slow walk, walk, brisk walk, jog and sprint
       const s = slip(id, speed, run)
       expect(s.n).toBeGreaterThan(30)
       expect(s.slide).toBeLessThan(0.03 * speed + 0.02) // before the ankle-IK fix the shoe glided at 0.13-0.3 m/s

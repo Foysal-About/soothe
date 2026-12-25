@@ -5,7 +5,7 @@ import { charCard, makeCharacter, type CharId } from '../character/proc/registry
 import { defaultLook } from '../character/rig'
 import { hipPivot, type Rig } from '../character/rig'
 import type { Multiplayer, RemotePlayer } from './multiplayer'
-import { Controller, type Events } from './controller'
+import { Controller, JOG, SPRINT, type Events } from './controller'
 import { POSTURES } from '../character/pose'
 import { HORIZON, SUN_DIR, ZENITH, buildSky } from './sky'
 import { LAKES, POND, ROADS, RIVER_W, WORLD, edgeR, buildTerrain, height, jungleK, riverAt, waterDepth, waterLevel } from './terrain'
@@ -886,7 +886,8 @@ export class Game {
       // on foot with the stick: walking forward, the camera drifts round behind you (a little, and never while you look around)
       if (!veh && getSettings().autoCam && !inp.kb && inp.mag > 0.25 && inp.y > 0.35 && !this.ctl.seat && !this.ctl.flying && !this.cam.indoor && performance.now() - this.lastLook > 1500)
         this.cam.yaw += angDiff(this.cam.yaw, this.ctl.yaw) * (1 - Math.exp(-dt * 0.7 * inp.mag))
-      const fovT = inCar ? Math.min(1, this.car.speed / 26) * 9 : 0
+      const sprintK = this.ctl.seat || this.ctl.flying ? 0 : THREE.MathUtils.smoothstep(this.ctl.speed, JOG, SPRINT) // a sprint widens the view a touch, like the car
+      const fovT = inCar ? Math.min(1, this.car.speed / 26) * 9 : sprintK * 4
       this.fovX += (fovT - this.fovX) * (1 - Math.exp(-dt * 3))
       if (Math.abs(this.camera.fov - (this.baseFov + this.fovX)) > 0.02) { this.camera.fov = this.baseFov + this.fovX; this.camera.updateProjectionMatrix() }
     }
@@ -899,7 +900,7 @@ export class Game {
     this.cam.indoor = (this.inHouse || (!away && this.caves.k > 0.5)) && !this.ctl.flyW ? 1 : 0
     this.cam.jumping = this.ctl.air && !this.ctl.flying
     this.cam.under = this.ctl.dive > 0.4
-    this.cam.update(dt, this.ctl.pos, this.ctl.posture, this.avatar.height, this.ctl.flyW)
+    this.cam.update(dt, this.ctl.pos, this.ctl.posture, this.avatar.height, this.ctl.flyW, this.ctl.seat || this.ctl.flying ? 0 : this.ctl.speed)
     if (!away) this.outer.camera(dt) // the helicopter's cockpit view, the observatory telescope
     if (this.shakeT > 0) { this.shakeT -= dt; const a = this.shakeT * 0.3; this.camera.position.x += (Math.random() - 0.5) * a; this.camera.position.y += (Math.random() - 0.5) * a; this.camera.position.z += (Math.random() - 0.5) * a }
 

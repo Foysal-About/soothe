@@ -62,6 +62,8 @@ export class OrbitCamera {
   cine = 0; private cineSnap = false
   reveal() { this.cine = 1; this.cineSnap = true }
   private camD = 5
+  /** 0..1, eased: sprinting (the boom lets out a little) */
+  private run = 0
   private o = new THREE.Vector3(); private u = new THREE.Vector3(); private right = new THREE.Vector3(); private target = new THREE.Vector3()
   readonly camera: THREE.PerspectiveCamera
   /** swapped while you are in a destination (Travel) */
@@ -82,16 +84,20 @@ export class OrbitCamera {
   }
 
   /** follow the player at `pos`; a taller body (the GLB characters) gets a higher, longer boom */
-  update(dt: number, pos: THREE.Vector3, posture: Posture, bodyHeight: number, fly = 0) {
+  update(dt: number, pos: THREE.Vector3, posture: Posture, bodyHeight: number, fly = 0, speed = 0) {
     const cs = bodyHeight > 1.3 ? 1.4 : 1
     this.ik += (this.indoor - this.ik) * (1 - Math.exp(-dt * 3))
     if (!this.jumping || Number.isNaN(this.baseY)) this.baseY = pos.y
     const py = this.jumping ? this.baseY + Math.max(0, pos.y - this.baseY) * 0.2 : pos.y // a jump lifts the view by a fifth of its height
     this.target.set(pos.x, py + (posture === 'lie' ? 0.5 : 1.05) * cs + 0.55 * this.boost, pos.z)
-    this.pivot.lerp(this.target, 1 - Math.exp(-dt * (9 - 4.5 * fly + 16 * this.boost))) // in flight the camera trails a little, which reads as speed
+    // in flight the camera trails a little, which reads as speed; on foot it trails in proportion to speed (a sprint pulls ahead of
+    // the view by about half a metre). Height follows a little softer, so footfalls and bumps in the ground do not shake the view.
+    const kf = 9 - 4.5 * fly + 16 * this.boost, kxz = 1 - Math.exp(-dt * kf), ky = 1 - Math.exp(-dt * kf * (this.boost > 0.5 ? 1 : 0.65))
+    this.pivot.x += (this.target.x - this.pivot.x) * kxz; this.pivot.z += (this.target.z - this.pivot.z) * kxz; this.pivot.y += (this.target.y - this.pivot.y) * ky
+    this.run += (THREE.MathUtils.smoothstep(speed, 3.4, 5.2) - this.run) * (1 - Math.exp(-dt * 1.5)) // eased: the boom lets out after the sprint starts
     const e = this.cine * this.cine * (3 - 2 * this.cine); this.cine = Math.max(0, this.cine - dt / 3.2)
     const yw = this.camYaw + 0.9 * e, pp = Math.min(1.05, Math.max(this.camPitch, -0.05) + 0.5 * e), cy = Math.cos(pp), right = this.right.set(-Math.cos(yw), 0, Math.sin(yw))
-    const d = (1 + 2.2 * e) * this.dist * (posture === 'lie' ? 0.8 : 1) * (cs > 1 ? 1.1 : 1) * (1 + 0.3 * fly) * (1 + 0.75 * this.boost) * (1 + (this.distIn / this.dist - 1) * this.ik)
+    const d = (1 + 2.2 * e) * this.dist * (posture === 'lie' ? 0.8 : 1) * (cs > 1 ? 1.1 : 1) * (1 + 0.3 * fly) * (1 + 0.75 * this.boost) * (1 + 0.12 * this.run * (1 - this.ik)) * (1 + (this.distIn / this.dist - 1) * this.ik)
     const o = this.o.copy(this.pivot).addScaledVector(right, -0.45 * cs * (1 - this.boost))
     const u = this.u.set(-Math.sin(yw) * cy, Math.sin(pp), -Math.cos(yw) * cy) // from the pivot back toward the camera
     const want = Math.max(1.0 - 0.3 * this.ik, Math.min(d, boomReach(o, u, d, this.col, this.under) - 0.3))

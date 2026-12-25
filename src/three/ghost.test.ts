@@ -6,6 +6,7 @@ const ctx2d = { createRadialGradient: () => ({ addColorStop() {} }), fillRect() 
 vi.stubGlobal('document', { createElement: () => ({ width: 0, height: 0, getContext: () => ctx2d }) })
 const { Ghost, GHOST, G } = await import('./ghost')
 const { jungleK, height } = await import('./terrain')
+const { FAST, JOG, SPRINT } = await import('./controller')
 type B = import('./ghost').Body
 const body = (x: number, z: number, o: Partial<B> = {}): B => ({ p: new THREE.Vector3(x, height(x, z), z), s: 0, yaw: 0, speed: 0, light: false, hide: -1, frozen: false, safe: false, ...o })
 
@@ -25,11 +26,11 @@ function chase(speed: number, horror: Partial<import('./ghost').GhostProfile> | 
 
 describe('the jungle ghost', () => {
   test('the start spot is deep jungle', () => expect(jungleK(230, 0)).toBeGreaterThan(0.7))
-  test('it is faster than a brisk walk and slower than a run', () => { expect(GHOST.CHASE).toBeGreaterThan(3.1); expect(GHOST.CHASE).toBeLessThan(4.3) })
-  test('meadow ghost: appears at night, sees you and catches a walker', () => expect(chase(2.15)).toEqual(['appear', 'chase', 'boo']))
-  test('meadow ghost: running gets you away', () => expect(chase(4.3)).toEqual(['appear', 'chase', 'lost']))
-  test('Nightfall ghost: a lit walker is found and caught', () => expect(chase(2.15, {}, true)).toContain('boo'))
-  test('Nightfall ghost: a dark runner shakes it off', () => expect(chase(4.3, {}, false)).not.toContain('boo'))
+  test('it is faster than a brisk walk and a jog, slower than a sprint', () => { expect(GHOST.CHASE).toBeGreaterThan(JOG); expect(GHOST.CHASE).toBeLessThan(SPRINT) })
+  test('meadow ghost: appears at night, sees you and catches a walker', () => expect(chase(FAST)).toEqual(['appear', 'chase', 'boo']))
+  test('meadow ghost: sprinting gets you away', () => expect(chase(SPRINT)).toEqual(['appear', 'chase', 'lost']))
+  test('Nightfall ghost: a lit walker is found and caught', () => expect(chase(FAST, {}, true)).toContain('boo'))
+  test('Nightfall ghost: a dark sprinter shakes it off', () => expect(chase(SPRINT, {}, false)).not.toContain('boo'))
   test('leaves a frozen person alone', () => {
     const g = new Ghost(), me = body(230, 0, { frozen: true })
     for (let i = 0; i < 900; i++) g.update(1 / 60, { bodies: [me], night: 1 }, me.p)

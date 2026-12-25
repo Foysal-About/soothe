@@ -1,9 +1,9 @@
 import { expect, test } from 'vitest'
-import { Controller } from './controller'
+import { Controller, FAST, JOG, SLOW, SPRINT, WALK, stickSpeed, type Input } from './controller'
 import { POND, height } from './terrain'
 
-const still = { x: 0, y: 0, run: false }
-const run = (c: Controller, secs: number, input = still, yaw = 0) => { for (let t = 0; t < secs; t += 1 / 60) c.update(1 / 60, input, yaw) }
+const still: Input = { x: 0, y: 0, run: false }
+const run = (c: Controller, secs: number, input: Input = still, yaw = 0) => { for (let t = 0; t < secs; t += 1 / 60) c.update(1 / 60, input, yaw) }
 
 test('posture changes pass through every step in between (stand > crouch > sit > lie and back)', () => {
   const c = new Controller(), seen: string[] = [c.posture]
@@ -15,11 +15,11 @@ test('posture changes pass through every step in between (stand > crouch > sit >
 })
 
 test('walking moves at the walk speed, camera-relative, and stays on the ground', () => {
-  const c = new Controller(); c.quiet = true
-  run(c, 3, { x: 0, y: 1, run: false }, 0) // camera yaw 0 looks along +z
+  const c = new Controller(); c.quiet = true; c.legLen = 0.95 // a person-sized body
+  run(c, 3, { x: 0, y: 1, run: false, kb: true }, 0) // camera yaw 0 looks along +z
   expect(c.pos.z).toBeGreaterThan(2)
   expect(Math.abs(c.pos.x)).toBeLessThan(0.3)
-  expect(c.speed).toBeGreaterThan(2); expect(c.speed).toBeLessThan(2.3)
+  expect(c.speed).toBeCloseTo(WALK, 1)
   expect(Math.abs(c.pos.y - height(c.pos.x, c.pos.z))).toBeLessThan(0.05)
 })
 
@@ -48,4 +48,38 @@ test('towed through the air: lifts off at once, keeps pace beside a leader at cr
   run(c, 12)
   expect(c.flying).toBe(false); expect(c.posture).toBe('stand')
   expect(Math.abs(c.pos.y - height(c.pos.x, c.pos.z))).toBeLessThan(0.05)
+})
+
+test('the keyboard paces: Alt a slow walk, Caps Lock a brisk one, Shift a jog that opens into a sprint once held', () => {
+  const pace = (input: Parameters<Controller['update']>[1], secs: number) => { const c = new Controller(); c.quiet = true; c.legLen = 0.95; run(c, secs, input); return c.speed }
+  expect(pace({ x: 0, y: 1, run: false, kb: true, slow: true }, 2)).toBeCloseTo(SLOW, 1)
+  expect(pace({ x: 0, y: 1, run: false, kb: true, fast: true }, 2)).toBeCloseTo(FAST, 1)
+  expect(pace({ x: 0, y: 1, run: true, kb: true }, 1)).toBeCloseTo(JOG, 1)
+  expect(pace({ x: 0, y: 1, run: true, kb: true }, 4)).toBeCloseTo(SPRINT, 1)
+})
+
+test('the stick: each pace has a flat stretch, a full push sprints, and without the run flag it never runs', () => {
+  expect(stickSpeed(0.1)).toBe(0)
+  expect(stickSpeed(0.28)).toBe(SLOW); expect(stickSpeed(0.47)).toBe(WALK); expect(stickSpeed(0.66)).toBe(FAST); expect(stickSpeed(0.86)).toBe(JOG); expect(stickSpeed(1)).toBe(SPRINT)
+  for (let m = 0.12; m < 1; m += 0.01) expect(stickSpeed(m + 0.01)).toBeGreaterThanOrEqual(stickSpeed(m))
+  const c = new Controller(); c.quiet = true; c.legLen = 0.95
+  run(c, 3, { x: 0, y: 1, run: false, fast: true }) // Nightfall exhaustion, hand in hand: capped at a brisk walk
+  expect(c.speed).toBeCloseTo(FAST, 1)
+})
+
+test('a person starts over a step or two and stops within one; Momo is quicker and never sprints', () => {
+  const c = new Controller(); c.quiet = true; c.legLen = 0.95
+  run(c, 0.15, { x: 0, y: 1, run: false, kb: true }); expect(c.speed).toBeLessThan(WALK * 0.8)
+  run(c, 2, { x: 0, y: 1, run: false, kb: true }); run(c, 0.2); expect(c.speed).toBeGreaterThan(0.2)
+  run(c, 0.4); expect(c.speed).toBe(0)
+  const m = new Controller(); m.quiet = true
+  run(m, 4, { x: 0, y: 1, run: true, kb: true }); expect(m.speed).toBeLessThan(JOG * 0.8)
+})
+
+test('a sprint turns in a wider arc than a walk', () => {
+  const turn = (input: Parameters<Controller['update']>[1]) => {
+    const c = new Controller(); c.quiet = true; c.legLen = 0.95; run(c, 4, input)
+    const y0 = c.yaw; run(c, 0.25, { ...input, x: 1, y: 0 }); return Math.abs(c.yaw - y0)
+  }
+  expect(turn({ x: 0, y: 1, run: true, kb: true })).toBeLessThan(turn({ x: 0, y: 1, run: false, kb: true }))
 })
