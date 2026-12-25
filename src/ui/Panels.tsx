@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { DEFAULTS, LOOK_RANGE, setSettings, useSettings, type Quality, type Season, type SkyKind, type Weather } from '../settings'
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { DEFAULTS, LOOK_RANGE, setSettings, useSettings, type Quality, type Season, type Settings, type SkyKind, type Weather } from '../settings'
+import { sound } from '../audio/sound'
+import { Icon } from './Icon'
 import { api } from '../net/client'
 import type { Me } from '../net/state'
 import { canFullscreen, toggleFullscreen, useFullscreen } from './Landscape'
@@ -65,6 +67,48 @@ function UsernameEdit({ me, onMe }: { me: Me; onMe: (m: Me) => void }) {
   )
 }
 
+type AudioKey = 'master' | 'music' | 'env' | 'sound' | 'life' | 'npc' | 'vehicle' | 'horror'
+const AUDIO: { k: AudioKey; label: string; icon: string; hint?: string }[] = [
+  { k: 'master', label: 'Everything', icon: 'sound' },
+  { k: 'music', label: 'Music', icon: 'music' },
+  { k: 'env', label: 'Nature and weather', icon: 'leaf', hint: 'Wind, rain, water, waves, crickets' },
+  { k: 'sound', label: 'Sound effects', icon: 'whistle', hint: 'Doors, splashes, chimes, the whistle' },
+  { k: 'life', label: 'Footsteps and animals', icon: 'paw', hint: 'You, your partner, Paapie, birds, sheep' },
+  { k: 'npc', label: 'Voices', icon: 'chat', hint: 'People talking and laughing nearby' },
+  { k: 'vehicle', label: 'Vehicles', icon: 'car', hint: 'Engines, the train, the helicopter' },
+  { k: 'horror', label: 'Nightfall jolts', icon: 'moon', hint: 'How hard sudden scares hit. Lower is gentler.' },
+]
+/** one volume row: icon, a gold-filled slider and the value; letting go plays a little of what it controls */
+function Vol({ a, value, disabled }: { a: (typeof AUDIO)[number]; value: number; disabled: boolean }) {
+  const id = `vol-${a.k}`
+  return (
+    <div className="grid gap-0.5">
+      <label htmlFor={id} className="flex items-baseline justify-between gap-2 text-sm font-semibold text-moss/80"><span>{a.label}</span>{a.hint && <span className="truncate text-xs font-normal text-moss/55">{a.hint}</span>}</label>
+      <div className="vol-row">
+        <span className="vol-ico"><Icon n={a.icon} size={18} /></span>
+        <input id={id} type="range" className="vol" min={0} max={1} step={0.02} value={value} disabled={disabled} style={{ ['--v' as string]: `${value * 100}%` }}
+          onChange={(e) => setSettings({ [a.k]: +e.target.value } as Partial<Settings>)} onPointerUp={() => sound.preview(a.k)} onKeyUp={() => sound.preview(a.k)} />
+        <output htmlFor={id}>{Math.round(value * 100)}%</output>
+      </div>
+    </div>
+  )
+}
+function AudioSettings() {
+  const s = useSettings(), muted = useSyncExternalStore((f) => sound.onMute(f), () => sound.mutedNow)
+  return (
+    <fieldset className="grid gap-2.5 [@media(max-height:500px)]:col-span-2">
+      <legend className="mb-1 text-sm font-semibold text-moss/80">Sound</legend>
+      <button className="chip" role="switch" aria-checked={muted} aria-pressed={muted} onClick={() => sound.setMuted(!muted)}>
+        <span className="flex items-center justify-center gap-2"><Icon n={muted ? 'mute' : 'sound'} />{muted ? 'All sound is off' : 'Sound is on'}</span>
+      </button>
+      <div className="grid gap-2.5 [@media(max-height:500px)]:grid-cols-2 [@media(max-height:500px)]:gap-x-8">
+        {AUDIO.map((a) => <Vol key={a.k} a={a} value={s[a.k]} disabled={muted} />)}
+      </div>
+      <p className="text-xs text-moss/60">Sounds come from where they are in the world, so headphones help. Settings stay on this device.</p>
+    </fieldset>
+  )
+}
+
 export function SettingsPanel({ onClose, me, onMe }: { onClose: () => void; me?: Me | null; onMe?: (m: Me) => void }) {
   const s = useSettings(), full = useFullscreen()
   return (
@@ -91,8 +135,7 @@ export function SettingsPanel({ onClose, me, onMe }: { onClose: () => void; me?:
         <p className="text-xs text-moss/60">When you play together, your sky, weather and season are shared. Calendar follows the month. Flowing day and night takes about eight minutes and matches on both screens.</p>
       </fieldset>
       {me && onMe && <UsernameEdit me={me} onMe={onMe} />}
-      <Slider label="Music" value={s.music} onChange={(music) => setSettings({ music })} />
-      <Slider label="Sounds (birds, water, sheep)" value={s.sound} onChange={(sound) => setSettings({ sound })} />
+      <AudioSettings />
       <button className="chip" role="switch" aria-checked={s.autoCam} aria-pressed={s.autoCam} onClick={() => setSettings({ autoCam: !s.autoCam })}>{s.autoCam ? 'Camera follows when you walk (stick): on' : 'Camera follows when you walk (stick): off'}</button>
       <Slider label="Camera sensitivity" value={s.look} min={LOOK_RANGE[0]} max={LOOK_RANGE[1]} onChange={(look) => setSettings({ look })} />
       {canFullscreen()
@@ -117,6 +160,7 @@ const CREDITS: [string, string][] = [
   ['Characters & animation', 'Quaternius (CC0)'], ['Plants', 'Nature pack (CC0)'],
   ['Home music', '“Restful Meadow” by Tozan (CC0)'], ['Meadow music', 'The Cynic Project, cynicmusic.com (CC0)'],
   ['Birds and wind', 'Spring Spring (CC0)'], ['Sheep', 'AntumDeluge, from a recording by mikewest (CC0)'],
+  ['Footsteps, doors and cloth', 'Kenney (CC0)'], ['Nature, animals and voices', 'Freesound contributors (CC0), listed in audio/CREDITS.md'],
   ['Made with', 'three.js and React'],
 ]
 export function AboutPanel({ onClose }: { onClose: () => void }) {

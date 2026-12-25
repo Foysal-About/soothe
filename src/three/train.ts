@@ -271,6 +271,8 @@ export class Train implements Seated {
     }
     return best
   }
+  /** where the locomotive is (for its sounds) */
+  locoAt(out: THREE.Vector3) { return this.cars[0].getWorldPosition(out) }
   /** metres per second right now (for sound and the HUD) */
   get speed() { return this.speedNow }
 

@@ -21,7 +21,7 @@ import { height, landHeight, pathDist, roadDist, slope, waterDepth, walkDist } f
 import { inKeepClear } from './landmarks'
 import { inRidge } from './ridge'
 import { ZONES } from './village'
-import { COVE, REGIONS, TARN, snowK } from './outer'
+import { REGIONS, TARN, snowK } from './outer'
 import { getSettings } from '../settings'
 ZONES.push(...REGIONS) // entering a region says its name once and writes it in the journal
 import { sound } from '../audio/sound'
@@ -115,7 +115,7 @@ export class OuterWorld {
     this.pads.push({ ...meadow, name: 'Meadow helipad' }, { ...FROST_HELIPAD, name: 'Frostcrown helipad' }, { ...COVE_HELIPAD, name: 'Palm Cove helipad' }, { ...FARM_HELIPAD, name: 'Hayfield helipad' }, { ...MERE_HELIPAD, name: 'Long Mere helipad' })
     this.heli.home = meadow; this.jeep.home = JEEP_SPOT; this.tractor.home = TRACTOR_SPOT; this.motorboat.home = MOTORBOAT_SPOT
     const driven: Vehicle[] = [this.heli, this.jeep, this.tractor, this.motorboat]
-    for (const v of driven) { v.bake(); v.solids = g.ctl.solids; v.goHome(); v.onBump = (s) => sound.thump(s * 0.7) }
+    for (const v of driven) { v.bake(); v.solids = g.ctl.solids; v.goHome(); v.onBump = (s) => sound.thump(s * 0.7, v.group.position, true) }
     this.heli.onRefuse = (s: string) => { if (this.refuseT <= 0) { this.refuseT = 4; g.ctl.ev.message?.(s) } }
     this.motorboat.onWake = (x: number, z: number, s: number) => g.ripple(x, z, s)
     this.motorboat.onSplash = (x: number, z: number, s: number) => g.splash(x, z, s)
@@ -161,23 +161,12 @@ export class OuterWorld {
     for (const l of this.padLights) l.visible = g.nightK > 0.3 || this.heli.aux > 0.1
     for (const v of this.fleet.driven) v.group.visible = this.me?.v === v || v.group.position.distanceToSquared(g.camera.position) < 320 * 320 // parked far away: not drawn
     { const st = this.train.stoppedAt()?.key ?? null // the whistle as it pulls out of each station
-      if (this.trainAt && !st) sound.toot(this.me?.v === this.train ? 8 : this.train.distTo(g.camera.position.x, g.camera.position.z))
+      if (this.trainAt && !st) sound.toot(this.me?.v === this.train ? null : this.train.locoAt(this.tmp))
       this.trainAt = st }
     this.tour(dt)
     { const p = g.ctl.pos, w = p.x > 150 && p.z < -150 && snowK(p.x, p.z, p.y) > 0.5 && ['clear', 'rain'].includes(getSettings().weather) ? 'snow' as const : null
       if (w !== this.weather) { this.weather = w; g.applySky() } }
-    // engine sounds: the helicopter's rotor and the loudest nearby motor, quieter with distance from the camera
-    const cam = g.camera.position, near = (v: Vehicle) => Math.max(0, 1 - v.group.position.distanceTo(cam) / 140)
-    const he = this.heli.engine(); sound.rotor(he.vol * (this.me?.v === this.heli ? 1 : near(this.heli) ** 2), he.rate)
-    let best: Vehicle | null = null, bv = 0
-    for (const v of [this.jeep, this.tractor, this.motorboat]) { const e = v.engine(), k = e.vol * (this.me?.v === v ? 1 : near(v) ** 2); if (k > bv) { bv = k; best = v } }
-    sound.motor(bv, best ? best.engine().rate : 0, best === this.tractor ? 'tractor' : best === this.motorboat ? 'boat' : 'jeep')
-    { // sound beds: surf near the lagoon, wind high on Frostcrown
-      const p = g.ctl.pos, dc = Math.hypot(p.x - COVE.x, p.z - COVE.z), surf = Math.max(0, Math.min(1, 1 - (dc - COVE.r) / 70))
-      const wind = p.x > 150 && p.z < -150 ? Math.max(0, Math.min(1, (p.y - 12) / 30)) : 0
-      const bd = this.balloon.group.position.distanceTo(cam), roar = this.balloon.burner * (this.me?.v === this.balloon ? 1 : Math.max(0, 1 - bd / 90) ** 2)
-      sound.zones(surf, wind, roar)
-    }
+    // engine, surf and wind sounds live in src/audio/world.ts (each from where it really is)
   }
 
   /** the chase camera's pull-back for the vehicle I am in (0 = on foot) */

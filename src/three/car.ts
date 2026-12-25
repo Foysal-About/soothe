@@ -136,6 +136,8 @@ export class Car implements Ride {
   solids: Solid[] = []
   /** engine speed 0..1 and throttle, for the sound */
   rpm = 0; load = 0
+  /** 0..1 how hard the tyres are sliding or scrubbing (the squeal) */
+  skid = 0
   private tgt: CarNet | null = null; private tgtAge = 0
   private ax = 0; private latA = 0; private lastV = 0
 
@@ -492,6 +494,7 @@ export class Car implements Ride {
     const speed = Math.abs(this.v), fx = Math.sin(this.yaw), fz = Math.cos(this.yaw)
     this.dustT -= dt
     const slide = Math.hypot(this.vx - fx * this.v, this.vz - fz * this.v)
+    this.skid = speed > 3 && waterDepth(this.x, this.z) < 0.05 ? Math.min(1, Math.max(0, (slide - 1.2) / 2.5) + (this.brake > 0.5 && speed > 6 ? 0.35 : 0)) : 0
     if (speed > 2.5 && this.dustT <= 0) {
       this.dustT = 0.05 + 0.12 / Math.max(1, speed / 5)
       for (const wx of [TRACK, -TRACK]) {

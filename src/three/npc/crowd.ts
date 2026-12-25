@@ -9,7 +9,6 @@ import type { AvatarFrame } from '../../character/rig'
 import { ROAD_W, anyPathDist, height, roadDist, waterDepth, waterLevel } from '../terrain'
 import type { Solid } from '../vegetation'
 import type { Bench } from '../garden'
-import { sound } from '../../audio/sound'
 import { PEOPLE, TRAIT, type Person } from './people'
 import { HUB_DEFS, standable, type Hub, type HubKind, type Phase } from './places'
 import { NavGrid } from './nav'
@@ -60,7 +59,7 @@ class Agent {
   bubble: { text: string; until: number; kind: 'say' | 'chat' } | null = null
   greetT = -1e9; reactT = -1e9; petT = -1e9; nGreet = 0
   prop: PropKind | null = null; propObj: THREE.Mesh | null = null
-  acc = 0; frame = 0; lastTurn = -1; dist = 1e9
+  acc = 0; frame = 0; lastTurn = -1; lastVoice = -1; dist = 1e9
   /** trunks and walls within a few metres (refreshed twice a second) */
   solids: Solid[] = []
   /** a dog walker's dog: trots at their side, sits when they stop */
@@ -83,6 +82,12 @@ export class Crowd {
   tips: Tip[] = []
   /** a conversation started or ended with someone (the partner's screen holds them too) */
   onTalk?: (id: number, on: boolean) => void
+  /** for the sounds: someone speaks (a turn in a group, a laugh, a greeting, an answer to you) or a walker's dog barks, at head height */
+  onVoice?: (kind: 'talk' | 'laugh' | 'greet' | 'reply' | 'bark', x: number, y: number, z: number, id: number, len: number) => void
+  /** for the sounds: a footfall of someone near and in view; power 0 walk .. 1 sprint */
+  onStep?: (x: number, y: number, z: number, power: number) => void
+  /** a player is in a conversation (the chatter around fades back) */
+  get chatting() { return !!this.talking }
   /** a person was spoken to for the first time (progress) */
   onMet?: (name: string) => void
 
@@ -306,7 +311,7 @@ export class Crowd {
     // ---- reactions to players: a greeting, a jump at someone running past, a word when bumped
     if (!a.hold && whoD < 4.6 && whoSp < 1.7 && now - a.greetT > 90 && now - this.lastBubble > 1.4 && T2?.speaker !== a.p.id) {
       const chance = r.wave * (a.p.lines ? 1 : 0.85)
-      if (hash(a.p.id, Math.floor(now / 90)) < chance) { a.greetT = now; this.say(a, greeting(a.p, this.dctx(a), a.nGreet++), 3.6); if (r.wave > 0.4 && a.speed < 0.6) this.emote(a, 'wave', 1.6) } else a.greetT = now - 60
+      if (hash(a.p.id, Math.floor(now / 90)) < chance) { a.greetT = now; this.say(a, greeting(a.p, this.dctx(a), a.nGreet++), 3.6); this.onVoice?.('greet', a.pos.x, a.pos.y + 1.55, a.pos.z, a.p.id, 1); if (r.wave > 0.4 && a.speed < 0.6) this.emote(a, 'wave', 1.6) } else a.greetT = now - 60
     }
     if (whoD < 3.4 && whoSp > 3.5 && now - a.reactT > 25) { a.reactT = now; if (now - this.lastBubble > 1) this.say(a, reaction(a.p, 'run', a.nGreet++), 2.4); this.emote(a, 'look', 1.6) }
     else if (whoD < 0.95 && whoSp > 0.4 && now - a.reactT > 30 && !seated) { a.reactT = now; if (hash(a.p.id, now) < 0.5 && now - this.lastBubble > 1) this.say(a, reaction(a.p, 'bump', a.nGreet++), 2.2) }
@@ -344,10 +349,11 @@ export class Crowd {
         mouth = (0.1 + 0.28 * Math.abs(Math.sin(q * 9.5 + a.p.id))) * k
         if (post === 'stand' && act !== 'dance') { tp.shR += (-34 + 20 * Math.sin(q * 2.3 + a.p.id)) * k; tp.elR += (-46 + 26 * Math.sin(q * 3.1 + 1)) * k; if (hash(g!.id, T2.q, 5) < 0.5) { tp.shL += (-22 + 14 * Math.sin(q * 2.7)) * k; tp.elL += (-36 + 18 * Math.sin(q * 2.2)) * k } }
         tp.smile = Math.max(tp.smile, 0.7)
+        if (T2.q !== a.lastVoice && a.dist < 30) { a.lastVoice = T2.q; this.onVoice?.('talk', a.pos.x, a.pos.y + 1.55, a.pos.z, a.p.id, T2.len - 0.4) }
         if (T2.q !== a.lastTurn && a.dist < 15 && now - this.lastBubble > 0.6) { a.lastTurn = T2.q; this.say(a, chatter(s.hub?.kind ?? 'park', c.phase, T2.line), Math.min(T2.len - 0.3, 3.6), 'chat') }
       } else {
         lp += 0.06 * Math.sin(T * 2.1 + a.p.id) * (hash(a.p.id, T2.q) < 0.5 ? 1 : 0)
-        if (T2.laugh && T2.t < 1.2 && (!a.emote || a.emote.n !== 'giggle')) this.emote(a, 'giggle', 1.3)
+        if (T2.laugh && T2.t < 1.2 && (!a.emote || a.emote.n !== 'giggle')) { this.emote(a, 'giggle', 1.3); if (a.dist < 25) this.onVoice?.('laugh', a.pos.x, a.pos.y + 1.55, a.pos.z, a.p.id, 1) }
       }
       // goodbye: the last moments of a group block, everyone waves
       if (s.t1 - T < 2.6 && s.t1 - T > 0 && (!a.emote || a.emote.n !== 'wave') && post === 'stand') this.emote(a, 'wave', 1.8)
@@ -371,7 +377,7 @@ export class Crowd {
     a.walkW = damp(a.walkW, a.speed > 0.2 && post === 'stand' && !a.swimming ? 1 : 0, a.speed > 0.2 ? 7 : 9, dt); if (a.walkW < 0.003) a.walkW = 0
     const runIn = s.act === 'jog' ? 0.9 : s.run
     if (a.walkW > 0) { const p0 = a.phase; a.phase += gait(Math.min(a.speed, 6), rig.legLen, a.walkW * runIn, true).rate * dt
-      if (a.dist < 11 && vis && Math.floor(p0 / Math.PI) !== Math.floor(a.phase / Math.PI)) sound.step(depth > 0.04 ? 'water' : 'grass', Math.floor(a.phase / Math.PI) & 1, runIn * 0.6, a.dist + 2) }
+      if (a.dist < 14 && vis && Math.floor(p0 / Math.PI) !== Math.floor(a.phase / Math.PI)) this.onStep?.(a.pos.x, a.pos.y, a.pos.z, Math.min(1, Math.max(0, (a.speed - 0.9) / 4.3))) }
     a.swimW = damp(a.swimW, a.swimming ? 1 : 0, 4, dt); a.swimCycle += (0.28 + 0.7 * Math.min(1, a.speed / 1.3)) * dt
     const yr = angDiff(a.prevYaw, a.yaw) / Math.max(dt, 1e-4); a.prevYaw = a.yaw
     a.turnLean = damp(a.turnLean, clamp(-yr * 0.02, -0.1, 0.1) * Math.min(1, a.speed), 8, dt); a.speedLean = damp(a.speedLean, Math.min(1, a.speed / 4) * 0.8, 6, dt)
@@ -386,7 +392,7 @@ export class Crowd {
       rig.apply(f); a.acc = 0
     } else root.updateMatrixWorld(true)
     body.sync()
-    if (a.dog) this.walkDog(a, dt, T, (a.frame + a.p.id) % every === 0)
+    if (a.dog) { this.walkDog(a, dt, T, (a.frame + a.p.id) % every === 0); if (a.dist < 40 && Math.random() < dt / 50) this.onVoice?.('bark', a.dogPos.x, a.dogPos.y + 0.4, a.dogPos.z, a.p.id, 0) }
   }
 
   /** the dog keeps to its walker's side (a little behind), trots to catch up, sits when they stop, looks up at them */
@@ -485,7 +491,7 @@ export class Crowd {
     if (a.st.group) for (const m of a.st.group.members) { const o = this.agents[m]; if (o !== a && o.shown) o.hold = { x: me.x, z: me.z, until: performance.now() / 1000 + 4, remote: false } }
     a.bubble = null
     if (!(a.p.name in this.met)) this.onMet?.(a.p.name)
-    this.onTalk?.(id, true)
+    this.onTalk?.(id, true); this.onVoice?.('greet', a.pos.x, a.pos.y + 1.55, a.pos.z, id, 1)
     return { id, name: a.p.name, tag: a.p.tag, trait: a.p.trait, line: opener(a.p, ctx), options: menu(a.p, ctx, this.talking.used), done: false }
   }
   /** you said something: their answer, and what you could say next */
@@ -493,6 +499,7 @@ export class Crowd {
     const T = this.talking; if (!T) return null
     const a = T.a, p = a.p; T.n++
     if (key === 'bye') { const line = T.used.size ? farewell(p, T.ctx, T.n) : answer(p, 'hello', T.ctx, T.n); this.close(); return { id: p.id, name: p.name, tag: p.tag, trait: p.trait, line, options: [], done: true } }
+    this.onVoice?.('reply', a.pos.x, a.pos.y + 1.55, a.pos.z, p.id, 2)
     T.used.add(key); if (a.hold) { a.hold.x = this.ctx.me.x; a.hold.z = this.ctx.me.z }
     if (key === 'pal' || key === 'pup') this.emote(a, 'wave', 1.4); else if (TRAIT[p.trait].laugh > 0.4 && hash(p.id, T.n) < 0.5) this.emote(a, 'giggle', 1.2)
     return { id: p.id, name: p.name, tag: p.tag, trait: p.trait, line: answer(p, key, T.ctx, T.n), options: menu(p, T.ctx, T.used), done: false }

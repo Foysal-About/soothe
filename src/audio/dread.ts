@@ -1,6 +1,6 @@
 /* Nightfall: every sound of the jungle survival-horror mode, synthesised (no files).
-   Everything runs through one master gain and a soft limiter into the Sounds bus, so the
-   Sounds slider and mute apply, and the full mix stays near the loudness of sound.thunder. */
+   Everything runs through one master gain and a soft limiter into the horror bus (core.ts), so the
+   Sound effects slider and mute apply, and the full mix stays near the loudness of sound.thunder. */
 import { sound } from './sound'
 
 type Mix = { fear: number; chase: number; near: number; breath: number; silence: number; wind: number }
@@ -36,6 +36,8 @@ const SIXTEENTH = 60 / 150 / 4
 class Dread {
   private ctx: Ctx | null = null
   private out!: GainNode
+  /** sudden sounds (scream, slam, stinger, near miss, grab) pass this, scaled by the horror-intensity setting */
+  private joltG!: GainNode
   private verb!: ConvolverNode
   private white!: AudioBuffer
   private brown!: AudioBuffer
@@ -54,7 +56,7 @@ class Dread {
     const a = sound.audio; if (!a) return null
     const ctx = this.ctx = a.ctx, sr = ctx.sampleRate
     const lim = ctx.createDynamicsCompressor(); lim.threshold.value = -8; lim.knee.value = 6; lim.ratio.value = 12; lim.attack.value = 0.003; lim.release.value = 0.25; lim.connect(a.sfx)
-    this.out = gain(ctx, 0.85, lim)
+    this.out = gain(ctx, 0.85, lim); this.joltG = gain(ctx, a.jolt, this.out)
     this.white = ctx.createBuffer(1, sr * 3, sr); this.brown = ctx.createBuffer(1, sr * 3, sr)
     const w = this.white.getChannelData(0), b = this.brown.getChannelData(0); let l = 0
     for (let i = 0; i < w.length; i++) { w[i] = Math.random() * 2 - 1; l = (l + 0.02 * w[i]) / 1.02; b[i] = l * 3.5 }
@@ -65,8 +67,9 @@ class Dread {
   }
 
   /** a one-shot's output: dry to the master (panned if asked) plus a reverb send */
-  private dest(ctx: Ctx, wet: number, pan = 0): GainNode {
-    let to: AudioNode = this.out
+  private dest(ctx: Ctx, wet: number, pan = 0, jolt = false): GainNode {
+    if (jolt) this.joltG.gain.value = sound.audio?.jolt ?? 1 // the Settings' horror intensity: gentler jump scares
+    let to: AudioNode = jolt ? this.joltG : this.out
     if (pan) { const p = ctx.createStereoPanner(); p.pan.value = clamp(pan, -1, 1); p.connect(this.out); to = p }
     const g = gain(ctx, 1, to); if (wet) g.connect(gain(ctx, wet, this.verb)); return g
   }
@@ -198,7 +201,7 @@ class Dread {
   scream(dist: number): void {
     const ctx = this.init(); if (!ctx) return
     const d = clamp(dist), t0 = ctx.currentTime + 0.02, dur = 1.6 + Math.random() * 0.6
-    const m = this.dest(ctx, 0.3 + 0.6 * d), lp = filt(ctx, 'lowpass', 4500 - 3700 * d, 0.7, hit(ctx, m, t0, 0.14 * (1 - 0.7 * d), 0.15, dur))
+    const m = this.dest(ctx, 0.3 + 0.6 * d, 0, true), lp = filt(ctx, 'lowpass', 4500 - 3700 * d, 0.7, hit(ctx, m, t0, 0.14 * (1 - 0.7 * d), 0.15, dur))
     const f1 = filt(ctx, 'bandpass', 900, 4, lp), f2 = filt(ctx, 'bandpass', 2400, 5, lp)
     const vg = ctx.createGain(); vg.gain.setValueAtTime(5, t0); vg.gain.linearRampToValueAtTime(40, t0 + dur); osc(ctx, 'sine', 6.5, vg, t0, t0 + dur + 0.2)
     for (const r of [1, 1.007]) {
@@ -221,14 +224,14 @@ class Dread {
   /** a wooden door slamming */
   slam(): void {
     const ctx = this.init(); if (!ctx) return
-    const t = ctx.currentTime + 0.01, m = this.dest(ctx, 0.5)
+    const t = ctx.currentTime + 0.01, m = this.dest(ctx, 0.5, 0, true)
     knock(ctx, m, t, 95, 0.35, 0.4); burst(ctx, this.white, m, t, 'lowpass', 2200, 0.7, 0.3, 0.002, 0.12); burst(ctx, this.white, m, t + 0.07, 'bandpass', 900, 3, 0.12, 0.003, 0.18)
   }
 
   /** jump-scare hit: dissonant brass-like stab + low boom */
   stinger(): void {
     const ctx = this.init(); if (!ctx) return
-    const t = ctx.currentTime + 0.01, m = this.dest(ctx, 0.6), lp = filt(ctx, 'lowpass', 400, 2, hit(ctx, m, t, 0.2, 0.015, 1.6))
+    const t = ctx.currentTime + 0.01, m = this.dest(ctx, 0.6, 0, true), lp = filt(ctx, 'lowpass', 400, 2, hit(ctx, m, t, 0.2, 0.015, 1.6))
     lp.frequency.setValueAtTime(400, t); lp.frequency.exponentialRampToValueAtTime(3500, t + 0.04); lp.frequency.exponentialRampToValueAtTime(500, t + 1.2)
     for (const f of [98, 103.8, 138.6, 146.8, 207.7, 220]) osc(ctx, 'sawtooth', f * (1 + (Math.random() - 0.5) * 0.01), gain(ctx, 0.25, lp), t, t + 1.7)
     knock(ctx, m, t, 64, 0.35, 1.4); burst(ctx, this.brown, m, t, 'lowpass', 400, 0.7, 0.25, 0.005, 0.4)
@@ -237,7 +240,7 @@ class Dread {
   /** a fast whoosh passing close */
   nearMiss(): void {
     const ctx = this.init(); if (!ctx) return
-    const t = ctx.currentTime + 0.01, dur = 0.55, side = Math.random() < 0.5 ? -1 : 1, p = ctx.createStereoPanner(); p.connect(this.out)
+    const t = ctx.currentTime + 0.01, dur = 0.55, side = Math.random() < 0.5 ? -1 : 1, p = ctx.createStereoPanner(); this.joltG.gain.value = sound.audio?.jolt ?? 1; p.connect(this.joltG)
     p.pan.setValueAtTime(-side, t); p.pan.linearRampToValueAtTime(side, t + dur)
     const bp = filt(ctx, 'bandpass', 500, 1.5, hit(ctx, p, t, 0.35, 0.24, dur - 0.24)); noise(ctx, this.white, bp, t, dur + 0.05)
     bp.frequency.setValueAtTime(500, t); bp.frequency.exponentialRampToValueAtTime(2800, t + 0.25); bp.frequency.exponentialRampToValueAtTime(350, t + dur)
@@ -246,7 +249,7 @@ class Dread {
   /** being seized: a choking low rumble and a shriek */
   grab(): void {
     const ctx = this.init(); if (!ctx) return
-    const t = ctx.currentTime + 0.01, m = this.dest(ctx, 0.3)
+    const t = ctx.currentTime + 0.01, m = this.dest(ctx, 0.3, 0, true)
     const rum = filt(ctx, 'lowpass', 170, 1, hit(ctx, m, t, 0.45, 0.05, 1.4)); noise(ctx, this.brown, rum, t, 1.5); osc(ctx, 'sawtooth', 42, rum, t, t + 1.5)
     const gate = gain(ctx, 0.5, hit(ctx, m, t, 0.3, 0.02, 0.9)); noise(ctx, this.white, filt(ctx, 'bandpass', 450, 4, gate), t, 1)
     const fl = ctx.createGain(); fl.gain.value = 0.5; fl.connect(gate.gain); osc(ctx, 'square', 11, fl, t, t + 1) // choking flutter

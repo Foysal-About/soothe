@@ -1,7 +1,6 @@
 import * as THREE from 'three'
 import { Goat } from '../character/proc/Goat'
 import { LEGS, Puppy } from '../character/proc/Puppy'
-import { sound } from '../audio/sound'
 import type { NetState } from '../net/state'
 import type { Ball } from './ball'
 import { COTTAGE, COTTAGE_K, cottageLocal, cottageWorld, inCottage } from './landmarks'
@@ -22,13 +21,12 @@ export interface PetKind {
   key: 'p' | 'q'
   /** chases the ball */
   fetch: boolean
-  voice: (kind: 'yip' | 'happy', dist: number) => void
   /** where it starts (in front of the porch) and where it curls up by the fire, in cottage-local units */
   spawn: [number, number]; hearth: [number, number]
 }
-export const PAAPIE: PetKind = { body: () => new Puppy(), key: 'p', fetch: true, voice: (k, d) => sound.pup(k, d), spawn: [3, 7], hearth: [0.15, -1.45] }
+export const PAAPIE: PetKind = { body: () => new Puppy(), key: 'p', fetch: true, spawn: [3, 7], hearth: [0.15, -1.45] }
 /** Clover the goat kid: no fetching, a high little bleat (the sheep's recording, sped up), naps beside Paapie at the fire */
-export const CLOVER: PetKind = { body: () => new Goat(), key: 'q', fetch: false, voice: (k, d) => sound.baa(d, 0, k === 'happy' ? 1.6 : 1.45), spawn: [-1, 7], hearth: [0.9, -1.3] }
+export const CLOVER: PetKind = { body: () => new Goat(), key: 'q', fetch: false, spawn: [-1, 7], hearth: [0.9, -1.3] }
 export interface Person { x: number; y?: number; z: number }
 export interface Ctx {
   me: THREE.Vector3; meYaw: number; meMoving: boolean; mePosture: string
@@ -97,6 +95,9 @@ export class Paapie {
   get fetching() { return this.fph > 0 }
   get following() { return this.followOn }
   get sleeping() { return this.act === ACT.SLEEP }
+  /** for the sounds (both screens): breathing hard after a run or while excited, and how fast it moves */
+  get panting() { return this.pantT > 0 || this.act === ACT.GREET || this.act === ACT.PLAY || this.act === ACT.PET }
+  get moveSpeed() { return this.vS }
   distTo(x: number, z: number) { return Math.hypot(x - this.pos.x, z - this.pos.z) }
   headPos() { return this.tmpV.set(this.pos.x, this.pos.y + 0.5, this.pos.z) }
   mouthWorld(out: THREE.Vector3) { this.pup.mouth.getWorldPosition(out); return out }
@@ -105,7 +106,7 @@ export class Paapie {
   /** petted: a happy wiggle, eyes closed (the brain's screen decides; the other one sees the activity) */
   pet(secs = 3.4) {
     if (!this.authority || this.fph > 0) return
-    this.beginDo(ACT.PET, secs); this.kind.voice('happy', 0)
+    this.beginDo(ACT.PET, secs)
   }
   get heading() { return this.yaw }
   /** curl up where it is and fall asleep (a player is lying down beside it); only the screen that runs the brain acts */
@@ -117,7 +118,7 @@ export class Paapie {
   /** a whistle from 'me' or the 'remote' player: Paapie looks up, gets excited and comes; a second whistle sends it off to play */
   hear(by: 'me' | 'remote') {
     if (!this.authority) return
-    if (this.followOn) { this.followOn = false; this.fph = 0; this.beginDo(ACT.PLAY, 1.8); this.kind.voice('yip', 0); return }
+    if (this.followOn) { this.followOn = false; this.fph = 0; this.beginDo(ACT.PLAY, 1.8); return }
     this.followBy = by; this.fph = 0; this.st = 'react'; this.reactT = this.act === ACT.SLEEP || this.act === ACT.LIE ? 0.6 : 0.3; this.goal = null; this.setAct(ACT.ALERT)
   }
   /** what the other screen's dog sent */
@@ -222,7 +223,7 @@ export class Paapie {
         else { goal = this.target.set(thrower.x, 0, thrower.z); want = d > 8 ? 4.6 : d > 3.5 ? 3.0 : 1.7 }
       } else if (this.fph === 5) { // lower the head and let go
         this.faceTo(thrower.x, thrower.z, dt)
-        if (this.fphT <= 0) { this.fph = 6; this.fphT = 3.4; this.setAct(ACT.GREET); this.kind.voice('happy', dMe); this.onHeart?.(this.headPos()) }
+        if (this.fphT <= 0) { this.fph = 6; this.fphT = 3.4; this.setAct(ACT.GREET); this.onHeart?.(this.headPos()) }
       } else if (this.fph === 6) { this.faceTo(thrower.x, thrower.z, dt); if (this.fphT <= 0) { this.fph = 0; this.st = 'think'; this.setAct(ACT.STAND); this.idleT = 0; this.nextAsk = now + rr(30, 60) } }
       this.drive(dt, goal, want)
       return
@@ -232,7 +233,7 @@ export class Paapie {
       this.reactT -= dt
       const by: Person = this.followBy === 'remote' && other ? other : me
       this.faceTo(by.x, by.z, dt); this.lookRef = this.lookV.set(by.x, (by.y ?? 0) + 1.3, by.z)
-      if (this.reactT <= 0) { this.st = 'come'; this.walkT = 0; this.lookRef = null; this.kind.voice('yip', dMe) }
+      if (this.reactT <= 0) { this.st = 'come'; this.walkT = 0; this.lookRef = null }
       this.drive(dt, null, 0); return
     }
     if (this.st === 'come') {
@@ -242,7 +243,7 @@ export class Paapie {
         const ux = (this.pos.x - by.x) / d, uz = (this.pos.z - by.z) / d, x = by.x + ux * 28, z = by.z + uz * 28
         if (this.valid(x, z)) { this.pos.set(x, height(x, z), z); this.speed = 0 }
       }
-      if (d < 3.8 || this.walkT > 30) { this.followOn = true; this.beginDo(ACT.GREET, 2.2); this.kind.voice('happy', d); this.onHeart?.(this.headPos()) }
+      if (d < 3.8 || this.walkT > 30) { this.followOn = true; this.beginDo(ACT.GREET, 2.2); this.onHeart?.(this.headPos()) }
       else { this.drive(dt, this.target.set(by.x, 0, by.z), d > 14 ? 11 : d > 6 ? 7.5 : 4.5); return }
     }
 
@@ -338,7 +339,7 @@ export class Paapie {
     if (now > this.nextAsk && dNear < 45) W(40, 'ask', () => { // come over and ask for attention
       this.nextAsk = now + rr(45, 90)
       const a = Math.atan2(this.pos.x - near.x, this.pos.z - near.z), look = new THREE.Vector3(near.x, (near.y ?? 0) + 1.2, near.z)
-      this.go(new THREE.Vector3(near.x + Math.sin(a) * 1.9, 0, near.z + Math.cos(a) * 1.9), 3.0, () => { this.beginDo(ACT.GREET, rr(5, 8), look); this.kind.voice('yip', dNear); this.joy = 1 })
+      this.go(new THREE.Vector3(near.x + Math.sin(a) * 1.9, 0, near.z + Math.cos(a) * 1.9), 3.0, () => { this.beginDo(ACT.GREET, rr(5, 8), look); this.joy = 1 })
     })
     if (!opts.length) { this.lastPick = ''; this.beginDo(ACT.STAND, 2); return }
     let sum = 0; for (const o of opts) sum += o[0]

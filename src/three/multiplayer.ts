@@ -13,6 +13,7 @@ import { Picnic } from './picnic'
 import { clearJournal, journalHooks, partnerWrote } from '../net/journal'
 import { SEASONS, SKY_KINDS, WEATHERS, getSettings, setSettings, type SkyKind, type Weather } from '../settings'
 import { sound } from '../audio/sound'
+import { stepPower } from '../audio/world'
 import { towSpot } from './adventure'
 import { fromWire, toWire, wirePlace } from './atlas'
 import type { Ride } from './boat'
@@ -266,7 +267,7 @@ export class RemotePlayer {
       const p0 = this.phase
       this.phase += gait(Math.min(sp, 6), this.rig.legLen, this.walkW * run, !!this.rig.human).rate * dt
       const a = Math.floor(p0 / Math.PI), b = Math.floor(this.phase / Math.PI)
-      if (a !== b && this.walkW > 0.4 && this.status === 'online' && this.here && this.rig.footfall === undefined) { const d = Math.hypot(this.pos.x - this.game.ctl.pos.x, this.pos.z - this.game.ctl.pos.z); sound.step(depth > 0.04 ? 'water' : 'grass', Math.abs(b) & 1, run, d) }
+      if (a !== b && this.walkW > 0.4 && this.status === 'online' && this.here && this.rig.footfall === undefined) { this.game.audio.palStep(this.pos, stepPower(this.gs)) }
     }
     const yawRate = angDiff(this.prevYaw, this.yaw) / Math.max(dt, 1e-4); this.prevYaw = this.yaw
     this.turnLean += (THREE.MathUtils.clamp(-yawRate * 0.02, -0.12, 0.12) * Math.min(1, sp) - this.turnLean) * (1 - Math.exp(-dt * 8))
@@ -296,7 +297,7 @@ export class RemotePlayer {
     this.game.adventure?.remoteFrame(this, fr)
     this.rig.apply(fr)
     const ff = this.rig.footfall // a clip-driven body: steps follow its own feet
-    if (ff !== undefined && ff !== this.lastFoot) { if (this.lastFoot >= 0 && this.walkW > 0.4 && this.status === 'online' && this.here) sound.step(waterDepth(this.pos.x, this.pos.z) > 0.04 ? 'water' : 'grass', ff & 1, this.tgt.run, Math.hypot(this.pos.x - this.game.ctl.pos.x, this.pos.z - this.game.ctl.pos.z)); this.lastFoot = ff }
+    if (ff !== undefined && ff !== this.lastFoot) { if (this.lastFoot >= 0 && this.walkW > 0.4 && this.status === 'online' && this.here) this.game.audio.palStep(this.pos, stepPower(this.gs)); this.lastFoot = ff }
     const away = !this.here; if (away) this.rig.root.visible = false; else if (this.elsewhere) this.rig.root.visible = true; this.elsewhere = away // in another place: not drawn here
     this.label.position.set(this.pos.x, this.rig.headWorld.y + 0.38, this.pos.z); this.label.visible = this.rig.root.visible
   }
@@ -393,8 +394,8 @@ export class Multiplayer {
     else if (n === 'npc') this.game.crowd.remoteTalk(Math.round(d.x ?? -1), (d.z ?? 0) > 0.5, r.pos)
     else if (n === 'dress') { const id = CHAR_IDS[Math.round(d.x ?? -1)]; if (id) this.onDress?.(id, this.name) }
     else if (n === 'jnote') { partnerWrote(); this.onNote?.(`${this.name} wrote in your journal.`) }
-    else if (n === 'bell') { if (Math.hypot(this.game.ctl.pos.x - r.pos.x, this.game.ctl.pos.z - r.pos.z) < 40) sound.chime('bell') }
-    else if (n === 'horn') { const far = Math.hypot(this.game.camera.position.x - r.pos.x, this.game.camera.position.z - r.pos.z); sound.horn(Math.max(0.15, 1 - far / 90)) }
+    else if (n === 'bell') { if (Math.hypot(this.game.ctl.pos.x - r.pos.x, this.game.ctl.pos.z - r.pos.z) < 40) sound.chime('bell', { x: r.pos.x, y: r.pos.y + 1, z: r.pos.z }) }
+    else if (n === 'horn') sound.horn(1, { x: r.pos.x, y: r.pos.y + 0.8, z: r.pos.z })
     else if (n === 'drag') { // they called me over: fly to their side
       if (d.x === undefined || d.z === undefined) return
       const at = this.fromPal(d.x, d.z)
@@ -406,7 +407,7 @@ export class Multiplayer {
     else if (n === 'pet') { const p = d.x === 1 ? this.game.clover : this.game.paapie; p.pet(2.6); this.game.spawnHeart(p.headPos()) } // x 1: the goat
     else if (n === 'whistle') { // they whistled: we hear it, and Paapie (if this screen runs it) answers them
       const far = Math.hypot(this.game.ctl.pos.x - r.pos.x, this.game.ctl.pos.z - r.pos.z)
-      if (far < 60) sound.whistle(Math.max(0.2, 1 - far / 60)); this.game.paapie.hear('remote'); this.game.clover.hear('remote'); this.onNote?.(`${this.name} whistled for Paapie`)
+      if (far < 80) sound.whistle(1, { x: r.pos.x, y: r.pos.y + 1.6, z: r.pos.z }); this.game.paapie.hear('remote'); this.game.clover.hear('remote'); this.onNote?.(`${this.name} whistled for Paapie`)
     } else if (n === 'ball') { const b = this.game.ball; if (d.x) { if (b.state !== 'mouth') b.hold('remote') } else if (b.state === 'hand' && b.owner === 'remote') b.hide() }
     else if (n === 'throw') { // their ball flies from their hand to the spot; Paapie brings it back to them
       if (d.x !== undefined && d.z !== undefined) { const hand = r.rig.handWorld ? r.rig.handWorld(new THREE.Vector3()) : new THREE.Vector3(r.pos.x, r.pos.y + 1.4, r.pos.z); this.game.ball.throw(hand, d.x, d.z, 'remote') }
