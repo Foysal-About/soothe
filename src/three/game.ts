@@ -3,6 +3,7 @@ import { Avatar } from './avatar'
 import { makeRig } from './skinned'
 import { charCard, makeCharacter, type CharId } from '../character/proc/registry'
 import { encodeLook, isRed, savedLook } from '../character/real/looks'
+import { encodeWear, savedWear } from '../character/real/catalog'
 import { defaultLook } from '../character/rig'
 import { hipPivot, type Rig } from '../character/rig'
 import type { Multiplayer, RemotePlayer } from './multiplayer'
@@ -45,6 +46,7 @@ import { Hollow, HOLLOW_EDGE, HOLLOW_GATE } from './hollow'
 import { Activities, type ActView } from './activities'
 import { Wildlife } from './wildlife'
 import { VILLAGE, Village, ZONES, zoneAt } from './village'
+import { BOUTIQUE, Boutique, bWorld, type ShopPoint } from './boutique'
 import { getProgress, remember, update as updateProgress } from '../progress'
 import { Travel } from './travel'
 import { airOK, fromWire, walkOK } from './atlas'
@@ -119,6 +121,8 @@ export class Game {
   clover!: Paapie
   readonly ball = new Ball()
   readonly village = new Village()
+  /** Linden Atelier, the clothes shop on the village green */
+  readonly boutique = new Boutique()
   readonly wild = new Wildlife()
   private zone: string | null = null; private zoneT = 0
   readonly acts = new Activities((t) => this.ctl.ev.message?.(t))
@@ -261,16 +265,16 @@ export class Game {
     }
      this.veg.flowerSpots.push(...this.cottage.spots)
     const tulips = buildTulipPatches(q, this.veg.solids); this.scene.add(tulips.group); this.homeExtra.push(tulips.group); this.veg.flowerSpots.push(...tulips.spots) // and the wild tulips
-    this.cam.col.walls = [...garden.solids, ...this.cottage.solids]; this.ctl.solids = [...this.veg.solids, ...this.village.solids, ...this.hollow.solids, this.swing.solid, ...garden.solids, ...this.benches.flatMap((b) => b.solids), ...this.cottage.solids, ...this.caves.solids]; this.paapie.solids = this.clover.solids = this.ctl.solids; this.paapie.onHeart = this.clover.onHeart = (p) => this.ambient.spawnHeart(p); this.ctl.swing = this.swing; this.ctl.boat = this.boat; this.ctl.car = this.car; this.car.solids = this.ctl.solids; this.parkCar(); this.ctl.bike = this.bike; this.bike.solids = this.ctl.solids; this.parkBike(); this.ctl.bigTrees = this.veg.bigTrees
+    this.cam.col.walls = [...garden.solids, ...this.cottage.solids, ...this.boutique.solids]; this.ctl.solids = [...this.veg.solids, ...this.village.solids, ...this.boutique.solids, ...this.hollow.solids, this.swing.solid, ...garden.solids, ...this.benches.flatMap((b) => b.solids), ...this.cottage.solids, ...this.caves.solids]; this.paapie.solids = this.clover.solids = this.ctl.solids; this.paapie.onHeart = this.clover.onHeart = (p) => this.ambient.spawnHeart(p); this.ctl.swing = this.swing; this.ctl.boat = this.boat; this.ctl.car = this.car; this.car.solids = this.ctl.solids; this.parkCar(); this.ctl.bike = this.bike; this.bike.solids = this.ctl.solids; this.parkBike(); this.ctl.bigTrees = this.veg.bigTrees
     this.ctl.ev = { ...ev, step: (_side, power, wet) => { if (this.avatar.footfall === undefined) { this.audio.myStep(stepPower(this.ctl.speed)); if (wet) this.water.splash(this.ctl.pos.x, this.ctl.pos.z, 0.25 + power * 0.3) } }, splash: (x, z) => { this.water.splash(x, z, 1.8); this.audio?.splash(x, z, 0.8); setTimeout(() => this.water.ripple(x, z, 1.2), 160) }, ripple: (x, z, s) => { this.water.ripple(x, z, s); ev.ripple?.(x, z, s) }, heart: (p) => { this.spawnHeart(p); ev.heart?.(p) } }
 
-    this.scene.add(this.acts.group, this.wild.group, this.village.group, this.events.group, this.caves.group, this.hunt.group); this.homeExtra.push(this.caves.group, this.hunt.group);
+    this.scene.add(this.acts.group, this.wild.group, this.village.group, this.boutique.group, this.events.group, this.caves.group, this.hunt.group); this.homeExtra.push(this.caves.group, this.hunt.group);
     { // the people: their day follows the shared sky and weather, so both partners see the same crowd with nothing sent
       const wet = () => { const w = getSettings().weather; return w === 'rain' || w === 'storm' || w === 'snow' }
       this.crowd = new Crowd(mobile, (T) => phaseOf(getSettings().sky, getSettings().cycle, T), wet)
       this.crowd.benches = this.benches; this.crowd.solids = this.ctl.solids; this.crowd.attach(canvas); this.scene.add(this.crowd.group)
       const tip = (name: string, p: { x: number; z: number }, why: string): Tip => ({ name, x: p.x, z: p.z, why })
-      this.crowd.tips = [tip('Lindenbrook', VILLAGE, 'Market stall, a well and the best buns anywhere.'), tip('Palm Cove', COVE, 'Turquoise water and a tiki bar on the sand.'), tip('Long Mere', MERE, 'Cabins, jetties and a campfire after dark.'),
+      this.crowd.tips = [tip('Lindenbrook', VILLAGE, 'Market stall, a well and the best buns anywhere.'), tip('Linden Atelier', BOUTIQUE, 'The clothes shop on the green. Juniper will let you try on everything.'), tip('Palm Cove', COVE, 'Turquoise water and a tiki bar on the sand.'), tip('Long Mere', MERE, 'Cabins, jetties and a campfire after dark.'),
         tip('Hayfield', FARMSTEAD, 'Windmills, a big red barn and sunflowers.'), tip('Alpenrose', ALPENROSE, 'A snowy hamlet up the mountain road.'), tip('the observatory', OBSERVATORY, 'Look through the telescope on a clear night.'),
         tip('Lumen Ridge', BASE_CAMP, 'A proper climb, best done with a friend.'), tip('Emerald Hollow', HOLLOW_GATE, 'A jungle full of glowing orchids. Not after dark, though.'), tip('the flower garden', GARDEN, 'Roses, tulips and a heart-shaped bed.'),
         tip('the pond', POND, 'Koi, lily pads and a swing in the old tree.'), tip(GROTTO.name, GROTTO, 'A cave full of glowworms.'), tip(SCENIC[0].name, SCENIC[0], 'The best sunset in the whole meadow.')]
@@ -280,7 +284,7 @@ export class Game {
       this.crowd.onVoice = (k, x, y, z, id, len) => this.audio.npc(k, x, y, z, id, len)
       this.crowd.onStep = (x, y, z, pw) => this.audio.npcStep(x, y, z, pw)
     }
-    this.hunt.onSay = (s) => this.ctl.ev.message?.(s)
+    this.hunt.onSay = (s) => this.ctl.ev.message?.(s); this.boutique.onSay = (s) => this.ctl.ev.message?.(s)
     this.hunt.onOpen = (sv, day) => { // both screens: the souvenir goes in the journal (once per day)
       if (getProgress().hunt.day === day && getProgress().hunt.stage >= 5) return
       const had = getProgress().souvenirs.includes(sv.key)
@@ -401,7 +405,7 @@ export class Game {
   homeObjects(): THREE.Object3D[] {
     return [...this.homeExtra, this.veg.group, this.water.group, this.car.group, this.car.effects, this.bike.group, this.swing.group, this.boat.group, this.boat.dock, this.flock.group,
       this.hollow.group, ...this.ghost.parts, ...this.benches.map((b) => b.group), this.cottage.group, this.paapie.group, this.clover.group, this.ball.mesh, this.acts.group, this.wild.group,
-      this.village.group, this.horror.root, this.aimRing, this.aimDots, ...this.outer.objects]
+      this.village.group, this.boutique.group, this.horror.root, this.aimRing, this.aimDots, ...this.outer.objects]
   }
   /** the sky from the settings, with the weather a destination always has (snow in the peaks) */
   applySky() { const s = getSettings(); this.atmo.set(s.sky, this.travel.weather ?? (this.travel.away ? null : this.outer?.weather) ?? s.weather) }
@@ -449,9 +453,11 @@ export class Game {
   charId: CharId | null = null
   /** a Red body's packed look (sent to the partner as `rl`), null for other bodies */
   redCode: number | null = null
+  /** a Red body's outfit code (sent as `rw`), null for other bodies */
+  wearCode: string | null = null
   /** put on a character: position, camera, seat and progress are untouched, only the body is swapped */
   private lastFoot = -1
-  equip(id: CharId) { this.charId = id; this.redCode = isRed(id) ? encodeLook(savedLook(id)) : null; this.setRig(makeCharacter(id, defaultLook(charCard(id).role), makeRig)) }
+  equip(id: CharId) { this.charId = id; this.redCode = isRed(id) ? encodeLook(savedLook(id)) : null; this.wearCode = isRed(id) ? encodeWear(savedWear(id, savedLook(id))) : null; this.setRig(makeCharacter(id, defaultLook(charCard(id).role), makeRig)) }
   /** place the player instantly (used to restore the saved position) */
   /** sky and weather are shared in a couple: a change made here is sent once, one that came from the partner (netSky) is not sent back */
   skyKey = ''; netSky = ''
@@ -534,7 +540,7 @@ export class Game {
   /** Space on foot: a jump (in flight Space climbs, in the car it is the handbrake; hiding in Nightfall it holds your breath) */
   jump() { if (this.input.active && !this.ctl.flying && !this.ctl.seat && !(this.frozen > 0) && !this.horror.hiding) { if (this.ctl.jump()) { this.mp?.sendNow(); buzz(12) } } }
   /** E: the mountain's current interaction if there is one, else a wave */
-  interact() { if (this.horror?.interact()) return; if (this.travel.away) { const v = this.travel.view(); if (v.spot?.kind === 'use') { this.travel.use(v.spot.i); return } } if (this.adventure?.interact()) return; if (this.crowd.near && this.onTalk) { this.talkVillager(); return } this.ctl.wave() }
+  interact() { if (this.horror?.interact()) return; if (this.boutique.near && this.onShop) { this.onShop(this.boutique.near.slot); return } if (this.travel.away) { const v = this.travel.view(); if (v.spot?.kind === 'use') { this.travel.use(v.spot.i); return } } if (this.adventure?.interact()) return; if (this.crowd.near && this.onTalk) { this.talkVillager(); return } this.ctl.wave() }
   /** letter keys the input does not handle itself (Nightfall's L, R, T, V) */
   key(k: string) { if (k === 'v' && !this.horror?.on && this.outer.toggleCockpit()) return; this.horror?.key(k) }
   /** Q: offer your hand, take theirs, or let go */
@@ -609,6 +615,17 @@ export class Game {
   /** standing on the lawn in front of the porch */
   houseNear() { if (this.travel.away || this.cottage.inside || this.ctl.seat || this.ctl.posture !== 'stand' || this.ctl.flying) return false; const l = cottageLocal(this.ctl.pos.x, this.ctl.pos.z); return Math.abs(l.lx - 1) < 4.5 && l.lz > 3.5 && l.lz < 8.5 }
   enterHouse() { const c = cottageWorld(0.3, 0.9); this.ctl.walkTo(c.x, c.z) }
+  /** the boutique: App opens the shop at a rail's category (`all`: everything, `outfits`: the wardrobe) */
+  onShop?: (slot: ShopPoint['slot']) => void
+  /** standing outside the boutique's door, on foot */
+  shopDoorNear() {
+    if (this.travel.away || this.boutique.inside || this.ctl.seat || this.ctl.flying || this.horror.on) return false
+    const d = bWorld(0, 5.6); return Math.hypot(this.ctl.pos.x - d.x, this.ctl.pos.z - d.z) < 4.5
+  }
+  /** walk in through the door, to the middle of the shop floor */
+  enterShop() { const c = this.ctl; c.cancel(); for (const [lx, lz] of [[0, 5.2], [0, 3.2], [0.2, 1.4]]) { const w = bWorld(lx, lz); c.queue.push({ k: 'walk', x: w.x, z: w.z, r: 0.35 }) } }
+  /** step out onto the green, facing it */
+  leaveShop() { const p = bWorld(0, 5.6); this.teleport(p.x, p.z, BOUTIQUE.yaw); this.mp?.sendNow() }
   get inHouse() { return !this.travel.away && this.cottage.inside }
   /** step straight out onto the front path, facing away from the door */
   leaveHouse() { const p = cottageWorld(1.0, 5.4); this.teleport(p.x, p.z, COTTAGE.yaw); this.mp?.sendNow() }
@@ -861,6 +878,7 @@ export class Game {
     if (!away) this.swing.update(dt, t)
     const people = this.people; people.length = 0; people.push(this.ctl.pos); if (this.mp?.remote) people.push(this.mp.remote.pos)
     if (!away) { this.flock.update(Date.now() / 1000, dt, people); this.wild.update(Date.now() / 1000, dt, people, this.nightK, this.moods()); this.village.setNight(this.nightK) }
+    this.boutique.update(dt, this.ctl.pos.x, this.ctl.pos.z, !away && this.input.active && !this.horror.on, this.nightK)
     { const r = this.mp?.remote, pal = r && r.status === 'online' && r.here && r.rig.root.visible ? r : null, st = getSettings(), c = this.ctl
       this.crowd.update(dt, Date.now() / 1000, {
         me: c.pos, meSpeed: c.speed, meYaw: c.faceYaw, meBusy: !!c.seat || c.flying || c.swimming || this.frozen > 0 || !!c.held || !!c.inVehicle,
@@ -933,7 +951,7 @@ export class Game {
     }
     this.cam.sky += ((this.napping && this.napped ? 1 : 0) - this.cam.sky) * (1 - Math.exp(-dt * 1.6))
     this.avatar.root.visible = this.cam.sky < 0.7 // seen from inside your own head: hide the body
-    this.cam.indoor = (this.inHouse || (!away && this.caves.k > 0.5)) && !this.ctl.flyW ? 1 : 0
+    this.cam.indoor = (this.inHouse || this.boutique.inside || (!away && this.caves.k > 0.5)) && !this.ctl.flyW ? 1 : 0
     this.cam.jumping = this.ctl.air && !this.ctl.flying
     this.cam.under = this.ctl.dive > 0.4
     this.cam.swim = this.ctl.swimming && !this.ctl.seat

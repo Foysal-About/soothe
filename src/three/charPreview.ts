@@ -5,6 +5,9 @@ import { applyEmote, clone, POSTURES, type Pose } from '../character/pose'
 import { charCard, makeCharacter, type CharId } from '../character/proc/registry'
 import { assets, loadAssets } from './models'
 import { encodeLook, isRed, savedLook } from '../character/real/looks'
+import { encodeWear, savedWear, type Wear } from '../character/real/catalog'
+import { RedHuman } from '../character/real/RedHuman'
+import type { RedId } from '../character/real/looks'
 
 const thumbs = new Map<string, string>()
 /**
@@ -85,13 +88,27 @@ export class CharPreview {
     rig.apply(idleFrame(0, 0.016, null))
   }
 
+  /** a Red body in a given outfit (the boutique's try-on): built now (it takes a moment) and swapped in place, keeping the turn */
+  showRed(id: RedId, wear: Wear) {
+    ++this.token
+    const rig = new RedHuman(id, savedLook(id), undefined, wear)
+    if (this.disposed) { rig.dispose?.(); return }
+    if (this.out) { this.scene.remove(this.out.rig.root); this.out.rig.dispose?.(); this.out = null }
+    if (this.cur) { this.scene.remove(this.cur.rig.root); this.cur.rig.dispose?.() }
+    this.cur = { rig, id }; this.inT = 1; this.scene.add(rig.root)
+    rig.apply(idleFrame(this.t, 0.016, null))
+  }
+  /** turn the stage by a step (the rotate buttons) */
+  turn(by: number) { this.yaw += by; this.idle = -3 }
+  get zoomLevel() { return this.zoom }
+
   /** a gesture to inspect: wave, dance, or null for the idle */
   gesture(n: string | null) { this.emote = n ? { n, t: 0, d: n === 'dance' ? 6 : 2.6 } : null }
 
   /** a small portrait of a procedural character (or one whose models are already loaded) as an image URL */
   static thumb(id: CharId, size = 220): string | null {
     if (charCard(id).kind === 'glb' && !assets) return null
-    const key = `${id}:${isRed(id) ? encodeLook(savedLook(id)) : ''}:${size}`, hit = thumbs.get(key)
+    const key = `${id}:${isRed(id) ? encodeLook(savedLook(id)) + encodeWear(savedWear(id, savedLook(id))) : ''}:${size}`, hit = thumbs.get(key)
     if (hit) return hit // portraits are kept (per look for a Red body, which takes a moment to build)
     const r = thumbRenderer(), c = r.domElement; r.setPixelRatio(1); r.setSize(size, Math.round(size * 1.15), false)
     const sc = new THREE.Scene(); sc.add(new THREE.HemisphereLight('#fff4e4', '#b8c8a6', 1.3)); const k = new THREE.DirectionalLight('#fff0d8', 2.4); k.position.set(2, 3, 3.5); sc.add(k)

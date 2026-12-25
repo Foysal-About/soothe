@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { Safe } from './ui/Safe'
 import { NpcTalk } from './ui/NpcTalk'
 import { Game } from './three/game'
@@ -17,7 +17,7 @@ import { charCard, defaultChar, isCharId, saveChar, savedChar, type CharId } fro
 import { loadAssets } from './three/models'
 import { LoadBar } from './ui/LoadBar'
 import { Multiplayer } from './three/multiplayer'
-import { Net, api, configured, dummy, hasSession, oauthError, onSignedOut, rememberChar, signOut } from './net/client'
+import { Net, api, configured, dummy, hasSession, oauthError, onSignedOut, rememberChar, rememberWardrobe, signOut } from './net/client'
 import type { Me, Presence } from './net/state'
 import { LoopNet, devMe } from './net/loopback'
 import { localSaveState } from './net/local'
@@ -34,6 +34,9 @@ import { HorrorHud, NightfallStart } from './ui/HorrorHud'
 import { RealmHud, TravelPanel } from './ui/Travel'
 import type { TravelView } from './three/travel'
 import { RotateCard, goLandscape, useAutoFullscreen } from './ui/Landscape'
+const Boutique = lazy(() => import('./ui/Boutique').then((m) => ({ default: m.Boutique }))) // the shop's UI loads the first time it opens
+import { mergeAccount, shopHooks } from './shop'
+import { isRed, type RedId } from './character/real/looks'
 
 type Act = [icon: string, label: string, fn: () => void, keepOpen?: boolean]
 /** the Together panel: gestures that stay open for repeats, moves and shared moments that close it */
@@ -102,6 +105,8 @@ export default function App() {
   const [pup, setPup] = useState({ near: false, goat: false, fire: false, busy: false, follow: false, hold: false, house: false, inside: false, brew: false, cook: false }) // Paapie, Clover, the hearth and the house
   const [panel, setPanel] = useState<Panel | 'pause' | 'leave' | 'journal' | null>(null)
   const [myChar, setMyChar] = useState<CharId | null>(() => savedChar()) // the body I chose; null = my role's own
+  const [shopUi, setShopUi] = useState<{ mode: 'shop' | 'wardrobe'; start: string } | null>(null) // the boutique or the wardrobe panel
+  const [bq, setBq] = useState<{ door: boolean; inside: boolean; near: string | null }>({ door: false, inside: false, near: null }) // Linden Atelier chips
   useAutoFullscreen(started)
   const [adv, setAdv] = useState<AdventureView | null>(null) // Lumen Ridge panel
   const [drag, setDrag] = useState<string | null>(null) // G: Drag them / Let go / Pull free
@@ -139,6 +144,7 @@ export default function App() {
       setFlying(g.ctl.flying && g.ctl.flyPhase !== 'landing'); setSwim(g.ctl.swimming)
       setChained(g.tether.on)
       const u = { near: g.pupNear(), goat: g.goatNear(), fire: g.fireNear(), busy: g.paapie.fetching, follow: g.paapie.following, hold: g.holdingBall, house: g.houseNear(), inside: g.inHouse && !g.ctl.flying, brew: g.brewing, cook: g.cookBusy }
+      { const v = { door: g.shopDoorNear(), inside: g.boutique.inside && !g.ctl.flying, near: g.boutique.near?.label ?? null }; setBq((o) => (o.door === v.door && o.inside === v.inside && o.near === v.near ? o : v)) }
       setPup((o) => (o.near === u.near && o.goat === u.goat && o.fire === u.fire && o.busy === u.busy && o.follow === u.follow && o.hold === u.hold && o.house === u.house && o.inside === u.inside && o.brew === u.brew && o.cook === u.cook ? o : u))
     }
     return () => clearInterval(id)
@@ -161,6 +167,7 @@ export default function App() {
     } catch (e) { setError(String(e)); return }
     g.input.onLock = setLocked
     g.onTalk = (id) => { if (document.pointerLockElement) document.exitPointerLock(); g.input.hold(true); setTalkId(id) }
+    g.onShop = (slot) => { if (document.pointerLockElement) document.exitPointerLock(); g.input.hold(true); setShopUi({ mode: 'shop', start: slot }) }
     game.current = g
     if (import.meta.env.DEV) (window as unknown as { game: Game }).game = g
     const id = requestAnimationFrame(() => setReady(true))
@@ -187,6 +194,7 @@ export default function App() {
     g.mySlot = w.myRole === 'gf' ? 1 : 0
     const url = dev ? new URLSearchParams(location.search).get('char') : null
     const s = mine.state
+    shopHooks.sync = rememberWardrobe; mergeAccount(me.user.wd) // owned clothes and outfits follow the account (real backend)
     g.equip(isCharId(url) ? url : me.user.cid ?? s?.cid ?? savedChar(me.user.id) ?? defaultChar(w.myRole!)) // the account's choice follows it to any device
     if (s) g.teleport(s.x, s.z, s.yaw, s.po === 'perch' ? 'stand' : s.po); else g.teleport(0, 0, 2.1)
     g.adventure.load(s, other?.state)
@@ -370,6 +378,14 @@ export default function App() {
           <button className="chip" onClick={() => game.current?.talkVillager()}><Icon n="chat" />E · Talk to {npc.name}</button>
         </div>
       )}
+      {ui && !panel && !shopUi && talkId === null && (bq.door || bq.inside) && (
+        <div className="absolute left-1/2 top-[30%] flex -translate-x-1/2 flex-col items-center gap-2" role="group" aria-label="Linden Atelier">
+          {bq.door && <button className="chip" onClick={act(() => game.current?.enterShop())}><Icon n="home" />Step into Linden Atelier</button>}
+          {bq.inside && bq.near && <button className="chip" onClick={() => game.current?.interact()}><Icon n="hand" />E · {bq.near}</button>}
+          {bq.inside && !bq.near && <button className="chip" onClick={() => game.current?.onShop?.('all')}><Icon n="eye" />Browse the whole shop</button>}
+          {bq.inside && <button className="chip" onClick={act(() => game.current?.leaveShop())}><Icon n="exit" />Step outside</button>}
+        </div>
+      )}
       {talkId !== null && game.current && <NpcTalk crowd={game.current.crowd} id={talkId} onClose={() => { setTalkId(null); game.current?.input.hold(!!panelRef.current) }} />}
 
       {ui && (sw.near || sw.on) && (
@@ -507,9 +523,13 @@ export default function App() {
       </div>
       </Safe></div>
       <Safe name="panels">
-      {panel === 'pause' && <PauseMenu coupled={coupled} code={me?.world?.code} onResume={resume} onSettings={() => setPanel('settings')} onCharacters={() => setPanel('characters')} onJournal={() => setPanel('journal')} onHome={() => (coupled ? setPanel('leave') : goHome())} />}
+      {panel === 'pause' && <PauseMenu coupled={coupled} code={me?.world?.code} onResume={resume} onSettings={() => setPanel('settings')} onCharacters={() => setPanel('characters')} onWardrobe={() => { setPanel(null); game.current?.input.hold(true); setShopUi({ mode: 'wardrobe', start: 'all' }) }} onJournal={() => setPanel('journal')} onHome={() => (coupled ? setPanel('leave') : goHome())} />}
       {panel === 'characters' && <CharacterPicker current={myChar ?? defaultChar(me?.world?.myRole ?? 'bf')} onEquip={equip} onClose={() => (started ? setPanel('pause') : setPanel(null))} />}
       {panel === 'dress' && <CharacterPicker forName={partner?.name ?? 'them'} current={game.current?.mp?.remote?.charId ?? 'gf'} onEquip={(id) => { game.current?.mp?.dress(id); say(`You chose ${charCard(id).name} for ${partner?.name ?? 'them'}.`); resume() }} onClose={resume} />}
+      {shopUi && <Suspense fallback={null}><Boutique mode={shopUi.mode} start={shopUi.start} current={game.current?.charId ?? null}
+        body={(() => { const c = game.current?.charId ?? myChar; return c && isRed(c) ? c : ((game.current?.mySlot ?? 0) === 1 ? 'rg' : 'rb') as RedId })()}
+        onClose={() => { setShopUi(null); game.current?.input.hold(!!panelRef.current) }}
+        onWear={(id, now) => { const g = game.current; if (now) equip(id); else if (g && g.charId === id) g.equip(id) }} /></Suspense>}
       {panel === 'leave' && <LeaveConfirm code={me?.world?.code} onStay={() => setPanel('pause')} onLeave={goHome} />}
       {panel === 'settings' && <SettingsPanel me={me} onMe={setMe} onClose={() => (started ? setPanel('pause') : setPanel(null))} />}
       {panel === 'journal' && <JournalPanel shared={coupled} onClose={() => setPanel('pause')} />}

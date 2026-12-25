@@ -39,7 +39,7 @@ async function toMe(): Promise<Me> {
   const cid = user.user_metadata?.cid
   const display = pr?.username || pr?.display || (user.user_metadata?.display as string) || (user.email ?? 'Friend').split('@')[0]
   return {
-    user: { id: user.id, name: user.email ?? '', display, username: pr ? pr.username : display, avatar: pr?.avatar_url ?? null, cid: isCharId(cid) ? cid : null },
+    user: { id: user.id, name: user.email ?? '', display, username: pr ? pr.username : display, avatar: pr?.avatar_url ?? null, cid: isCharId(cid) ? cid : null, wd: user.user_metadata?.wd ?? null },
     world: w && { id: w.id, code: w.code, myRole: w.my_role, members: w.members.map((m) => ({
       userId: m.user_id, display: m.display, role: m.role, appearance: m.appearance, status: 'offline' as Presence, state: cleanState(m.last_state),
     })) },
@@ -112,6 +112,8 @@ export function oauthError(): string {
 }
 /** keep the chosen body with the account (auth user metadata, no table), so another device starts as the same character */
 export function rememberChar(cid: CharId) { if (!dummy && configured) void supa().then((sb) => sb.auth.updateUser({ data: { cid } })).catch(() => {}) }
+/** keep the boutique's wardrobe with the account the same way (owned items, outfits, petals spent, what each Red body wears) */
+export function rememberWardrobe(wd: unknown) { if (!dummy && configured) void supa().then((sb) => sb.auth.updateUser({ data: { wd } })).catch(() => {}) }
 /** tell the app when the session ends elsewhere (expired, signed out in another tab) */
 export async function onSignedOut(f: () => void) { if (!dummy) (await supa()).auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') f() }) }
 export const signOut = async () => { if (dummy) return localSignOut(); await (await supa()).auth.signOut() }

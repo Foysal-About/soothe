@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { CATALOG, HAIR_COLORS, saveLook, savedLook, type RedId, type RedLook } from '../character/real/looks'
 
 /**
- * The wardrobe for a Red body: hair, hair colour, outfit, shoes, facial hair (him) and accessories. Every change is saved on
+ * The style of a Red body: hair, hair colour and facial hair (him); clothes live in the Wardrobe and at Linden Atelier. Every change is saved on
  * this device at once and `onChange` rebuilds the preview (and the body in the world, if it is the one being worn).
  */
 export function RedStyle({ id, onChange }: { id: RedId; onChange: () => void }) {
@@ -26,15 +26,8 @@ export function RedStyle({ id, onChange }: { id: RedId; onChange: () => void }) 
             className="h-7 w-7 rounded-full border-2 transition-transform" style={{ background: `linear-gradient(160deg, ${h.tip}, ${h.root})`, borderColor: look.color === i ? '#4a5a3a' : 'transparent', transform: look.color === i ? 'scale(1.12)' : undefined }} />
         ))}
       </div>
-      {row('Outfit', C.outfit, look.outfit, 'outfit')}
-      {row('Shoes', C.shoes, look.shoes, 'shoes')}
       {id === 'rb' && row('Face', C.extra, look.extra, 'extra')}
-      <div className="flex flex-wrap gap-1.5">
-        {C.acc.map((a, i) => {
-          const on = ((look.acc >> i) & 1) === 1
-          return <button key={a.id} aria-pressed={on} className="chip !min-h-8 !px-3 !text-xs" data-on={on} style={on ? { background: '#dfe8cf' } : undefined} onClick={() => set({ acc: look.acc ^ (1 << i) })}>{on ? '✓ ' : ''}{a.name}</button>
-        })}
-      </div>
+      <p className="text-xs text-moss/60">Clothes, shoes and accessories: open the Wardrobe from the menu, or visit Linden Atelier in Lindenbrook.</p>
     </div>
   )
 }

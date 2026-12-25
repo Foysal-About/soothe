@@ -105,10 +105,12 @@ export class RemotePlayer {
   private cid: CharId | null = null
   /** their Red look (packed), if they wear a Red body */
   private rl: number | null = null
+  /** their Red outfit code, if they wear a Red body and run a build with the boutique */
+  private rw: string | null = null
   /** the body they wear now */
   get charId(): CharId { return this.cid ?? defaultChar(this.member.role ?? 'gf') }
   constructor(game: Game, member: Member) {
-    this.game = game; this.member = member; this.status = member.status; this.cid = member.state?.cid ?? null; this.rl = member.state?.rl ?? null
+    this.game = game; this.member = member; this.status = member.status; this.cid = member.state?.cid ?? null; this.rl = member.state?.rl ?? null; this.rw = member.state?.rw ?? null
     this.build()
     if (member.state) this.snap(member.state)
     this.applyStatus()
@@ -118,7 +120,7 @@ export class RemotePlayer {
     const m = this.member
     this.rig?.dispose?.(); if (this.rig) this.game.scene.remove(this.rig.root)
     const role = m.role ?? 'gf'
-    this.rig = makeCharacter(this.cid ?? defaultChar(role), m.appearance ?? defaultLook(role), makeRig, this.rl); this.rig.ground = groundY // feet on the slope, same as ours
+    this.rig = makeCharacter(this.cid ?? defaultChar(role), m.appearance ?? defaultLook(role), makeRig, this.rl, this.rw); this.rig.ground = groundY // feet on the slope, same as ours
     this.game.scene.add(this.rig.root)
     this.rig.root.visible = !!m.state || this.buf.length > 0 // a rebuilt rig stays shown once we have heard from them
   }
@@ -177,7 +179,7 @@ export class RemotePlayer {
       this.game.bike.receive({ x: s.yx, z: s.yz, yaw: s.yw ?? 0, v: s.yv ?? 0, steer: s.ys ?? 0 })
       if (this.game.bikeOwner !== 'me' || s.yt === 1) this.game.bikeOwner = 'remote'
     }
-    const restyled = s.rl !== undefined && s.rl !== this.rl; if (s.rl !== undefined) this.rl = s.rl
+    const restyled = (s.rl !== undefined && s.rl !== this.rl) || (s.rw !== undefined && s.rw !== this.rw); if (s.rl !== undefined) this.rl = s.rl; if (s.rw !== undefined) this.rw = s.rw
     if (s.cid && s.cid !== (this.cid ?? defaultChar(this.member.role ?? 'gf'))) { this.cid = s.cid; this.build(); this.applyStatus() } // they changed character: swap the body, keep everything else
     else if (restyled && s.cid && (s.cid === 'rb' || s.cid === 'rg')) { this.build(); this.applyStatus() } // same Red body, new hair or clothes
     if (s.jc) this.game.hollow.merge(s.jc)
@@ -459,7 +461,7 @@ export class Multiplayer {
     if (this.sendAcc >= every || key !== this.lastKey) {
       this.sendAcc = 0; this.lastKey = key; sent.x = c.pos.x; sent.y = c.pos.y; sent.z = c.pos.z; sent.yaw = c.yaw
       const w = toWire(c.pos.x, c.pos.z)
-      this.net.send({ t: 's', s: { tm: Math.round(performance.now()) % 1e7, x: w.x, y: c.pos.y, z: w.z, yaw: Math.atan2(Math.sin(c.yaw), Math.cos(c.yaw)), sp: c.speed, run: c.run, po: c.posture, em: c.emote?.n ?? null, ed: c.emote?.d ?? 0, ei: c.emoteSeq, br: c.breathing ? 1 : 0, sg, sa: sg ? c.swing!.angle : 0, sv: sg ? c.swing!.vel : 0, bt, bp: b.p, bv: b.v, bd: b.dir, bl: b.lat, fl: c.flying || this.game.tether.hopping ? 1 : 0, ch: this.game.tether.on ? 1 : 0, ...(this.game.charId ? { cid: this.game.charId } : {}), ...(this.game.redCode != null ? { rl: this.game.redCode } : {}), ...this.carFields(ct, car), ...this.bikeFields(yt), ...this.game.fleet.payload(vme), ...(this.game.hollow.mask ? { jc: this.game.hollow.mask } : {}), ...this.game.adventure?.payload(), ...this.skyFields(), ...this.game.horror.payload(), ...pup, ...kid, ...boo, ...this.realmFields(w.rg), ...this.game.hunt.payload() } })
+      this.net.send({ t: 's', s: { tm: Math.round(performance.now()) % 1e7, x: w.x, y: c.pos.y, z: w.z, yaw: Math.atan2(Math.sin(c.yaw), Math.cos(c.yaw)), sp: c.speed, run: c.run, po: c.posture, em: c.emote?.n ?? null, ed: c.emote?.d ?? 0, ei: c.emoteSeq, br: c.breathing ? 1 : 0, sg, sa: sg ? c.swing!.angle : 0, sv: sg ? c.swing!.vel : 0, bt, bp: b.p, bv: b.v, bd: b.dir, bl: b.lat, fl: c.flying || this.game.tether.hopping ? 1 : 0, ch: this.game.tether.on ? 1 : 0, ...(this.game.charId ? { cid: this.game.charId } : {}), ...(this.game.redCode != null ? { rl: this.game.redCode } : {}), ...(this.game.wearCode != null ? { rw: this.game.wearCode } : {}), ...this.carFields(ct, car), ...this.bikeFields(yt), ...this.game.fleet.payload(vme), ...(this.game.hollow.mask ? { jc: this.game.hollow.mask } : {}), ...this.game.adventure?.payload(), ...this.skyFields(), ...this.game.horror.payload(), ...pup, ...kid, ...boo, ...this.realmFields(w.rg), ...this.game.hunt.payload() } })
     }
   }
 

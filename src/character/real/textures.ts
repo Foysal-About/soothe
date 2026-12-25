@@ -54,6 +54,15 @@ export const floral = (ground: string, petal: string, petal2: string, leaf: stri
   void G
 })
 
+/** a tileable check (flannel, tartan): broad bands of the line colour both ways, crossing darker, with a fine overcheck */
+export const check = (ground: string, line: string) => tex(`check:${ground}${line}`, 256, 256, (g, s) => {
+  g.fillStyle = ground; g.fillRect(0, 0, s, s)
+  const band = (a: number, w: number, col: string, alpha: number) => { g.globalAlpha = alpha; g.fillStyle = col; g.fillRect(a, 0, w, s); g.fillRect(0, a, s, w) }
+  band(0, s * 0.34, line, 0.55); band(s * 0.5, s * 0.12, line, 0.45); band(s * 0.78, s * 0.04, '#f4efe4', 0.35); band(s * 0.2, s * 0.02, '#f4efe4', 0.25)
+  g.globalAlpha = 1
+  const r = rng(11); for (let i = 0; i < 2600; i++) { g.fillStyle = `rgba(${r() < 0.5 ? '255,255,255' : '0,0,0'},0.05)`; g.fillRect(r() * s, r() * s, 1 + r() * 2, 1) } // brushed flannel
+})
+
 /** woven fabric height (grey = flat): plain weave for cotton/linen, twill for wool and denim */
 export const weave = (kind: 'plain' | 'twill' | 'knit') => tex('weave:' + kind, 256, 256, (g, s) => {
   g.fillStyle = '#808080'; g.fillRect(0, 0, s, s)

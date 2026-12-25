@@ -71,3 +71,53 @@ test.each(['rg', 'rb'] as const)('%s builds within budget, skinned soundly, and 
   expect(Math.abs(rig.headWorld.y - rig.height)).toBeLessThan(0.05)
   rig.dispose()
 }, 30000)
+
+test('an outfit packs into a short code and back; unknown or misplaced items are dropped', async () => {
+  const { ITEMS, SLOTS, decodeWear, encodeWear, defaultWear, resolveWear, wearItem, itemIndex } = await import('./catalog')
+  for (const id of ['rb', 'rg'] as const) {
+    const w = defaultWear(id), code = encodeWear(w)
+    expect(code).toMatch(/^[0-9a-z]{33}$/)
+    expect(decodeWear(code)).toEqual(w)
+    expect(resolveWear(id, {}).top).toBeDefined(); expect(resolveWear(id, {}).shoes).toBeDefined()
+  }
+  // every item survives the round trip in its own slot, with its last colourway
+  ITEMS.forEach((it, i) => { const w = { [it.slot]: [i, it.v.length - 1] }; expect(decodeWear(encodeWear(w))).toEqual(w) })
+  expect(new Set(ITEMS.map((x) => x.id)).size).toBe(ITEMS.length)
+  // a dress takes the place of the bottom, and a bottom takes off a dress
+  const dressI = itemIndex.get('f-gown')!, jeans = itemIndex.get('f-skinny')!
+  let w = wearItem(defaultWear('rg'), jeans, 0); w = wearItem(w, dressI, 0); expect(w.bottom).toBeUndefined()
+  w = wearItem(w, jeans, 1); expect(w.top).toBeUndefined(); expect(resolveWear('rg', w).top).toBeDefined()
+  // garbage: wrong length, an item in the wrong slot, a variant past the end
+  expect(decodeWear('x')).toBeNull(); expect(decodeWear(12)).toBeNull()
+  const shoe = itemIndex.get('m-cowboy')!, bad = SLOTS.map((s) => (s === 'top' ? (shoe + 1).toString(36).padStart(2, '0') + '0' : '00z')).join('')
+  expect(decodeWear(bad)).toEqual({})
+  const base = { x: 0, y: 0, z: 0, yaw: 0, sp: 0, run: 0, po: 'stand', em: null, ed: 0, ei: 0, br: 0, sg: 0, sa: 0, sv: 0, bt: 0, bp: 0, bv: 0, bd: 0, cid: 'rg' }
+  expect(cleanState({ ...base, rw: encodeWear(defaultWear('rg')) })?.rw).toBe(encodeWear(defaultWear('rg')))
+  expect(cleanState({ ...base, rw: 'DROP TABLE' })?.rw).toBeUndefined()
+})
+
+test.each(['rb', 'rg'] as const)('every %s item builds and is meshed (outfits round-robin through the stock)', async (id) => {
+  const { ITEMS, stockFor, SLOTS } = await import('./catalog')
+  const by = new Map(SLOTS.map((s) => [s, stockFor(id).filter((it) => it.slot === s && !it.fills)]))
+  const dresses = stockFor(id).filter((it) => it.fills)
+  const n = Math.max(...[...by.values()].map((l) => l.length))
+  for (let k = 0; k < n + dresses.length; k++) {
+    const w: Record<string, [number, number]> = {}
+    for (const [s, l] of by) if (l.length) { const it = l[(k + s.length) % l.length]; w[s] = [ITEMS.indexOf(it), k % it.v.length] }
+    if (k >= n) { const it = dresses[k - n]; w.top = [ITEMS.indexOf(it), k % it.v.length]; delete w.bottom }
+    const rig = new RedHuman(id, DEFAULT_LOOK[id], 0.65, w); rig.terrain = false
+    const parts = rig.red.build.parts
+    for (const s of ['top', 'outer', 'bottom'] as const) {
+      const e = w[s]; if (!e) continue
+      const g = ITEMS[e[0]].g
+      if (g.k === 'skirt' || (s === 'outer' && g.k === 'braces')) continue
+      expect(parts, `${ITEMS[e[0]].id} has no mesh`).toContain(`cloth-${s}`)
+    }
+    expect(parts).toContain('cloth-shoe')
+    if (w.bottom && ITEMS[w.bottom[0]].g.k === 'skirt') expect(rig.red.sway.length).toBeGreaterThan(0)
+    expect(rig.red.build.tris).toBeLessThan(200000)
+    for (let f = 0; f < 3; f++) rig.apply(idleFrame(f / 60, 1 / 60, null))
+    rig.root.traverse((o) => { const m = o as THREE.SkinnedMesh; if (m.isSkinnedMesh) { const p = m.geometry.attributes.position; for (let i = 0; i < p.count; i += 97) expect(Number.isFinite(p.getX(i) + p.getY(i) + p.getZ(i))).toBe(true) } })
+    rig.dispose()
+  }
+}, 240000)

@@ -6,6 +6,7 @@ import { windU } from '../../three/vegetation'
 import { REST_CURL, setCurl } from './anatomy'
 import { buildRed, type RedBody } from './build'
 import type { RedId, RedLook } from './looks'
+import type { Wear } from './catalog'
 
 const damp = (a: number, b: number, k: number, dt: number) => a + (b - a) * (1 - Math.exp(-k * dt))
 /** build density: phones get a coarser body and fewer hair cards */
@@ -28,8 +29,8 @@ export class RedHuman extends ProceduralHuman {
   // scratch vectors for the springs (they run every frame for every Red body: no garbage per frame)
   private w = [0, 1, 2, 3, 4, 5, 6].map(() => new THREE.Vector3())
 
-  constructor(id: RedId, look: RedLook, quality = redQuality()) {
-    const red = buildRed(id, look, quality)
+  constructor(id: RedId, look: RedLook, quality = redQuality(), wear?: Wear) {
+    const red = buildRed(id, look, quality, wear)
     // from the A-pose the skin was bound in to the rig's neutral stand (the motion code writes angles from zero)
     const sk = red.sk
     for (const g of [...sk.upper, ...sk.lower, ...sk.hand, ...sk.thigh, ...sk.calf, ...sk.foot]) g.rotation.set(0, 0, 0)

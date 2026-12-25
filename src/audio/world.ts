@@ -113,7 +113,7 @@ export class WorldAudio {
     else sound.fx('sfx', 0.5, 1.2, at, (d, t) => S.splash(this.core, d, t, size), { ref: 3, max: 50, prio: 3 })
   }
   private surface(p: V3) {
-    const st = getSettings(), inside = this.g.inHouse && near(p, this.g.ctl.pos) < 30, cave = !this.g.travel.away && !!this.g.caves.at(p.x, p.z)
+    const st = getSettings(), inside = (this.g.inHouse || this.g.boutique.inside) && near(p, this.g.ctl.pos) < 30, cave = !this.g.travel.away && !!this.g.caves.at(p.x, p.z)
     return surfaceAt(p.x, p.z, p.y, { indoor: inside, cave, winter: seasonNow(st.season) === 'winter' && !this.g.travel.away, snowing: st.weather === 'snow' && !this.g.travel.away })
   }
 
@@ -154,7 +154,7 @@ export class WorldAudio {
       farm: place ? 0 : Math.max(cl(1 - near(p, FARMSTEAD) / 130), cl(1 - near(p, PASTURE) / 60) * 0.4),
       mountain: place === 'peaks' ? 1 : place === 'alps' ? 0.35 : cl(snowK(p.x, p.z, p.y) * 1.6),
       alt: p.y, water: wn, flow: w.flow, pond: away ? 0 : cl(1 - near(p, POND) / 45),
-      indoor: g.inHouse ? 1 : 0, cave: away ? 0 : g.caves.k, grotto: !away && g.caves.at(p.x, p.z) === GROTTO,
+      indoor: g.inHouse || g.boutique.inside ? 1 : 0, cave: away ? 0 : g.caves.k, grotto: !away && g.caves.at(p.x, p.z) === GROTTO,
       under: cam.y < waterLevel(cam.x, cam.z) - 0.05 ? 1 : 0,
       crowd: this.chat.k, flying: g.ctl.flying ? g.ctl.speed : 0, cabin: g.ctl.inCar ? 1 : 0, calm: sound.calmK,
     }

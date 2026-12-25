@@ -77,7 +77,8 @@ const hLegacy = (x: number, z: number) => hLand(x, z, OLD_HILLS, 150, 235)
 const hShaped = (x: number, z: number) => outerShape(x, z, hLand(x, z, HILLS.length, RIM.m0, RIM.m1, true))
 /** level pads eased into the outer land (the observatory shoulder, Alpenrose, the farmstead, the frozen tarn, the stations) */
 const FLATS: { x: number; z: number; r: number; blend: number; y: number }[] = []
-function addFlat(x: number, z: number, r: number, blend: number, y = hShaped(x, z)) { FLATS.push({ x, z, r, blend, y }); return y }
+/** a level pad blended into the land (register at module load, before anything is built from the heights) */
+export function addFlat(x: number, z: number, r: number, blend: number, y = hShaped(x, z)) { FLATS.push({ x, z, r, blend, y }); return y }
 function hBase(x: number, z: number) {
   let h = hShaped(x, z)
   for (const f of FLATS) { const d = Math.hypot(x - f.x, z - f.z); if (d < f.r + f.blend) h = d <= f.r ? f.y : mix(f.y, h, smoothstep(f.r, f.r + f.blend, d)) }

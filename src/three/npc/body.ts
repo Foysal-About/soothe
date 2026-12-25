@@ -50,8 +50,9 @@ export interface Baked { meshes: THREE.SkinnedMesh[]; sync(): void; shadows(on: 
 export interface Body extends Baked { rig: ProceduralHuman }
 
 /** build and bake a person (about 3 ms) */
-export function buildBody(p: Person): Body {
-  const cfg = configFor(p)
+export function buildBody(p: Person): Body { return bodyFrom(configFor(p)) }
+/** build and bake a body from a character config (the shopkeeper uses it too) */
+export function bodyFrom(cfg: CharacterConfig): Body {
   setDetail(0.5)
   let rig: ProceduralHuman
   try { rig = new ProceduralHuman(cfg) } finally { setDetail(1) }

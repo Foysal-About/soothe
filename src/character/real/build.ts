@@ -2,14 +2,14 @@ import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { HER as HER_B, HIM as HIM_B, anatomy, bindPose, buildSkeleton, neckSeam, seamTilt, type Build, type RealSkeleton } from './anatomy'
 import { MORPHS, RealFace, morphAt } from './face'
-import { Fitted, Frames, band, bodice, cyl, outer, shirt, shoe, skirt, strap, tee, trousers, waistcoat, type Ctx, type Piece } from './garments'
+import { Fitted, Frames, band, cyl, skirt, type Ctx, type Piece } from './garments'
+import { accessories, dress, onSurface } from './dress'
+import { resolveWear, wearFromLook, type Wear } from './catalog'
 import { buildHair, inBeard, underScalp, type Beard, type HairBuild, type HairStyle } from './hair'
-import { CATALOG, HAIR_COLORS, encodeLook, type RedId, type RedLook } from './looks'
-import { clothMat, plain, skinMat, type SkinMat } from './materials'
+import { CATALOG, HAIR_COLORS, type RedId, type RedLook } from './looks'
+import { plain, skinMat, type SkinMat } from './materials'
 import { Clipped, extract, cull, type Extracted, type Field } from './sdf'
 import { joints, skinned } from './skinning'
-import { floral } from './textures'
-import { roundBox } from '../proc/shapes'
 
 const sstep = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
 const gauss = (d2: number, s: number) => Math.exp(-d2 / (2 * s * s))
@@ -43,7 +43,7 @@ const SKIN = { rg: '#e9bfa2', rb: '#d9a684' }
 const EYES = { rg: '#5b6e4a', rb: '#4c5f74' }
 
 /** everything about one Red body: skeleton, sculpted skin, face, hair, clothes and accessories, in the bind pose */
-export function buildRed(id: RedId, look: RedLook, q: number): RedBody {
+export function buildRed(id: RedId, look: RedLook, q: number, wear?: Wear): RedBody {
   const t0 = performance.now(), parts: string[] = []
   let tm = t0; const mark = (n: string, tr: number) => { const now = performance.now(); parts.push(`${n} ${Math.round(now - tm)}ms ${Math.round(tr / 1000)}k`); tm = now }
   const b = id === 'rb' ? HIM_B : HER_B, C = CATALOG(id), res = resFor(q)
@@ -54,68 +54,30 @@ export function buildRed(id: RedId, look: RedLook, q: number): RedBody {
   const own: THREE.Material[] = [], sway: THREE.MeshPhysicalMaterial[] = []
   const hd0 = sk.byName.get('Head')!.getWorldPosition(new THREE.Vector3()), fh = b.sex === 'f' ? 1 : 1.055
   const skin = skinMat(hd0, fh, b.sex === 'f' ? '#c25f6c' : '#a06c62'); own.push(skin)
-  const outfit = C.outfit[look.outfit].id, shoes = C.shoes[look.shoes].id, acc = (k: string) => C.acc.some((a, i) => a.id === k && (look.acc >> i) & 1)
   const f = b.sex === 'f' ? 1 : 1.055
 
   // ---------------- clothes (decided first: skin they hide is not built)
-  const T = b.torsoLen, pieces: Piece[] = [], mats = new Map<string, THREE.Material>()
+  const T = b.torsoLen, D = dress(ctx, resolveWear(id, wear ?? wearFromLook(id, look))), pieces = D.pieces, mats = D.mats
+  for (const m of mats.values()) own.push(m)
   const M = (k: string, m: THREE.Material) => { mats.set(k, m); own.push(m); return m }
-  let skirtSpec: { top: number; hem: number; flare: number; folds: number; depth: number; mat: string } | null = null
-  const bands: { y: number; h: number; out: number; bone: string; bow: boolean; mat: string }[] = []
-  if (b.sex === 'f') {
-    const prints: Record<string, [string, string, string, string, string]> = {
-      rose: ['#eeb2c0', '#fff4ef', '#d65478', '#7d9a68', '#b9466c'], cardigan: ['#eeb2c0', '#fff4ef', '#d65478', '#7d9a68', '#b9466c'], meadow: ['#f1d98c', '#fffaf0', '#e5865c', '#7c9a5c', '#c79232'],
-    }
-    if (outfit === 'blouse') {
-      M('linen', clothMat('#f2ece0', 'plain', { rough: 0.9, sheen: 0.5 })); M('skirt', clothMat('#8d9c7c', 'plain', { side: THREE.DoubleSide, rough: 0.92 }))
-      pieces.push(bodice(ctx, { neck: 'round', sleeve: 'puff', bottom: 0.06, ease: 0.0055, mat: 'linen' }))
-      skirtSpec = { top: 0.1, hem: 0.13, flare: 0.17, folds: 15, depth: 0.009, mat: 'skirt' }
-      M('belt', clothMat('#6a4128', 'leather')); bands.push({ y: b.legLen + 0.1, h: 0.022, out: 0.014, bone: 'mix', bow: false, mat: 'belt' })
-    } else {
-      const p = prints[outfit] ?? prints.rose, map = floral(p[0], p[1], p[2], p[3])
-      M('print', clothMat('#ffffff', 'plain', { map, tile: 0.16, rough: 0.82, sheen: 0.55 })); M('printSkirt', clothMat('#ffffff', 'plain', { map, tile: 0.16, rough: 0.82, sheen: 0.55, side: THREE.DoubleSide }))
-      pieces.push(bodice(ctx, { neck: 'square', sleeve: outfit === 'cardigan' ? 'short' : 'puff', bottom: 0.08, ease: 0.0048, mat: 'print' }))
-      skirtSpec = { top: 0.12, hem: b.legLen - b.L1 - 0.13, flare: 0.3, folds: 13, depth: 0.011, mat: 'printSkirt' }
-      M('ribbon', clothMat(p[4], 'plain', { rough: 0.38, sheen: 0.9 })); bands.push({ y: b.legLen + 0.126, h: 0.028, out: 0.008, bone: 'mix', bow: true, mat: 'ribbon' })
-      if (outfit === 'cardigan') { M('knit', clothMat('#efe5d3', 'knit', { rough: 0.96, sheen: 0.7, bump: 0.0016 })); pieces.push(outer(ctx, 'knit', { hem: 0.105, ease: 0.013, gap: 0.04, neck: 'vee', arm: 0.003 })) }
-    }
-  } else {
-    const rolled = outfit === 'frontier' || outfit === 'braces', tees = outfit === 'tee'
-    if (tees) { M('shirt', clothMat('#ece9e3', 'plain', { rough: 0.93, sheen: 0.3, bump: 0 })); pieces.push(tee(ctx, 'shirt')) } else {
-    M('shirt', clothMat(outfit === 'jacket' ? '#dcd6c8' : '#e8e1d2', 'plain', { rough: 0.9, sheen: 0.45 })); pieces.push(shirt(ctx, 'shirt', rolled)) }
-    const toAnkle = b.legLen - b.L1 - 0.075 - (shoes === 'tall' ? 0.2 : 0.012)
-    M('trousers', clothMat(tees ? '#4f6a8f' : outfit === 'braces' ? '#4b4339' : '#3a3936', 'twill', { rough: tees ? 0.86 : 0.9, sheen: 0.4, weaveTile: tees ? 0.008 : 0.012 })); pieces.push(trousers(ctx, 'trousers', toAnkle, tees))
-    if (outfit === 'frontier') { M('vest', clothMat('#5b4130', 'twill', { rough: 0.85, sheen: 0.5, weaveTile: 0.01 })); pieces.push(waistcoat(ctx, 'vest')) }
-    if (outfit === 'jacket') { M('jacket', clothMat('#86704f', 'plain', { rough: 0.95, sheen: 0.35, weaveTile: 0.008, bump: 0.0006 })); pieces.push(outer(ctx, 'jacket', { hem: -0.13, ease: 0.021, gap: 0.05, neck: 'open' })) }
-    if (outfit !== 'braces') { M('belt', clothMat(tees ? '#6b4428' : '#3e2618', 'leather')); bands.push({ y: b.legLen + 0.085, h: 0.036, out: 0.016, bone: 'pelvis', bow: false, mat: 'belt' }) }
-    else { // braces: an X at the back, straight down the front, over a plain waistband
-      M('band', clothMat('#4b4339', 'twill', { rough: 0.9, weaveTile: 0.012 })); bands.push({ y: b.legLen + 0.09, h: 0.042, out: 0.012, bone: 'pelvis', bow: false, mat: 'band' })
-      M('braces', clothMat('#2e2520', 'leather', { rough: 0.6 }))
-      for (const s of [-1, 1]) pieces.push(strap(ctx, 'braces', { front: [s * -0.06, s * 0.075], back: [s * 0.42, s * 0.012], w: 0.026, ease: 0.0095, y0: 0.06, y1: T + 0.06 }))
-    }
-    if (acc('satchel')) { M('strap', clothMat('#6b4528', 'leather')); pieces.push(strap(ctx, 'strap', { front: [0.5, -0.0065], back: [0.5, -0.0065], w: 0.032, ease: 0.016, y0: -0.12, y1: T + 0.08 })) }
-  }
-  const soleCol = new THREE.Color(shoes === 'sneakers' ? '#dedad2' : shoes === 'flats' ? '#3a2a22' : '#2a1d15')
-  const shoeCol = new THREE.Color(b.sex === 'f' ? (shoes === 'flats' ? '#7a2f3c' : '#6b4a33') : shoes === 'sneakers' ? '#f1efea' : shoes === 'brogues' ? '#5a3320' : '#4a2e1c')
-  M('shoe', clothMat('#ffffff', 'leather', { rough: 0.45 })); (mats.get('shoe') as THREE.MeshPhysicalMaterial).vertexColors = true
-  for (const s of [-1, 1]) pieces.push(shoe(ctx, s, shoes as 'flats', soleCol))
-  const sk2 = skirtSpec ? skirt(ctx, skirtSpec) : null
-  const key = `${id}:${encodeLook(look)}:${q}:`
+  const lofts = D.lofts.map((l) => ({ l, sk: skirt(ctx, l) }))
+  const key = `${id}:${q}:`, shapes = pieces.map((p) => p.key).join(',') + '|' + D.lofts.map((l) => `${l.key}`).join(',')
   mark('setup+skirt', 0)
 
   // ---------------- skin: body (coarse), head (fine), hands (fine), with what clothes hide cut away
   const seam = neckSeam(b), hd = sk.byName.get('Head')!.getWorldPosition(new THREE.Vector3())
   const handZone = [-1, 1].map((s) => { const sd = s < 0 ? 'l' : 'r'; return cyl(F.p(`lowerarm_${sd}`, 0, -b.FA + 0.004, 0), F.p(`hand_${sd}`, 0, -0.26, 0), 0.085) })
   const handZoneX = [-1, 1].map((s) => { const sd = s < 0 ? 'l' : 'r'; return cyl(F.p(`lowerarm_${sd}`, 0, -b.FA + 0.024, 0), F.p(`hand_${sd}`, 0, -0.26, 0), 0.085) })
-  const hides = (x: number, y: number, z: number) => pieces.some((p) => p.field.covers(x, y, z)) || (sk2?.covers(x, y, z) ?? false)
+  const underLoft = (x: number, y: number, z: number) => lofts.some((o) => o.sk.covers(x, y, z))
+  const hides = (x: number, y: number, z: number) => pieces.some((p) => p.field.covers(x, y, z)) || underLoft(x, y, z)
   const tilt = (z: number) => seamTilt * Math.max(0, z - hd.z)
   const bodyF = new Clipped(an.root, [(_x, y, z) => y - (seam + 0.012 - tilt(z)), (x, y, z) => -handZone[0](x, y, z), (x, y, z) => -handZone[1](x, y, z)])
   const top = b.legLen + 0.02 + T + b.neckLen + 0.2
   const patches: { ex: Extracted; kind: 'body' | 'head' | 'hand' }[] = []
-  patches.push({ kind: 'body', ex: memo(key + 'body', () => cull(extract(bodyF, [-0.75, 0.0, -0.3], [0.75, seam + 0.03, 0.3], res.body), hides)) })
+  patches.push({ kind: 'body', ex: memo(key + 'body:' + shapes, () => cull(extract(bodyF, [-0.75, 0.0, -0.3], [0.75, seam + 0.03, 0.3], res.body), hides)) })
   const style = C.hair[look.hair].id as HairStyle, cran = { c: new THREE.Vector3(0, 0.058 * f, -0.006 * f), r: new THREE.Vector3(0.074 * f, 0.088 * f, 0.097 * f) }
   const underHair = (x: number, y: number, z: number) => style !== 'buzz' && underScalp(x - hd.x, y - hd.y, z - hd.z, cran, b.sex === 'm')
-  patches.push({ kind: 'head', ex: memo(key + 'head', () => cull(extract(new Clipped(an.root, [(_x, y, z) => (seam - 0.012 - tilt(z)) - y]), [hd.x - 0.13, seam - 0.08, hd.z - 0.15], [hd.x + 0.13, top, hd.z + 0.17], res.head), underHair)) })
+  patches.push({ kind: 'head', ex: memo(key + 'head:' + look.hair, () => cull(extract(new Clipped(an.root, [(_x, y, z) => (seam - 0.012 - tilt(z)) - y]), [hd.x - 0.13, seam - 0.08, hd.z - 0.15], [hd.x + 0.13, top, hd.z + 0.17], res.head), underHair)) })
   for (const s of [0, 1]) {
     const hz = handZoneX[s], lo = F.p(`lowerarm_${s ? 'r' : 'l'}`, 0, -b.FA + 0.03, 0), tip = F.p(`hand_${s ? 'r' : 'l'}`, 0, -0.22, 0)
     const mn: [number, number, number] = [Math.min(lo[0], tip[0]) - 0.09, Math.min(lo[1], tip[1]) - 0.09, Math.min(lo[2], tip[2]) - 0.09], mx: [number, number, number] = [Math.max(lo[0], tip[0]) + 0.09, Math.max(lo[1], tip[1]) + 0.09, Math.max(lo[2], tip[2]) + 0.09]
@@ -131,28 +93,30 @@ export function buildRed(id: RedId, look: RedLook, q: number): RedBody {
   // ---------------- clothes meshes
   pieces.forEach((p, pi) => {
     const outer = pieces.filter((o) => (o.layer ?? 0) > (p.layer ?? 0) && o.field instanceof Fitted) as (Piece & { field: Fitted })[]
-    const ex = memo(key + 'cloth' + pi, () => { let ex = extract(p.field as Field, p.lo ?? [-0.8, 0, -0.34], p.hi ?? [0.8, b.legLen + T + 0.12, 0.34], p.h ?? res.cloth, false)
-    if (outer.length || (sk2 && (p.layer ?? 0) <= 1)) ex = cull(ex, (x, y, z) => outer.some((o) => o.field.covers(x, y, z, 0.012)) || ((p.layer ?? 0) <= 1 && !!sk2?.covers(x, y, z)))
+    const inner = (p.layer ?? 0) <= 1 && lofts.length > 0
+    const ck = `${key}cloth:${p.key ?? pi}|${outer.map((o) => o.key).join(',')}|${inner ? D.lofts.map((l) => l.key).join(',') : ''}`
+    const ex = memo(ck, () => { let ex = extract(p.field as Field, p.lo ?? [-0.8, 0, -0.34], p.hi ?? [0.8, b.legLen + T + 0.12, 0.34], p.h ?? res.cloth, false)
+    if (outer.length || inner) ex = cull(ex, (x, y, z) => outer.some((o) => o.field.covers(x, y, z, 0.012)) || (inner && underLoft(x, y, z)))
     return ex })
     if (ex.idx.length === 0) return
     const g = skinned(ex, sk, skel, js, mats.get(p.mat)!, (g) => {
       if (!p.shade) return
       const P = g.attributes.position, c = new Float32Array(P.count * 3)
-      for (let i = 0; i < P.count; i++) { const k = p.shade(P.getX(i), P.getY(i), P.getZ(i)) ?? shoeCol; c[i * 3] = k.r; c[i * 3 + 1] = k.g; c[i * 3 + 2] = k.b }
+      for (let i = 0; i < P.count; i++) { const k = p.shade(P.getX(i), P.getY(i), P.getZ(i)) ?? D.shoe.col; c[i * 3] = k.r; c[i * 3 + 1] = k.g; c[i * 3 + 2] = k.b }
       g.setAttribute('color', new THREE.BufferAttribute(c, 3))
     })
     meshes.push(g); tris += ex.idx.length / 3; mark('cloth-' + p.mat, ex.idx.length / 3)
   })
-  if (sk2 && skirtSpec) {
-    const sm = mats.get(skirtSpec.mat) as THREE.MeshPhysicalMaterial; swayable(sm); sway.push(sm)
+  for (const { l, sk: sk2 } of lofts) {
+    const sm = mats.get(l.mat) as THREE.MeshPhysicalMaterial; if (!sway.includes(sm)) { swayable(sm); sway.push(sm) }
     const m = new THREE.SkinnedMesh(sk2.geo, sm); m.bind(skel, new THREE.Matrix4()); m.castShadow = true; m.receiveShadow = true; meshes.push(m); tris += sk2.geo.index!.count / 3
   }
-  for (const bd of bands) {
+  for (const bd of D.bands) {
     const { parts } = band(ctx, bd.y, bd.h, bd.out, bd.bone, bd.bow)
     const g = mergeGeometries(parts.map((p) => { const q = p.index ? p.toNonIndexed() : p; q.deleteAttribute('uv'); return q }))!
     rigidWeights(g, sk, bd.bone === 'mix' ? [['pelvis', 0.5], ['spine_03', 0.5]] : [[bd.bone, 1]])
     const m = new THREE.SkinnedMesh(g, mats.get(bd.mat)!); m.bind(skel, new THREE.Matrix4()); m.castShadow = true; m.receiveShadow = true; meshes.push(m); tris += g.attributes.position.count / 3
-    if (bd.mat === 'belt') { const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.05, bd.h + 0.008, 0.006), M('brass', plain('#b99556', 0.3, { metalness: 0.9 }))); onSurface(buckle, an.root, sk, 'pelvis', 0, bd.y, bd.out + 0.004); meshes.push(buckle) }
+    if (bd.buckle) { const buckle = new THREE.Mesh(bd.big ? new THREE.CylinderGeometry(0.034, 0.034, 0.007, 20).rotateX(Math.PI / 2).scale(1, 0.72, 1) : new THREE.BoxGeometry(0.05, bd.h + 0.008, 0.006), M('brass', plain(bd.buckle, 0.3, { metalness: 0.9 }))); onSurface(buckle, an.root, sk, bd.bone === 'mix' ? 'pelvis' : bd.bone, 0, bd.y, bd.out + 0.004); meshes.push(buckle) }
   }
 
   // ---------------- face, hair, accessories
@@ -166,7 +130,7 @@ export function buildRed(id: RedId, look: RedLook, q: number): RedBody {
   const hair = buildHair({ style, color: hc.root, tip: hc.tip, beard: b.sex === 'm' ? (C.extra[look.extra].id as Beard) : 'clean', f, quality: res.hair, field, cran })
   own.push(...hair.own); sk.head.add(hair.mesh)
   let ht = 0; hair.mesh.traverse((o) => { const g = (o as THREE.Mesh).geometry; if (g?.index) ht += g.index.count / 3 }); tris += ht; mark('face+hair', ht)
-  accessories(id, look, acc, sk, an.root, b, f, own)
+  accessories(D, sk, an.root, b, f, own)
   for (const m of meshes) sk.body.add(m)
   return { sk, b, face, hair, own, skin, sway, build: { ms: performance.now() - t0, tris: Math.round(tris), parts: parts.join(', ') } }
 }
@@ -191,15 +155,6 @@ function rigidWeights(g: THREE.BufferGeometry, sk: RealSkeleton, ws: [string, nu
   const n = g.attributes.position.count, si = new Uint16Array(n * 4), sw = new Float32Array(n * 4)
   for (let i = 0; i < n; i++) ws.forEach(([b, w], k) => { si[i * 4 + k] = sk.bones.findIndex((x) => x.name === b); sw[i * 4 + k] = w })
   g.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4)); g.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4))
-}
-
-/** put a rigid part on a bone, at the body surface in front of a point (marching in from the front), pushed out by `out` */
-function onSurface(o: THREE.Object3D, body: Field, sk: RealSkeleton, bone: string, x: number, y: number, out: number, dir: 'front' | 'side' = 'front') {
-  body.prepare(x, y, 0, 0.3)
-  let z = 0.3; while (z > -0.2 && body.eval(dir === 'front' ? x : z, y, dir === 'front' ? z : 0) > 0) z -= 0.002
-  const w = dir === 'front' ? new THREE.Vector3(x, y, z + out) : new THREE.Vector3(z + out, y, 0)
-  const B = sk.byName.get(bone)!; B.updateMatrixWorld(true); o.position.copy(B.worldToLocal(w)); B.add(o)
-  o.castShadow = true
 }
 
 /** skin tone with its natural variation, per-vertex roughness, the blush area and the beard area */
@@ -237,43 +192,4 @@ function addMorphs(g: THREE.BufferGeometry, hd: THREE.Vector3, f: number) {
     return new THREE.BufferAttribute(d, 3)
   })
   g.morphTargetsRelative = true
-}
-
-function accessories(id: RedId, look: RedLook, has: (k: string) => boolean, sk: RealSkeleton, body: Field, b: Build, f: number, own: THREE.Material[]) {
-  const T = b.torsoLen, M = <T2 extends THREE.Material>(m: T2) => (own.push(m), m)
-  const gold = M(plain('#d4b06a', 0.25, { metalness: 1 })), add = (bone: string, o: THREE.Object3D) => { sk.byName.get(bone)!.add(o); o.castShadow = true; return o }
-  if (has('earrings')) { const pearl = M(plain('#f6efe6', 0.15, { clearcoat: 1, sheen: 1, sheenColor: new THREE.Color('#ffd8e8') })); for (const s of [-1, 1]) { const e = new THREE.Mesh(new THREE.SphereGeometry(0.0038, 14, 10), pearl); e.position.set(s * 0.0738 * f, -0.0175 * f, -0.0065 * f); add('Head', e) } }
-  if (has('necklace')) {
-    const chain = new THREE.Mesh(new THREE.TorusGeometry(0.056, 0.0008, 5, 48), gold); chain.rotation.x = Math.PI / 2 + 0.6
-    chain.position.set(0, T - 0.004, 0.012); add('spine_03', chain)
-    const locket = new THREE.Mesh(new THREE.SphereGeometry(0.009, 16, 12), gold); locket.scale.set(1, 1.2, 0.45); onSurface(locket, body, sk, 'spine_03', 0, b.legLen + 0.02 + T - 0.1, 0.007)
-  }
-  if (has('bracelet')) { const br = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.0022, 6, 28), gold); br.rotation.x = Math.PI / 2; br.position.set(0, -b.FA + 0.025, 0); br.scale.set(0.72, 1, 1); add('lowerarm_l', br) }
-  if (has('watch')) {
-    const strap = M(plain('#3a2416', 0.6)), w = new THREE.Group()
-    const band = new THREE.Mesh(new THREE.TorusGeometry(0.029, 0.0042, 6, 28), strap); band.rotation.x = Math.PI / 2; band.scale.set(0.74, 1, 1.6); w.add(band)
-    const face = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.006, 24), gold); face.rotation.z = Math.PI / 2; face.position.x = -0.022; w.add(face)
-    const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.0062, 24), M(plain('#f2ead8', 0.3))); glass.rotation.z = Math.PI / 2; glass.position.x = -0.0222; w.add(glass)
-    w.position.set(0, -b.FA + 0.03, 0); add('lowerarm_l', w)
-  }
-  if (has('hat')) { // a soft felt hat: pinched oval crown, a brim that turns up at the sides, a ribbon band
-    const felt = M(clothMat('#4b3b2d', 'plain', { rough: 0.95, sheen: 0.7, weaveTile: 0.006, bump: 0.0005, side: THREE.DoubleSide })), ribbon = M(plain('#211a15', 0.5))
-    const hat = new THREE.Group()
-    const crown = new THREE.LatheGeometry([[0.094, -0.004], [0.095, 0.03], [0.09, 0.07], [0.078, 0.098], [0.045, 0.106], [0.012, 0.094], [0, 0.092]].map(([x, y]) => new THREE.Vector2(x, y)), 40)
-    const cp = crown.attributes.position
-    for (let i = 0; i < cp.count; i++) { const x = cp.getX(i), y = cp.getY(i), z = cp.getZ(i), a = Math.atan2(x, z); cp.setZ(i, z * 1.17); cp.setY(i, y - Math.max(0, y - 0.07) * 0.5 * Math.exp(-((Math.abs(a) - 0.5) ** 2) / 0.05) * (z > 0 ? 1 : 0)) } // front pinch
-    crown.computeVertexNormals(); hat.add(new THREE.Mesh(crown, felt))
-    const N = 48, R0 = 0.092, R1 = 0.165, P: number[] = [], I: number[] = []
-    for (let i = 0; i <= N; i++) for (let j = 0; j <= 4; j++) { const a = (i / N) * Math.PI * 2, r = R0 + (R1 - R0) * j / 4, k = j / 4; P.push(Math.sin(a) * r, 0.004 + k * k * (0.004 + 0.028 * Math.abs(Math.sin(a)) ** 3) - k * 0.006 * Math.max(0, Math.cos(a)), Math.cos(a) * r * 1.12); if (i < N && j < 4) { const A = i * 5 + j, B = A + 5; I.push(A, B, A + 1, B, B + 1, A + 1) } }
-    const brim = new THREE.BufferGeometry(); brim.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); brim.setIndex(I); brim.computeVertexNormals(); hat.add(new THREE.Mesh(brim, felt))
-    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.0955, 0.0962, 0.02, 40, 1, true), ribbon); band.scale.z = 1.17; band.position.y = 0.012; hat.add(band)
-    hat.position.set(0, 0.112 * f, -0.008 * f); hat.rotation.x = -0.1; hat.scale.setScalar(f)
-    hat.traverse((o) => { o.castShadow = true }); add('Head', hat)
-  }
-  if (has('satchel')) {
-    const lea = M(clothMat('#6b4528', 'leather'))
-    const bag = new THREE.Mesh(roundBox(0.055, 0.18, 0.22, 0.02, 4), lea); bag.position.set(-0.185, -0.06, 0.01); bag.rotation.z = 0.08; add('pelvis', bag)
-    const flap = new THREE.Mesh(roundBox(0.062, 0.07, 0.226, 0.012, 3), lea); flap.position.set(-0.188, 0.005, 0.01); flap.rotation.z = 0.08; add('pelvis', flap)
-  }
-  void id; void look
 }

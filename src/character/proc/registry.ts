@@ -4,6 +4,7 @@ import { ProceduralHuman } from './ProceduralHuman'
 import { CHAR_IDS as IDS, isCharId, type CharId } from '../charIds'
 import { RedHuman } from '../real/RedHuman'
 import { decodeLook, isRed, savedLook } from '../real/looks'
+import { decodeWear, savedWear, wearFromLook } from '../real/catalog'
 
 export { isCharId, type CharId }
 
@@ -30,9 +31,13 @@ export function savedChar(uid?: string): CharId | null { try { const v = (uid &&
 export function saveChar(id: CharId, uid?: string) { try { localStorage.setItem(uid ? `${KEY}:${uid}` : KEY, id) } catch { /* private mode */ } }
 
 /** build a body for a character. GLB characters need their assets loaded first (see loadAssets); procedural ones are ready at once.
- *  `red`: a Red body's look as its packed code (the partner's); without it, the look saved on this device */
-export function makeCharacter(id: CharId, look: Look, makeGlb: (role: Role, look: Look) => Rig, red?: number | null): Rig {
-  if (isRed(id)) return new RedHuman(id, red != null ? decodeLook(id, red) : savedLook(id))
+ *  `red`: a Red body's look as its packed code (the partner's); without it, the look saved on this device.
+ *  `wear`: a Red body's outfit code (the partner's `rw`); an older partner sends only `red`, whose old outfit is used */
+export function makeCharacter(id: CharId, look: Look, makeGlb: (role: Role, look: Look) => Rig, red?: number | null, wear?: string | null): Rig {
+  if (isRed(id)) {
+    const l = red != null ? decodeLook(id, red) : savedLook(id)
+    return new RedHuman(id, l, undefined, (wear != null ? decodeWear(wear) : null) ?? (red != null ? wearFromLook(id, l) : savedWear(id, l)))
+  }
   const p = PRESETS[id]
   return p ? new ProceduralHuman(p) : makeGlb(id as Role, look)
 }
