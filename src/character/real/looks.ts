@@ -23,9 +23,9 @@ export const HER = {
   extra: [{ id: 'none', name: '' }],
 }
 export const HIM = {
-  hair: [{ id: 'swept', name: 'Swept back' }, { id: 'crop', name: 'Short crop' }, { id: 'shag', name: 'Loose and long' }, { id: 'buzz', name: 'Buzz' }],
-  outfit: [{ id: 'frontier', name: 'Shirt and waistcoat' }, { id: 'braces', name: 'Shirt and braces' }, { id: 'jacket', name: 'Work jacket' }, { id: 'sleeves', name: 'Shirt, sleeves down' }],
-  shoes: [{ id: 'tall', name: 'Riding boots' }, { id: 'boots', name: 'Work boots' }, { id: 'brogues', name: 'Brogues' }],
+  hair: [{ id: 'swept', name: 'Swept back' }, { id: 'crop', name: 'Short crop' }, { id: 'shag', name: 'Loose and long' }, { id: 'buzz', name: 'Buzz' }, { id: 'textured', name: 'Short textured' }],
+  outfit: [{ id: 'frontier', name: 'Shirt and waistcoat' }, { id: 'braces', name: 'Shirt and braces' }, { id: 'jacket', name: 'Work jacket' }, { id: 'sleeves', name: 'Shirt, sleeves down' }, { id: 'tee', name: 'Tee and jeans' }],
+  shoes: [{ id: 'tall', name: 'Riding boots' }, { id: 'boots', name: 'Work boots' }, { id: 'brogues', name: 'Brogues' }, { id: 'sneakers', name: 'Sneakers' }],
   acc: [{ id: 'hat', name: 'Felt hat' }, { id: 'watch', name: 'Watch' }, { id: 'satchel', name: 'Satchel' }],
   extra: [{ id: 'stubble', name: 'Stubble' }, { id: 'beard', name: 'Short beard' }, { id: 'clean', name: 'Clean-shaven' }],
 }
@@ -35,7 +35,7 @@ export const CATALOG = (id: RedId) => (id === 'rb' ? HIM : HER)
 export interface RedLook { hair: number; color: number; outfit: number; shoes: number; acc: number; extra: number }
 export const DEFAULT_LOOK: Record<RedId, RedLook> = {
   rg: { hair: 0, color: 0, outfit: 0, shoes: 0, acc: 0b011, extra: 0 },
-  rb: { hair: 0, color: 1, outfit: 0, shoes: 0, acc: 0b010, extra: 0 },
+  rb: { hair: 4, color: 0, outfit: 4, shoes: 3, acc: 0b010, extra: 0 },
 }
 
 const clampI = (v: unknown, n: number) => (Number.isInteger(v) && (v as number) >= 0 && (v as number) < n ? (v as number) : 0)

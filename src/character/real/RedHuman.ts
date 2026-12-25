@@ -34,7 +34,7 @@ export class RedHuman extends ProceduralHuman {
     const sk = red.sk
     for (const g of [...sk.upper, ...sk.lower, ...sk.hand, ...sk.thigh, ...sk.calf, ...sk.foot]) g.rotation.set(0, 0, 0)
     const base = PRESETS[id === 'rb' ? 'cb' : 'cg']
-    const cfg = variant(base, { id, body: { ...base.body, legLen: red.b.legLen }, motion: id === 'rb' ? { arm: 1.05, elbow: -4, twist: 0.95, list: 0.8, step: 0.082, lean: 1.2, asym: 0.05, bounce: 1.05 } : { arm: 0.9, elbow: -8, twist: 1.15, list: 1.1, step: 0.064, lean: -0.4, asym: -0.04, bounce: 0.92 } })
+    const cfg = variant(base, { id, body: { ...base.body, legLen: red.b.legLen }, motion: id === 'rb' ? { arm: 1.12, elbow: -7, twist: 0.9, list: 0.75, step: 0.086, lean: 0.6, asym: 0.08, bounce: 1.18 } : { arm: 0.9, elbow: -8, twist: 1.15, list: 1.1, step: 0.064, lean: -0.4, asym: -0.04, bounce: 0.92 } })
     super(cfg, { sk, hair: { still: red.hair.mesh, sway: null, swayLen: 0 }, own: red.own })
     this.red = red
     // small facial parts do not cast shadows (lashes and lids flicker in a shadow map); the bounds cover any pose

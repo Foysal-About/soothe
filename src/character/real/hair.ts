@@ -9,7 +9,7 @@ import { strandsSolid } from './textures'
  * longer and is pushed out of the head and shoulders (each layer a little further out, which gives the volume). Cards
  * then gather toward guide strands near their tips, so the hair breaks into clumps as real hair does. All in head space.
  */
-export type HairStyle = 'waves' | 'pony' | 'bun' | 'bob' | 'swept' | 'crop' | 'shag' | 'buzz'
+export type HairStyle = 'waves' | 'pony' | 'bun' | 'bob' | 'swept' | 'crop' | 'shag' | 'buzz' | 'textured'
 export type Beard = 'clean' | 'stubble' | 'beard'
 
 export interface HairBuild { mesh: THREE.Group; mat: HairMat; own: THREE.Material[] }
@@ -40,8 +40,8 @@ function hairline(az: number, male: boolean) {
 
 export function buildHair(o: Opts): HairBuild {
   const mat = hairMat(), group = new THREE.Group(), own: THREE.Material[] = [mat]
-  group.name = 'hair'; group.userData.len = { waves: 0.16, pony: 0.14, bun: 0.03, bob: 0.08, swept: 0.03, crop: 0.015, shag: 0.07, buzz: 0 }[o.style]
-  const r = rng(o.style.length * 977 + o.color.charCodeAt(1)), male = ['swept', 'crop', 'shag', 'buzz'].includes(o.style)
+  group.name = 'hair'; group.userData.len = { waves: 0.16, pony: 0.14, bun: 0.03, bob: 0.08, swept: 0.03, crop: 0.015, shag: 0.07, buzz: 0, textured: 0.02 }[o.style]
+  const r = rng(o.style.length * 977 + o.color.charCodeAt(1)), male = ['swept', 'crop', 'shag', 'buzz', 'textured'].includes(o.style)
   const e = 0.0006
   const grad = (p: THREE.Vector3, out = V()) => out.set(o.field(p.x + e, p.y, p.z) - o.field(p.x - e, p.y, p.z), o.field(p.x, p.y + e, p.z) - o.field(p.x, p.y - e, p.z), o.field(p.x, p.y, p.z + e) - o.field(p.x, p.y, p.z - e)).normalize()
   const C = o.cran.c, R = o.cran.r, f = o.f
@@ -50,7 +50,7 @@ export function buildHair(o: Opts): HairBuild {
   // ---- the hair shell: the cranium inside the hairline, lifted by the style's volume and textured with strands that run from
   // the crown down (so gaps between cards show hair, not scalp); its hairline fades out softly (alpha-tested vertex alpha)
   {
-    const vol = (uy: number, uz: number) => o.style === 'swept' ? 0.006 + 0.011 * smooth(0.1, 0.8, uy) * smooth(-0.3, 0.6, uz) : o.style === 'crop' ? 0.004 + 0.005 * smooth(0, 0.8, uy) : o.style === 'buzz' ? 0.0012 : male ? 0.006 + 0.006 * smooth(0, 0.8, uy) : 0.002 + 0.004 * smooth(0.2, 0.9, uy)
+    const vol = (uy: number, uz: number) => o.style === 'swept' ? 0.006 + 0.011 * smooth(0.1, 0.8, uy) * smooth(-0.3, 0.6, uz) : o.style === 'crop' ? 0.004 + 0.005 * smooth(0, 0.8, uy) : o.style === 'textured' ? 0.0022 + 0.0095 * smooth(0.3, 0.85, uy) : o.style === 'buzz' ? 0.0012 : male ? 0.006 + 0.006 * smooth(0, 0.8, uy) : 0.002 + 0.004 * smooth(0.2, 0.9, uy)
     const g = new THREE.SphereGeometry(1, 112, 72), p = g.attributes.position, uv = g.attributes.uv, cols = new Float32Array(p.count * 4), keep = new Uint8Array(p.count)
     const q = V(), n = V(), c = new THREE.Color()
     for (let i = 0; i < p.count; i++) {
@@ -80,6 +80,7 @@ export function buildHair(o: Opts): HairBuild {
     swept: { len: [0.05, 0.11], n: 900, vol: 0.016, grav: 0.22, wave: 0.002, cut: -1, curl: 0, jitter: 0.25 },
     crop: { len: [0.025, 0.05], n: 800, vol: 0.006, grav: 0.1, wave: 0, cut: -1, curl: 0, jitter: 0.6 },
     shag: { len: [0.08, 0.15], n: 1500, vol: 0.01, grav: 0.6, wave: 0.005, cut: -1, curl: 0.25, jitter: 0.35 },
+    textured: { len: [0.028, 0.07], n: 1500, vol: 0.011, grav: 0.2, wave: 0.002, cut: -1, curl: 0, jitter: 0.32 },
     buzz: { len: [0.004, 0.006], n: 0, vol: 0.002, grav: 0, wave: 0, cut: -1, curl: 0, jitter: 0.5 },
   }
   const sp = S[o.style], N = Math.round(sp.n * o.quality), SEG = male ? 5 : Math.max(7, Math.round(11 * Math.min(1, o.quality + 0.2)))
@@ -104,6 +105,7 @@ export function buildHair(o: Opts): HairBuild {
     const side = Math.sign(pos.x - Math.sin(part) * R.x * 0.6) || 1
     if (o.style === 'swept') { dir.set(side * 0.2, front ? 0.9 : 0.3, -1); L *= 0.35 + 0.65 * smooth(0.0, 0.7, uy) * (front ? 1.2 : 1) }
     else if (o.style === 'crop') { dir.set((r() - 0.5) * 0.8, 0.6, front ? 0.6 : -0.6); L *= 0.6 + 0.4 * smooth(-0.3, 0.6, uy) }
+    else if (o.style === 'textured') { dir.set(side * 0.35 + (r() - 0.5) * 0.6, 0.75, front ? 0.85 : uy > 0.6 ? 0.25 : -0.7); L *= 0.25 + 0.75 * smooth(0.3, 0.8, uy) }
     else if (o.style === 'shag') { dir.set(side * 0.7, -0.6, front ? 0.55 : -0.2); if (front) L *= 0.55 }
     else if (o.style === 'pony' || o.style === 'bun') dir.copy(tie).sub(pos)
     else { const fr = smooth(-0.35, 0.45, uz); dir.set(side * 0.85 * fr + ux * 0.25, -0.7, -0.15 - 0.35 * (1 - fr)); if (front && !male) dir.set(side * 1, 0.05, -0.35) } // away from the part on top, straight down the back

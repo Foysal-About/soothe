@@ -9,7 +9,7 @@ import { idleFrame } from '../src/three/charPreview'
 import { height } from '../src/three/terrain'
 
 const q = new URLSearchParams(location.search), me = (q.get('me') ?? 'rg') as RedId, other: RedId = me === 'rg' ? 'rb' : 'rg'
-setSettings({ sky: (q.get('sky') ?? 'day') as 'day', weather: (q.get('wx') ?? 'clear') as 'clear', quality: 'high', cycle: false })
+setSettings({ sky: (q.get('sky') ?? 'day') as 'day', weather: (q.get('wx') ?? 'clear') as 'clear', quality: (q.get('ql') ?? 'high') as 'high', cycle: false })
 const g = new Game(document.getElementById('c') as HTMLCanvasElement, new Proxy({}, { get: () => () => {} }) as never) as unknown as Record<string, any>
 g.equip(me)
 const o = new RedHuman(other, DEFAULT_LOOK[other]); g.scene.add(o.root); o.ground = height

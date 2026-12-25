@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { HER as HER_B, HIM as HIM_B, anatomy, bindPose, buildSkeleton, neckSeam, seamTilt, type Build, type RealSkeleton } from './anatomy'
 import { MORPHS, RealFace, morphAt } from './face'
-import { Fitted, Frames, band, bodice, cyl, outer, shirt, shoe, skirt, strap, trousers, waistcoat, type Ctx, type Piece } from './garments'
+import { Fitted, Frames, band, bodice, cyl, outer, shirt, shoe, skirt, strap, tee, trousers, waistcoat, type Ctx, type Piece } from './garments'
 import { buildHair, inBeard, underScalp, type Beard, type HairBuild, type HairStyle } from './hair'
 import { CATALOG, HAIR_COLORS, encodeLook, type RedId, type RedLook } from './looks'
 import { clothMat, plain, skinMat, type SkinMat } from './materials'
@@ -53,7 +53,7 @@ export function buildRed(id: RedId, look: RedLook, q: number): RedBody {
   const js = joints(sk)
   const own: THREE.Material[] = [], sway: THREE.MeshPhysicalMaterial[] = []
   const hd0 = sk.byName.get('Head')!.getWorldPosition(new THREE.Vector3()), fh = b.sex === 'f' ? 1 : 1.055
-  const skin = skinMat(hd0, fh, b.sex === 'f' ? '#c25f6c' : '#ad6a66'); own.push(skin)
+  const skin = skinMat(hd0, fh, b.sex === 'f' ? '#c25f6c' : '#a06c62'); own.push(skin)
   const outfit = C.outfit[look.outfit].id, shoes = C.shoes[look.shoes].id, acc = (k: string) => C.acc.some((a, i) => a.id === k && (look.acc >> i) & 1)
   const f = b.sex === 'f' ? 1 : 1.055
 
@@ -80,13 +80,14 @@ export function buildRed(id: RedId, look: RedLook, q: number): RedBody {
       if (outfit === 'cardigan') { M('knit', clothMat('#efe5d3', 'knit', { rough: 0.96, sheen: 0.7, bump: 0.0016 })); pieces.push(outer(ctx, 'knit', { hem: 0.105, ease: 0.013, gap: 0.04, neck: 'vee', arm: 0.003 })) }
     }
   } else {
-    const rolled = outfit === 'frontier' || outfit === 'braces'
-    M('shirt', clothMat(outfit === 'jacket' ? '#dcd6c8' : '#e8e1d2', 'plain', { rough: 0.9, sheen: 0.45 })); pieces.push(shirt(ctx, 'shirt', rolled))
+    const rolled = outfit === 'frontier' || outfit === 'braces', tees = outfit === 'tee'
+    if (tees) { M('shirt', clothMat('#ece9e3', 'plain', { rough: 0.93, sheen: 0.3, bump: 0 })); pieces.push(tee(ctx, 'shirt')) } else {
+    M('shirt', clothMat(outfit === 'jacket' ? '#dcd6c8' : '#e8e1d2', 'plain', { rough: 0.9, sheen: 0.45 })); pieces.push(shirt(ctx, 'shirt', rolled)) }
     const toAnkle = b.legLen - b.L1 - 0.075 - (shoes === 'tall' ? 0.2 : 0.012)
-    M('trousers', clothMat(outfit === 'braces' ? '#4b4339' : '#3a3936', 'twill', { rough: 0.9, sheen: 0.4, weaveTile: 0.012 })); pieces.push(trousers(ctx, 'trousers', toAnkle))
+    M('trousers', clothMat(tees ? '#4f6a8f' : outfit === 'braces' ? '#4b4339' : '#3a3936', 'twill', { rough: tees ? 0.86 : 0.9, sheen: 0.4, weaveTile: tees ? 0.008 : 0.012 })); pieces.push(trousers(ctx, 'trousers', toAnkle, tees))
     if (outfit === 'frontier') { M('vest', clothMat('#5b4130', 'twill', { rough: 0.85, sheen: 0.5, weaveTile: 0.01 })); pieces.push(waistcoat(ctx, 'vest')) }
     if (outfit === 'jacket') { M('jacket', clothMat('#86704f', 'plain', { rough: 0.95, sheen: 0.35, weaveTile: 0.008, bump: 0.0006 })); pieces.push(outer(ctx, 'jacket', { hem: -0.13, ease: 0.021, gap: 0.05, neck: 'open' })) }
-    if (outfit !== 'braces') { M('belt', clothMat('#3e2618', 'leather')); bands.push({ y: b.legLen + 0.085, h: 0.036, out: 0.016, bone: 'pelvis', bow: false, mat: 'belt' }) }
+    if (outfit !== 'braces') { M('belt', clothMat(tees ? '#6b4428' : '#3e2618', 'leather')); bands.push({ y: b.legLen + 0.085, h: 0.036, out: 0.016, bone: 'pelvis', bow: false, mat: 'belt' }) }
     else { // braces: an X at the back, straight down the front, over a plain waistband
       M('band', clothMat('#4b4339', 'twill', { rough: 0.9, weaveTile: 0.012 })); bands.push({ y: b.legLen + 0.09, h: 0.042, out: 0.012, bone: 'pelvis', bow: false, mat: 'band' })
       M('braces', clothMat('#2e2520', 'leather', { rough: 0.6 }))
@@ -94,8 +95,8 @@ export function buildRed(id: RedId, look: RedLook, q: number): RedBody {
     }
     if (acc('satchel')) { M('strap', clothMat('#6b4528', 'leather')); pieces.push(strap(ctx, 'strap', { front: [0.5, -0.0065], back: [0.5, -0.0065], w: 0.032, ease: 0.016, y0: -0.12, y1: T + 0.08 })) }
   }
-  const soleCol = new THREE.Color(shoes === 'flats' ? '#3a2a22' : '#2a1d15')
-  const shoeCol = new THREE.Color(b.sex === 'f' ? (shoes === 'flats' ? '#7a2f3c' : '#6b4a33') : shoes === 'brogues' ? '#5a3320' : '#4a2e1c')
+  const soleCol = new THREE.Color(shoes === 'sneakers' ? '#dedad2' : shoes === 'flats' ? '#3a2a22' : '#2a1d15')
+  const shoeCol = new THREE.Color(b.sex === 'f' ? (shoes === 'flats' ? '#7a2f3c' : '#6b4a33') : shoes === 'sneakers' ? '#f1efea' : shoes === 'brogues' ? '#5a3320' : '#4a2e1c')
   M('shoe', clothMat('#ffffff', 'leather', { rough: 0.45 })); (mats.get('shoe') as THREE.MeshPhysicalMaterial).vertexColors = true
   for (const s of [-1, 1]) pieces.push(shoe(ctx, s, shoes as 'flats', soleCol))
   const sk2 = skirtSpec ? skirt(ctx, skirtSpec) : null

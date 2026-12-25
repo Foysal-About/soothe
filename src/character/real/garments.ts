@@ -36,12 +36,20 @@ export type Dist = (x: number, y: number, z: number) => number
 /** a fitted garment: body offset by `ease`, kept inside `region`, with `folds` added (all metres) */
 export class Fitted implements Field {
   private body: SdfNode; private ease: Dist; private region: Dist; private folds: Dist | null; private maxEase: number; private inner: number
+  /** `blur`: where > 0, the body is sampled at four points that far apart and averaged, so stretched fabric bridges creases */
+  blur: Dist | null = null
   constructor(body: SdfNode, ease: Dist, region: Dist, folds: Dist | null, maxEase: number, inner = 0) { this.body = body; this.ease = ease; this.region = region; this.folds = folds; this.maxEase = maxEase; this.inner = inner }
-  prepare(cx: number, cy: number, cz: number, R: number) { return this.body.prepare(cx, cy, cz, R + this.maxEase) }
+  prepare(cx: number, cy: number, cz: number, R: number) { return this.body.prepare(cx, cy, cz, R + this.maxEase + (this.blur ? 0.03 : 0)) }
+  private surface(x: number, y: number, z: number) {
+    const r = this.blur ? this.blur(x, y, z) : 0, B = this.body
+    if (r <= 0) return B.eval(x, y, z)
+    // a tetrahedron of samples: their mean is the distance plus about r²/6 of its Laplacian, which fills creases
+    return (B.eval(x + r, y + r, z + r) + B.eval(x + r, y - r, z - r) + B.eval(x - r, y + r, z - r) + B.eval(x - r, y - r, z + r)) / 4
+  }
   eval(x: number, y: number, z: number) {
     const reg = this.region(x, y, z)
     if (reg > 0.03) return Math.max(reg, 0.03)
-    const b = this.body.eval(x, y, z), cloth = b - this.ease(x, y, z) - (this.folds ? this.folds(x, y, z) : 0)
+    const b = this.surface(x, y, z), cloth = b - this.ease(x, y, z) - (this.folds ? this.folds(x, y, z) : 0)
     // `inner`: a shell reaching that far under the skin (straps: no wall sliced through the torso); it must span several grid cells
     return smaxk(this.inner ? Math.max(cloth, -(b + this.inner)) : cloth, reg, 0.004) // hems rounded like a turned edge
   }
@@ -92,12 +100,13 @@ const cutOut = (keep: Dist, cut: Dist): Dist => (x, y, z) => Math.max(keep(x, y,
 /** soft folds round a limb near a joint: a few broad, uneven rings where the sleeve or trouser leg gathers */
 function bunch(c: Ctx, bone: string, at: number, spread: number, amp: number, wave = 0.05): Dist {
   const lp = c.F.local(bone), q = [0, 0, 0]
-  return (x, y, z) => { lp(x, y, z, q); const d = q[1] - at, a = Math.atan2(q[0], q[2]); return amp * Math.exp(-(d * d) / (2 * spread * spread)) * Math.sin(d / wave * 6.283 + Math.sin(a * 1.3) * 1.4 + a * 0.35) }
+  // only round the limb itself: unlimited, the rings would carry on as planes through the chest (diagonal stripes)
+  return (x, y, z) => { lp(x, y, z, q); const rr = Math.hypot(q[0], q[2]); if (rr > 0.14) return 0; const d = q[1] - at, a = Math.atan2(q[0], q[2]); return amp * sstep(0.14, 0.1, rr) * Math.exp(-(d * d) / (2 * spread * spread)) * Math.sin(d / wave * 6.283 + Math.sin(a * 1.3) * 1.4 + a * 0.35) }
 }
 /** gathers: fine vertical pleats round a limb between two heights (a puffed sleeve's crown and cuff) */
 function gathers(c: Ctx, bone: string, y0: number, y1: number, n: number, amp: number): Dist {
   const lp = c.F.local(bone), q = [0, 0, 0]
-  return (x, y, z) => { lp(x, y, z, q); if (q[1] > y0 + 0.02 || q[1] < y1 - 0.02) return 0; const w = Math.sin(Math.max(0, Math.min(1, (y0 - q[1]) / (y0 - y1))) * Math.PI); return amp * w * Math.sin(Math.atan2(q[0], q[2]) * n) }
+  return (x, y, z) => { lp(x, y, z, q); if (q[1] > y0 + 0.02 || q[1] < y1 - 0.02 || Math.hypot(q[0], q[2]) > 0.12) return 0; const w = Math.sin(Math.max(0, Math.min(1, (y0 - q[1]) / (y0 - y1))) * Math.PI); return amp * w * Math.sin(Math.atan2(q[0], q[2]) * n) }
 }
 /** soft drape on the torso: long vertical folds below the chest, a few broad pulls from the armpits; none below `stop` */
 function drape(c: Ctx, amp: number, stop = -1): Dist {
@@ -105,7 +114,7 @@ function drape(c: Ctx, amp: number, stop = -1): Dist {
   return (x, y, z) => { lp(x, y, z, q); if (q[1] < stop) return 0; const a = Math.atan2(q[0], q[2]); return amp * (0.65 * Math.sin(a * 5 + q[1] * 4 + 0.7) * sstep(0.05, 0.3, 0.36 - q[1]) + 0.35 * Math.sin(q[1] * 11 + Math.abs(q[0]) * 16)) * sstep(stop, stop + 0.04, q[1]) }
 }
 
-export type Neck = 'square' | 'round' | 'collar' | 'vee' | 'open'
+export type Neck = 'square' | 'round' | 'collar' | 'vee' | 'open' | 'crew'
 /** a neckline as a region to cut away from a torso garment, in the spine frame */
 function neckCut(c: Ctx, kind: Neck): Dist {
   const lp = c.F.local('spine_03'), q = [0, 0, 0], t = T(c)
@@ -113,6 +122,7 @@ function neckCut(c: Ctx, kind: Neck): Dist {
     lp(x, y, z, q); const ax = Math.abs(q[0]), front = q[2] > 0.0
     if (kind === 'square') return Math.max(front ? Math.max(ax - 0.078, t - 0.085 - q[1]) : t - 0.012 - q[1], -1)
     if (kind === 'round') return front ? Math.max(Math.hypot(q[0] / 0.075, (q[1] - t + 0.01) / 0.065) - 1, -1) * 0.05 : t + 0.005 - q[1]
+    if (kind === 'crew') return Math.min(front ? Math.max(Math.hypot(q[0] / 0.068, (q[1] - t - 0.006) / 0.036) - 1, -1) * 0.05 : 1, t + 0.012 - q[1])
     if (kind === 'vee') return front ? Math.max(ax - Math.max(0.012, (q[1] - (t - 0.21)) * 0.42), (t - 0.21) - q[1]) : t + 0.02 - q[1]
     if (kind === 'open') return front ? Math.max(ax - Math.max(0.02, (q[1] - (t - 0.13)) * 0.5), (t - 0.13) - q[1]) : t + 0.025 - q[1]
     return t + 0.02 - q[1]
@@ -171,6 +181,27 @@ export function shirt(c: Ctx, mat: string, rolled = true): Piece {
   return { field: new Fitted(c.body, ease, region, folds, 0.03), mat, layer: 1 }
 }
 
+/** a fitted T-shirt: crew neck, short sleeves hugging the upper arm, tucked in at the belt */
+export function tee(c: Ctx, mat: string): Piece {
+  const t = T(c), lp = c.F.local('spine_03'), q = [0, 0, 0]
+  const ups = [c.F.local('upperarm_l'), c.F.local('upperarm_r')], r = [0, 0, 0]
+  const region = cutOut(minOf(torsoRegion(c, -0.16, t + 0.06, 0.21), ...[-1, 1].map((s) => sleeveRegion(c, s, 0.155, 0.12))), neckCut(c, 'crew'))
+  const ease: Dist = (x, y, z) => {
+    lp(x, y, z, q)
+    let e = 0.0042 + 0.0025 * sstep(0.08, 0.13, q[1]) * sstep(0.26, 0.14, q[1]) + 0.0022 * sstep(0.28, 0.4, q[1]) // a little blousing above the belt; spans the chest's creases
+    if (q[1] < 0.08) e = 0.0036
+    for (const u of ups) { u(x, y, z, r); if (r[1] < -0.12 && r[1] > -0.2) e = Math.max(e, 0.0042 + 0.0022 * sstep(-0.125, -0.15, r[1])) } // a turned hem
+    return e
+  }
+  const ax = [-1, 1].map((s) => bunch(c, s < 0 ? 'upperarm_l' : 'upperarm_r', -0.04, 0.045, 0.0012, 0.06))
+  const dr = drape(c, 0.0005, 0.08)
+  const folds: Dist = (x, y, z) => dr(x, y, z) + ax[0](x, y, z) + ax[1](x, y, z)
+  const field = new Fitted(c.body, ease, region, folds, 0.03)
+  // the torso only (arms stay as they are), easing off toward the shoulders and the belt
+  field.blur = (x, y, z) => { lp(x, y, z, q); return 0.015 * sstep(0.03, 0.12, q[1]) * sstep(0.19, 0.13, Math.abs(q[0])) }
+  return { field, mat, layer: 1 }
+}
+
 /** a waistcoat: no sleeves, deep V, a little longer at the front points */
 export function waistcoat(c: Ctx, mat: string): Piece {
   const t = T(c), lp = c.F.local('spine_03'), q = [0, 0, 0]
@@ -182,17 +213,17 @@ export function waistcoat(c: Ctx, mat: string): Piece {
 }
 
 /** trousers: the hips and both legs, straight-cut, with creases at the knee and a break at the ankle */
-export function trousers(c: Ctx, mat: string, toAnkle: number): Piece {
+export function trousers(c: Ctx, mat: string, toAnkle: number, slim = false): Piece {
   const lp = c.F.local('pelvis'), q = [0, 0, 0]
   const hips: Dist = (x, y, z) => { lp(x, y, z, q); return Math.max(Math.hypot(q[0], q[2]) - 0.25, q[1] - 0.095, -0.12 - q[1]) }
   const region = minOf(hips, legRegion(c, -1, toAnkle), legRegion(c, 1, toAnkle))
   const calfs = [c.F.local('calf_l'), c.F.local('calf_r')], r = [0, 0, 0]
   const ease: Dist = (x, y, z) => {
     lp(x, y, z, q); let e = 0.007
-    for (const cl of calfs) { cl(x, y, z, r); if (r[1] < 0.08 && Math.hypot(r[0], r[2]) < 0.12) e = Math.max(e, 0.009 + 0.012 * sstep(0.05, -0.25, r[1])) } // straight leg: looser down the shin
+    for (const cl of calfs) { cl(x, y, z, r); if (r[1] < 0.08 && Math.hypot(r[0], r[2]) < 0.12) e = Math.max(e, slim ? 0.0075 + 0.005 * sstep(0.05, -0.25, r[1]) : 0.009 + 0.012 * sstep(0.05, -0.25, r[1])) } // straight leg: looser down the shin; slim jeans taper
     return e
   }
-  const kn = [-1, 1].map((s) => bunch(c, s < 0 ? 'calf_l' : 'calf_r', 0.02, 0.05, 0.0018, 0.05))
+  const kn = [-1, 1].map((s) => bunch(c, s < 0 ? 'calf_l' : 'calf_r', 0.02, 0.05, slim ? 0.001 : 0.0018, 0.05))
   const an = [-1, 1].map((s) => bunch(c, s < 0 ? 'calf_l' : 'calf_r', -toAnkle + 0.04, 0.035, 0.0028, 0.04))
   const folds: Dist = (x, y, z) => kn[0](x, y, z) + kn[1](x, y, z) + an[0](x, y, z) + an[1](x, y, z)
   return { field: new Fitted(c.body, ease, region, folds, 0.035), mat, layer: 2 }
@@ -212,22 +243,23 @@ export function outer(c: Ctx, mat: string, o: { hem: number; ease: number; gap: 
 }
 
 /** shoes: a last-shaped upper on a sole, low-cut (flats, brogues) or with a shaft (boots) */
-export function shoe(c: Ctx, s: number, kind: 'flats' | 'boots' | 'brogues' | 'tall', soleCol: THREE.Color): Piece {
+export function shoe(c: Ctx, s: number, kind: 'flats' | 'boots' | 'brogues' | 'tall' | 'sneakers', soleCol: THREE.Color): Piece {
   const sd = s < 0 ? 'l' : 'r', fb = `foot_${sd}`, m = c.b.sex === 'm' ? 1.1 : 1, P = (x: number, y: number, z: number) => c.F.p(fb, x * m, y, z * m)
   const E = (cc: V3, r: V3, k = 0.02) => ellipsoid(fb, P(...cc), [r[0] * m, r[1], r[2] * m], k)
   const node = new SdfNode([
-    box(fb, P(0, -0.066, 0.068), [0.041 * m, 0.0075, 0.128 * m], 0.007, 0.004),
+    kind === 'sneakers' ? box(fb, P(0, -0.0625, 0.068), [0.043 * m, 0.011, 0.13 * m], 0.009, 0.004) : box(fb, P(0, -0.066, 0.068), [0.041 * m, 0.0075, 0.128 * m], 0.007, 0.004),
     E([0, -0.046, 0.065], [0.042, 0.03, 0.118], 0.03), E([0, -0.04, -0.028], [0.036, 0.04, 0.047], 0.03), E([0, -0.052, 0.15], [0.038, 0.021, 0.055], 0.03),
   ])
+  if (kind === 'sneakers') node.prims.push(E([0, -0.03, 0.05], [0.04, 0.032, 0.085], 0.03), E([0, -0.022, -0.012], [0.042, 0.034, 0.052], 0.03))
   if (kind === 'boots' || kind === 'tall') node.prims.push(cone(fb, P(0, -0.04, -0.006), c.F.p(`calf_${sd}`, 0, -(c.b.legLen - c.b.L1 - 0.075) + (kind === 'tall' ? 0.24 : 0.1), -0.004), 0.046 * m, kind === 'tall' ? 0.055 * m : 0.046 * m, 0.03))
-  if (kind !== 'flats') node.prims.push(box(fb, P(0, -0.061, -0.04), [0.034 * m, 0.013, 0.036 * m], 0.006, 0.004)) // heel block
+  if (kind !== 'flats' && kind !== 'sneakers') node.prims.push(box(fb, P(0, -0.061, -0.04), [0.034 * m, 0.013, 0.036 * m], 0.006, 0.004)) // heel block
   const lp = c.F.local(fb), q = [0, 0, 0]
   // low shoes: cut the top off behind the toe box so the instep shows
-  const field = kind === 'flats' || kind === 'brogues'
-    ? new OnBone(cutNode(node, (x, y, z) => { lp(x, y, z, q); return q[1] - (kind === 'flats' ? -0.038 - 0.012 * sstep(0.02, 0.09, q[2] / m) : -0.026 - 0.01 * sstep(0.04, 0.1, q[2] / m)) }), fb)
+  const field = kind === 'flats' || kind === 'brogues' || kind === 'sneakers'
+    ? new OnBone(cutNode(node, (x, y, z) => { lp(x, y, z, q); return q[1] - (kind === 'flats' ? -0.038 - 0.012 * sstep(0.02, 0.09, q[2] / m) : kind === 'sneakers' ? 0.004 - 0.016 * sstep(0.06, 0.13, q[2] / m) : -0.026 - 0.01 * sstep(0.04, 0.1, q[2] / m)) }), fb)
     : new OnBone(node, fb)
   const a = c.F.p(fb, 0, -0.08, -0.08), bb = c.F.p(fb, 0, 0.3, 0.24)
-  return { lo: [Math.min(a[0], bb[0]) - 0.08, 0, Math.min(a[2], bb[2]) - 0.08], hi: [Math.max(a[0], bb[0]) + 0.08, Math.max(a[1], bb[1]) + (kind === 'tall' ? 0.15 : 0.02), Math.max(a[2], bb[2]) + 0.08], field, mat: 'shoe', h: 0.006, layer: 5, shade: (x, y, z) => { lp(x, y, z, q); return q[1] < -0.058 ? soleCol : null } }
+  return { lo: [Math.min(a[0], bb[0]) - 0.08, 0, Math.min(a[2], bb[2]) - 0.08], hi: [Math.max(a[0], bb[0]) + 0.08, Math.max(a[1], bb[1]) + (kind === 'tall' ? 0.15 : 0.02), Math.max(a[2], bb[2]) + 0.08], field, mat: 'shoe', h: 0.006, layer: 5, shade: (x, y, z) => { lp(x, y, z, q); return q[1] < (kind === 'sneakers' ? -0.052 : -0.058) ? soleCol : null } }
 }
 function cutNode(n: SdfNode, cut: Dist): SdfNode {
   const o = new SdfNode(n.prims); const ev = o.eval.bind(o)

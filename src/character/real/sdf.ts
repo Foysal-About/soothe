@@ -111,7 +111,8 @@ export class SdfNode {
   /** keep only primitives that can reach a ball (cx,cy,cz,R): everything else cannot change the surface inside it */
   prepare(cx: number, cy: number, cz: number, R: number): boolean {
     this.act.length = 0
-    for (const p of this.prims) if (Math.hypot(cx - p.sx, cy - p.sy, cz - p.sz) - p.sr < R + 0.05) this.act.push(p)
+    // a primitive still bends the blend up to its own k away: pruning nearer than that leaves steps between cells
+    for (const p of this.prims) if (Math.hypot(cx - p.sx, cy - p.sy, cz - p.sz) - p.sr < R + Math.max(0.05, p.k + 0.005)) this.act.push(p)
     let any = this.act.some((p) => !p.sub)
     for (const c of this.kids) any = c.node.prepare(cx, cy, cz, R) || any
     this.on = any

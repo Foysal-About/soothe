@@ -133,10 +133,13 @@ export class RealFace {
   private eyes: THREE.Group[] = []; private lids: Lid[] = []; private lashes: Lashes[] = []; private brows: THREE.Mesh
   private morph: THREE.Mesh | null = null; private sm = 0; private jaw = 0; private pk = 0; private bw = 0
   private blushU: { value: number }
+  /** how far the upper lids rest open: a man's sit a touch lower (a calmer, less startled look) */
+  private rest = 1
   pucker = 0
   private own: THREE.Material[] = []
 
   constructor(o: FaceOpts, skin: SkinMat) {
+    this.rest = o.sex === 'm' ? 0.86 : 1
     this.blushU = skin.userData.blush
     const f = o.f
     this.center = new THREE.Vector3(0, 0.05 * f, 0.01)
@@ -172,7 +175,7 @@ export class RealFace {
 
   /** open 0..1, arc (happy squint) 0..1, smile 0..1.1, mouth (open) 0..1, blush 0..1, gaze in radians, brow raise */
   update(open: number, arc: number, smile: number, mouth: number, blush: number, gx: number, gy: number, brow: number) {
-    const q = Math.max(0, Math.min(1, arc)), o = Math.max(0, Math.min(1, open)) * (1 - 0.25 * q) + Math.max(0, gy) * 0.12 * open
+    const q = Math.max(0, Math.min(1, arc)), o = Math.max(0, Math.min(1, open)) * this.rest * (1 - 0.25 * q) + Math.max(0, gy) * 0.12 * open
     this.lids.forEach((l) => l.update(Math.min(1, o), q)); this.lashes.forEach((l, i) => l.update(Math.min(1, o), q * (i % 2 ? 1 : 1)))
     this.eyes.forEach((e) => e.rotation.set(-gy, gx, 0))
     this.sm += (Math.max(0, Math.min(1.1, smile * 0.75 + q * 0.35)) - this.sm) * 0.35
