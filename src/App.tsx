@@ -212,7 +212,7 @@ export default function App() {
     if (m?.world?.myRole) { if (guest !== 'momo') { keepChar(guest, m); setMyChar(guest) } enter(g, m) } // the body picked on the home screen
     else if (guest !== 'momo') { // a guest can walk as either character (solo, no account)
       g.mySlot = charCard(guest).role === 'gf' ? 1 : 0
-      if (charCard(guest).kind === 'proc') g.equip(guest)
+      if (charCard(guest).kind !== 'glb') g.equip(guest) // built in code: no models to wait for
       else void loadAssets().then(() => { if (game.current === g && state.current.started) g.equip(guest) }).catch(() => say('That character could not load, so Momo is here instead.'))
     }
   }

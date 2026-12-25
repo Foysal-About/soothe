@@ -129,6 +129,6 @@ export class CharPreview {
   dispose() {
     this.disposed = true; cancelAnimationFrame(this.raf)
     this.canvas.removeEventListener('pointerdown', this.down); removeEventListener('pointermove', this.move); removeEventListener('pointerup', this.up); this.canvas.removeEventListener('wheel', this.wheel)
-    this.cur?.rig.dispose?.(); this.out?.rig.dispose?.(); this.renderer.dispose(); this.renderer.forceContextLoss() // free the context now, not at GC
+    this.cur?.rig.dispose?.(); this.out?.rig.dispose?.(); this.renderer.dispose() // no forceContextLoss: React may mount a new stage on this same canvas, which would then get the dead context
   }
 }
