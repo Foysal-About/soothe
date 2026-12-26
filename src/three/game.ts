@@ -62,6 +62,8 @@ import { phaseOf } from './npc/plan'
 import { GROTTO } from './caves'
 import { ALPENROSE, COVE, FARMSTEAD, MERE, OBSERVATORY } from './outer'
 import { BASE_CAMP } from './ridge'
+import { Dairy } from './farm/dairy'
+import { farmHub } from '../farm/hub'
 
 const FOG = 0.0034
 /** metres from x,z to the nearest open water (pond or river), roughly; far away reads as 40 */
@@ -123,6 +125,8 @@ export class Game {
   readonly village = new Village()
   /** Linden Atelier, the clothes shop on the village green */
   readonly boutique = new Boutique()
+  /** Meadowbrook Dairy (farm/dairy.ts): the farm's meshes stream in near it; the farm itself is farmHub */
+  dairy!: Dairy
   readonly wild = new Wildlife()
   private zone: string | null = null; private zoneT = 0
   readonly acts = new Activities((t) => this.ctl.ev.message?.(t))
@@ -266,6 +270,7 @@ export class Game {
      this.veg.flowerSpots.push(...this.cottage.spots)
     const tulips = buildTulipPatches(q, this.veg.solids); this.scene.add(tulips.group); this.homeExtra.push(tulips.group); this.veg.flowerSpots.push(...tulips.spots) // and the wild tulips
     this.cam.col.walls = [...garden.solids, ...this.cottage.solids, ...this.boutique.solids]; this.ctl.solids = [...this.veg.solids, ...this.village.solids, ...this.boutique.solids, ...this.hollow.solids, this.swing.solid, ...garden.solids, ...this.benches.flatMap((b) => b.solids), ...this.cottage.solids, ...this.caves.solids]; this.paapie.solids = this.clover.solids = this.ctl.solids; this.paapie.onHeart = this.clover.onHeart = (p) => this.ambient.spawnHeart(p); this.ctl.swing = this.swing; this.ctl.boat = this.boat; this.ctl.car = this.car; this.car.solids = this.ctl.solids; this.parkCar(); this.ctl.bike = this.bike; this.bike.solids = this.ctl.solids; this.parkBike(); this.ctl.bigTrees = this.veg.bigTrees
+    this.dairy = new Dairy({ scene: this.scene, solids: this.ctl.solids, trunks: this.cam.col.trunks, ctl: this.ctl, heart: (p) => this.spawnHeart(p) }); farmHub.onSay = (t) => this.ctl.ev.message?.(t)
     this.ctl.ev = { ...ev, step: (_side, power, wet) => { if (this.avatar.footfall === undefined) { this.audio.myStep(stepPower(this.ctl.speed)); if (wet) this.water.splash(this.ctl.pos.x, this.ctl.pos.z, 0.25 + power * 0.3) } }, splash: (x, z) => { this.water.splash(x, z, 1.8); this.audio?.splash(x, z, 0.8); setTimeout(() => this.water.ripple(x, z, 1.2), 160) }, ripple: (x, z, s) => { this.water.ripple(x, z, s); ev.ripple?.(x, z, s) }, heart: (p) => { this.spawnHeart(p); ev.heart?.(p) } }
 
     this.scene.add(this.acts.group, this.wild.group, this.village.group, this.boutique.group, this.events.group, this.caves.group, this.hunt.group); this.homeExtra.push(this.caves.group, this.hunt.group);
@@ -365,7 +370,7 @@ export class Game {
     this.travel.reset(); this.mp?.dispose(); this.mp = null; this.picnic.clear(); this.hollow.reset(); this.adventure = new Adventure(this); this.tether.reset(); this.ctl.held = null; this.horror.quit(false)
     this.ball.hide(); this.aim.on = false; this.throwing = false; this.aimRing.visible = this.aimDots.visible = false; this.paapie.setAuthority(true); this.clover.setAuthority(true)
     this.charId = null; this.setRig(new Avatar()); this.teleport(0, 0, 2.1); this.car.v = 0; this.carOwner = 'none'; this.parkCar(); this.bikeOwner = 'none'; this.parkBike()
-    this.outer.reset()
+    this.outer.reset(); this.dairy.carrying = 0
     this.ctl.quiet = false; this.mySlot = 0
     this.input.hold(true)
     if (document.pointerLockElement) document.exitPointerLock()
@@ -536,11 +541,13 @@ export class Game {
   plant() { this.acts.plant(this.ctl.pos, this.ctl.faceYaw) }
   waterFlowers() { this.acts.waterNearest(this.ctl.pos) }
   toHollow() { this.cinematic(() => { if (!this.travel.go(0, undefined, true)) return false; this.teleport(HOLLOW_GATE.x, HOLLOW_GATE.z, HOLLOW_GATE.yaw) }, 'Emerald Hollow') }
+  /** Meadowbrook Dairy: arrive at the farm gate on the lane from Hayfield station, looking down the yard to the barn */
+  toDairy() { this.cinematic(() => { if (!this.travel.go(0, undefined, true)) return false; this.teleport(-279, 286, -Math.PI / 2 - 0.15) }, 'Meadowbrook Dairy') }
   toMountain() { this.cinematic(() => { if (!this.travel.go(0, undefined, true)) return false; const c = Adventure.camp; this.teleport(c.x, c.z, c.yaw); this.loadRidge() }, 'Lumen Ridge') }
   /** Space on foot: a jump (in flight Space climbs, in the car it is the handbrake; hiding in Nightfall it holds your breath) */
   jump() { if (this.input.active && !this.ctl.flying && !this.ctl.seat && !(this.frozen > 0) && !this.horror.hiding) { if (this.ctl.jump()) { this.mp?.sendNow(); buzz(12) } } }
   /** E: the mountain's current interaction if there is one, else a wave */
-  interact() { if (this.horror?.interact()) return; if (this.boutique.near && this.onShop) { this.onShop(this.boutique.near.slot); return } if (this.travel.away) { const v = this.travel.view(); if (v.spot?.kind === 'use') { this.travel.use(v.spot.i); return } } if (this.adventure?.interact()) return; if (this.crowd.near && this.onTalk) { this.talkVillager(); return } this.ctl.wave() }
+  interact() { if (this.horror?.interact()) return; if (this.boutique.near && this.onShop) { this.onShop(this.boutique.near.slot); return } if (this.travel.away) { const v = this.travel.view(); if (v.spot?.kind === 'use') { this.travel.use(v.spot.i); return } } if (this.adventure?.interact()) return; if (!this.travel.away && this.dairy.primary()) return; if (this.crowd.near && this.onTalk) { this.talkVillager(); return } this.ctl.wave() }
   /** letter keys the input does not handle itself (Nightfall's L, R, T, V) */
   key(k: string) { if (k === 'v' && !this.horror?.on && this.outer.toggleCockpit()) return; this.horror?.key(k) }
   /** Q: offer your hand, take theirs, or let go */
@@ -1002,6 +1009,10 @@ export class Game {
     if (!away) this.acts.update(dt, t, this.ctl.pos, this.ctl.faceYaw, this.nightK, this.cottage.inside)
     if (!away) this.outer.post(dt, t); else { this.regions.update(dt, t, this.ctl.pos, this.nightK, this.ctl.flying) } // the meadow's regions still unload once far behind
     if (this.ctl.seat || this.ctl.flying) this.acts.stopFishing()
+    { // the dairy: one screen runs the farm (the same one as Paapie's brain), the other shows what it sends
+      const r = this.mp?.remote; farmHub.authority = !(r && r.status === 'online') || this.mySlot === 0
+      this.dairy.update(dt, { me: this.ctl.pos, yaw: this.ctl.yaw, cam: this.camera.position, night: this.nightK, rain: this.atmo.raining, away, free: !this.ctl.seat && !this.ctl.flying && !this.horror.on, pal: r && r.status === 'online' ? r.pos : null, shadows: this.sun.castShadow })
+    }
     this.autoSky()
     this.audio.update(dt) // last: the ears are where the camera ended up
   }

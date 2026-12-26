@@ -456,8 +456,11 @@ export const railDist = (x: number, z: number) => gradeNear(railGrade, x, z)?.d 
   }
 }
 /** 0..1 how much of the farm's patchwork of crops is under x,z (0 on lanes, the farmstead, roads and the railway) */
+/** places that keep the crops off (the dairy's grounds); pushed at load, before the terrain is built */
+export const CROP_FREE: ((x: number, z: number) => boolean)[] = []
 export function cropAt(x: number, z: number) {
   if (x > -120 || z < 120) return null
+  if (CROP_FREE.some((f) => f(x, z))) return null
   const d = Math.hypot(x - FARM.x, z - FARM.z); if (d > FARM.r * 0.86) return null
   if (Math.hypot(x - FARMSTEAD.x, z - FARMSTEAD.z) < 34 || railDist(x, z) < 6 || roadDist(x, z) < 6 || walkDist(x, z) < 2.5) return null
   const c = Math.cos(0.35), s = Math.sin(0.35), u = x * c - z * s, v = x * s + z * c, cu = Math.floor(u / 28), cv = Math.floor(v / 19)

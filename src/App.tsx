@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Safe } from './ui/Safe'
 import { NpcTalk } from './ui/NpcTalk'
 import { Game } from './three/game'
@@ -37,6 +37,11 @@ import { RotateCard, goLandscape, useAutoFullscreen } from './ui/Landscape'
 const Boutique = lazy(() => import('./ui/Boutique').then((m) => ({ default: m.Boutique }))) // the shop's UI loads the first time it opens
 import { mergeAccount, shopHooks } from './shop'
 import { isRed, type RedId } from './character/real/looks'
+import { farmHub } from './farm/hub'
+import type { DairyView } from './three/farm/dairy'
+import type { FarmTab } from './ui/Farm'
+const FarmPanel = lazy(() => import('./ui/Farm').then((m) => ({ default: m.FarmPanel }))) // Meadowbrook Dairy's panel loads the first time it opens
+const NO_DAIRY: DairyView = { inFarm: false, spot: null, label: '', cow: null, carrying: 0, tractor: false, parlour: false, tank: 0, hay: 0, vanOut: false, vanLoad: 0 }
 
 type Act = [icon: string, label: string, fn: () => void, keepOpen?: boolean]
 /** the Together panel: gestures that stay open for repeats, moves and shared moments that close it */
@@ -107,6 +112,7 @@ export default function App() {
   const [myChar, setMyChar] = useState<CharId | null>(() => savedChar()) // the body I chose; null = my role's own
   const [shopUi, setShopUi] = useState<{ mode: 'shop' | 'wardrobe'; start: string } | null>(null) // the boutique or the wardrobe panel
   const [bq, setBq] = useState<{ door: boolean; inside: boolean; near: string | null }>({ door: false, inside: false, near: null }) // Linden Atelier chips
+  const [dv, setDv] = useState<DairyView>(NO_DAIRY); const [farmUi, setFarmUi] = useState<FarmTab | null>(null) // Meadowbrook Dairy: what is in reach, and the panel
   useAutoFullscreen(started)
   const [adv, setAdv] = useState<AdventureView | null>(null) // Lumen Ridge panel
   const [drag, setDrag] = useState<string | null>(null) // G: Drag them / Let go / Pull free
@@ -145,6 +151,7 @@ export default function App() {
       setChained(g.tether.on)
       const u = { near: g.pupNear(), goat: g.goatNear(), fire: g.fireNear(), busy: g.paapie.fetching, follow: g.paapie.following, hold: g.holdingBall, house: g.houseNear(), inside: g.inHouse && !g.ctl.flying, brew: g.brewing, cook: g.cookBusy }
       { const v = { door: g.shopDoorNear(), inside: g.boutique.inside && !g.ctl.flying, near: g.boutique.near?.label ?? null }; setBq((o) => (o.door === v.door && o.inside === v.inside && o.near === v.near ? o : v)) }
+      { const v = g.dairy.view(), j = JSON.stringify(v); setDv((o) => (JSON.stringify(o) === j ? o : v)) }
       setPup((o) => (o.near === u.near && o.goat === u.goat && o.fire === u.fire && o.busy === u.busy && o.follow === u.follow && o.hold === u.hold && o.house === u.house && o.inside === u.inside && o.brew === u.brew && o.cook === u.cook ? o : u))
     }
     return () => clearInterval(id)
@@ -168,6 +175,7 @@ export default function App() {
     g.input.onLock = setLocked
     g.onTalk = (id) => { if (document.pointerLockElement) document.exitPointerLock(); g.input.hold(true); setTalkId(id) }
     g.onShop = (slot) => { if (document.pointerLockElement) document.exitPointerLock(); g.input.hold(true); setShopUi({ mode: 'shop', start: slot }) }
+    g.dairy.onPanel = (tab) => { if (document.pointerLockElement) document.exitPointerLock(); g.input.hold(true); setFarmUi(tab as FarmTab) }
     game.current = g
     if (import.meta.env.DEV) (window as unknown as { game: Game }).game = g
     const id = requestAnimationFrame(() => setReady(true))
@@ -205,6 +213,7 @@ export default function App() {
     g.onPartnerClick = () => { g.input.hold(true); setPanel('dress') }
     net.onStatus = (s, why) => { setLink(s); if (why === 'kicked') say('Soothe is open somewhere else, so this window has gone quiet.') }
     setPartner(other ? { name: other.display, status: loop ? 'offline' : other.status } : null)
+    farmHub.me = mine.display; farmHub.open(w.id, !loop) // the couple's farm: this browser's copy now, the world's saved one when it arrives
     g.mp = mp; g.restore(dev ? null : s, dev ? null : other?.state ?? null); g.cam.reveal() // arrive with a slow crane down to your shoulder
     setCoupled(true); try { localStorage.setItem(`soothe-had-world:${me.user.id}`, '1') } catch { /* private mode */ }
   }
@@ -218,7 +227,8 @@ export default function App() {
     sound.setScene('world')
     void goLandscape() // phones: fullscreen + sideways where the browser allows (Play is a tap, so it may)
     if (m?.world?.myRole) { if (guest !== 'momo') { keepChar(guest, m); setMyChar(guest) } enter(g, m) } // the body picked on the home screen
-    else if (guest !== 'momo') { // a guest can walk as either character (solo, no account)
+    else { farmHub.me = ''; farmHub.open('solo', false) } // a visit without a world keeps its own farm in this browser
+    if (!m?.world?.myRole && guest !== 'momo') { // a guest can walk as either character (solo, no account)
       g.mySlot = charCard(guest).role === 'gf' ? 1 : 0
       if (charCard(guest).kind !== 'glb') g.equip(guest) // built in code: no models to wait for
       else void loadAssets().then(() => { if (game.current === g && state.current.started) g.equip(guest) }).catch(() => say('That character could not load, so Momo is here instead.'))
@@ -250,7 +260,7 @@ export default function App() {
   /** back to the home screen: close the partner connection, return to Momo and the home music. No page reload. */
   const goHome = () => {
     const g = game.current; if (!g) return
-    g.reset(); sound.setScene('home')
+    g.reset(); sound.setScene('home'); farmHub.close(); setFarmUi(null)
     if (document.fullscreenElement) void document.exitFullscreen?.().catch(() => {})
     clearTimeout(timer.current)
     state.current.started = false; setAutoOn(false)
@@ -347,6 +357,7 @@ export default function App() {
         {!away && <button className="chip" onClick={act(() => game.current?.boatBoard())} aria-label="Row on the river" title="Row on the river"><Icon n="boat" /><span className="lbl">Row on the river</span></button>}
         <button className="chip" onClick={act(() => game.current?.toMountain())} aria-label="Lumen Ridge" title="Lumen Ridge"><Icon n="ridge" /><span className="lbl">Lumen Ridge</span></button>
         <button className="chip" onClick={act(() => game.current?.toHollow())} aria-label="Emerald Hollow" title="Emerald Hollow"><Icon n="leaf" /><span className="lbl">Emerald Hollow</span></button>
+        <button className="chip" onClick={act(() => game.current?.toDairy())} aria-label="Meadowbrook Dairy" title="Meadowbrook Dairy"><Icon n="barn" /><span className="lbl">Meadowbrook Dairy</span></button>
         {coupled && <button className="chip" aria-pressed={together} aria-expanded={together} aria-label="Together" title="Together" onClick={() => setTogether(!together)}><Icon n="users" /><span className="lbl">Together</span></button>}
         {!away && <button className="chip" aria-pressed={huntOpen} aria-label="Treasure hunt" title="Treasure hunt" onClick={() => setHuntOpen(!huntOpen)}><Icon n="map" /><span className="lbl">Treasure hunt</span></button>}
         {!away && <button className="chip" aria-pressed={actOpen} aria-label="Activities" title="Activities" onClick={() => setActOpen(!actOpen)}><Icon n="fire" /><span className="lbl">Activities</span></button>}
@@ -384,6 +395,34 @@ export default function App() {
           {bq.inside && bq.near && <button className="chip" onClick={() => game.current?.interact()}><Icon n="hand" />E · {bq.near}</button>}
           {bq.inside && !bq.near && <button className="chip" onClick={() => game.current?.onShop?.('all')}><Icon n="eye" />Browse the whole shop</button>}
           {bq.inside && <button className="chip" onClick={act(() => game.current?.leaveShop())}><Icon n="exit" />Step outside</button>}
+        </div>
+      )}
+      {ui && !panel && !shopUi && !farmUi && talkId === null && dv.inFarm && (
+        <div className="absolute left-1/2 top-[28%] flex max-w-[92vw] -translate-x-1/2 flex-wrap items-center justify-center gap-2" role="group" aria-label="Meadowbrook Dairy">
+          {(() => { const d = game.current?.dairy, panel = (t: FarmTab) => () => d?.onPanel?.(t), c = dv.cow, out: ReactNode[] = []
+            if (c) {
+              out.push(<button key="pet" className="chip" onClick={act(() => d?.pet())}><Icon n="hand" />E · Pet {c.name}</button>)
+              if (c.milk) out.push(<button key="milk" className="chip" onClick={act(() => d?.milk())}><Icon n="coffee" />Milk {c.name}</button>)
+              out.push(<button key="about" className="chip" onClick={panel('herd')}><Icon n="eye" />About {c.name}</button>)
+            }
+            switch (dv.spot) {
+              case 'hay': if (!dv.carrying) out.push(<button key="h" className="chip" onClick={act(() => d?.takeHay())}><Icon n="leaf" />E · Take an armful of hay ({dv.hay})</button>)
+                out.push(<button key="hb" className="chip" onClick={() => d?.do({ k: 'hay', n: 10 })}>Buy 10 bales</button>)
+                if (dv.tractor) out.push(<button key="hf" className="chip" onClick={() => d?.do({ k: 'bale' })}>Bale the fields</button>); break
+              case 'trough': if (dv.carrying) out.push(<button key="t" className="chip" onClick={act(() => d?.fillTrough())}><Icon n="leaf" />E · Fill the trough ({dv.carrying} bales)</button>)
+                else if (dv.tractor) out.push(<button key="t" className="chip" onClick={act(() => d?.fillTrough(true))}><Icon n="leaf" />E · Unload the hay wagon</button>)
+                else out.push(<span key="t" className="chip">Carry hay here from the hay barn</span>); break
+              case 'pump': out.push(<button key="p" className="chip" onClick={act(() => d?.pump())}><Icon n="pond" />E · Pump water for the troughs</button>); break
+              case 'barn': out.push(<button key="b" className="chip" onClick={act(() => d?.muck())}><Icon n="home" />E · Muck out the stalls</button>); break
+              case 'parlour': out.push(dv.parlour ? <button key="m" className="chip" onClick={act(() => d?.parlour())}><Icon n="users" />E · Run the milking parlour</button> : <span key="m" className="chip">Stand by a cow to milk her by hand</span>); break
+              case 'milkroom': out.push(<button key="c" className="chip" onClick={() => d?.do({ k: 'coop' })} disabled={!dv.tank}>Sell {dv.tank} L to the co-op</button>, <button key="d" className="chip" onClick={panel('dairy')}>E · Milk tank</button>); break
+              case 'bay': out.push(<button key="v" className="chip" onClick={panel('orders')}><Icon n="car" />E · Load the van</button>); if (dv.vanLoad && !dv.vanOut) out.push(<button key="vs" className="chip" onClick={() => d?.do({ k: 'send' })}>Send the van</button>); break
+              case 'calves': out.push(<button key="cv" className="chip" onClick={act(() => d?.calves())}><Icon n="heart" />E · Visit the calves</button>); break
+              case null: break
+              default: out.push(<button key="o" className="chip" onClick={() => game.current?.interact()}><Icon n="barn" />E · {dv.label}</button>)
+            }
+            out.push(<button key="f" className="chip" onClick={panel('farm')} aria-label="Farm panel"><Icon n="menu" />Farm</button>)
+            return out })()}
         </div>
       )}
       {talkId !== null && game.current && <NpcTalk crowd={game.current.crowd} id={talkId} onClose={() => { setTalkId(null); game.current?.input.hold(!!panelRef.current) }} />}
@@ -530,6 +569,7 @@ export default function App() {
         body={(() => { const c = game.current?.charId ?? myChar; return c && isRed(c) ? c : ((game.current?.mySlot ?? 0) === 1 ? 'rg' : 'rb') as RedId })()}
         onClose={() => { setShopUi(null); game.current?.input.hold(!!panelRef.current) }}
         onWear={(id, now) => { const g = game.current; if (now) equip(id); else if (g && g.charId === id) g.equip(id) }} /></Suspense>}
+      {farmUi && <Suspense fallback={null}><FarmPanel key={farmUi} tab={farmUi} near={dv.spot} onClose={() => { setFarmUi(null); game.current?.input.hold(!!panelRef.current) }} /></Suspense>}
       {panel === 'leave' && <LeaveConfirm code={me?.world?.code} onStay={() => setPanel('pause')} onLeave={goHome} />}
       {panel === 'settings' && <SettingsPanel me={me} onMe={setMe} onClose={() => (started ? setPanel('pause') : setPanel(null))} />}
       {panel === 'journal' && <JournalPanel shared={coupled} onClose={() => setPanel('pause')} />}

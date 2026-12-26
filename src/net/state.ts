@@ -3,6 +3,7 @@
 import { WEAR_RE } from '../character/real/catalog'
 import type { Look, Role } from '../character/rig'
 import { isCharId, type CharId } from '../character/charIds'
+import type { FarmMsg } from '../farm/state'
 
 export type Presence = 'connecting' | 'online' | 'reconnecting' | 'offline'
 export interface NetState { x: number; y: number; z: number; yaw: number; sp: number; run: number; po: 'stand' | 'crouch' | 'sit' | 'lie' | 'perch'; em: string | null; ed: number; ei: number; br: number; sg: number; sa: number; sv: number; bt: number; bp: number; bv: number; bd: number
@@ -59,6 +60,8 @@ export type ServerMsg =
   | { t: 'partner'; partner: Member }
   | { t: 's'; s: NetState }
   | { t: 'e'; n: string; d: { x?: number; z?: number } }
+  /** the dairy (src/farm/hub.ts): a snapshot, an action for the screen that runs the farm, or its answer; cleaned by cleanFarmMsg */
+  | { t: 'f'; f: FarmMsg }
 
 /* ---------------- shapes ---------------- */
 const num = (v: unknown, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : null)

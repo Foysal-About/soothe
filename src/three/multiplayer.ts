@@ -11,6 +11,7 @@ import { height as groundY, waterDepth } from './terrain'
 import { SUN_YAW } from './sky'
 import { Picnic } from './picnic'
 import { clearJournal, journalHooks, partnerWrote } from '../net/journal'
+import { farmHub } from '../farm/hub'
 import { SEASONS, SKY_KINDS, WEATHERS, getSettings, setSettings, type SkyKind, type Weather } from '../settings'
 import { sound } from '../audio/sound'
 import { stepPower } from '../audio/world'
@@ -325,6 +326,7 @@ export class Multiplayer {
     const ev = game.ctl.ev, orig = this.origHeart = ev.heart // every heart you make, by tap, hug or button, floats up for them too
     ev.heart = (p) => { orig?.(p); this.emit('heart') }
     journalHooks.wrote = () => this.emit('jnote')
+    farmHub.send = (f) => this.net.send({ t: 'f', f }) // the dairy: snapshots and actions (only while the partner is here; see farmHub.authority)
   }
 
   /** answering a hug or a kiss must not pull you off a seat, out of the sky or off the wall */
@@ -337,6 +339,7 @@ export class Multiplayer {
       case 'welcome': // (re)connected: resync everything about the partner (their saved spot only if they are not live: their own stream is fresher)
         if (m.partner) { if (this.remote) { this.remote.setMember(m.partner); if (m.partner.state && m.partner.status !== 'online') this.remote.push(m.partner.state) } else this.remote = new RemotePlayer(this.game, m.partner); this.remote.setStatus(m.partner.status) }
         this.onPartner?.(this.remote?.member ?? null, this.status)
+        if (this.status === 'online') farmHub.hello()
         this.lastKey = ''; break
       case 'presence':
         if (!this.remote) return
@@ -344,11 +347,12 @@ export class Multiplayer {
         this.remote.setStatus(m.status)
         if (m.status === 'online' && m.state) this.remote.push(m.state)
         this.onPartner?.(this.remote.member, m.status)
-        if (m.status === 'online') { this.onNote?.(`${this.name} is here`); this.lastKey = '' } // send at once so they see you straight away
+        if (m.status === 'online') { this.onNote?.(`${this.name} is here`); this.lastKey = ''; farmHub.hello() } // send at once so they see you straight away
         break
       case 'partner': if (this.remote) this.remote.setMember(m.partner); else this.remote = new RemotePlayer(this.game, m.partner); this.onPartner?.(m.partner, this.status); break
       case 's': this.remote?.push(m.s); this.takeSky(m.s); this.game.hunt.receive(m.s.ht); this.game.ghost.receive(m.s); this.game.horror.receive(m.s); if (m.s.pt) this.game.paapie.receive(m.s, performance.now() / 1000); if (m.s.qt) this.game.clover.receive(m.s, performance.now() / 1000); break
       case 'e': this.onEvent(m.n, m.d); break
+      case 'f': farmHub.receive(m.f); break
     }
   }
 
@@ -558,5 +562,5 @@ export class Multiplayer {
     const s = pk.seat(g.mySlot); c.picnicAt(s.x, s.z, s.yaw)
   }
 
-  dispose() { journalHooks.wrote = () => {}; clearJournal(); this.game.ctl.ev.heart = this.origHeart; this.net.onMsg = undefined; this.net.onStatus = undefined; this.remote?.dispose(); this.net.close() }
+  dispose() { journalHooks.wrote = () => {}; farmHub.send = null; clearJournal(); this.game.ctl.ev.heart = this.origHeart; this.net.onMsg = undefined; this.net.onStatus = undefined; this.remote?.dispose(); this.net.close() }
 }

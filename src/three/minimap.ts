@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { VILLAGE } from './village'
 import { BOUTIQUE } from './boutique'
+import { DAIRY } from './farm/site'
 import { ISLANDS, RAIL, STATIONS } from './terrain'
 import { OBSERVATORY, REGIONS } from './outer'
 import { BENCHES, COTTAGE, COTTAGE_K, DOCK, GARDEN, PASTURE, SCENIC, SWING, gardenKind, gardenLocal } from './landmarks'
@@ -130,4 +131,5 @@ export const PLACES: { x: number; z: number; label: string; icon: string; big?: 
   ...REGIONS.map((r) => ({ x: r.x, z: r.z, label: r.name, icon: r.key === 'frost' ? '❄' : r.key === 'farm' ? '✾' : r.key === 'mere' ? '≈' : '☀' })),
   ...STATIONS.map((s) => ({ x: s.x, z: s.z, label: `${s.name} station`, icon: '▤' })),
   { x: OBSERVATORY.x, z: OBSERVATORY.z, label: 'Observatory', icon: '✧' },
+  { x: DAIRY.x - 30, z: DAIRY.z - 25, label: DAIRY.name, icon: '♞', big: true },
 ]

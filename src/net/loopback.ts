@@ -1,16 +1,17 @@
 // Stands in for Supabase Realtime over a BroadcastChannel, so two tabs of one browser can play together without a backend.
 // Used by `?dev=bf|gf` and by every build in dummy mode (the default unless VITE_REAL_BACKEND=1). Same surface as `Net` (see NetLike).
 import { cleanEvent, cleanState, type Me, type Member, type NetState, type Presence, type ServerMsg } from './state'
+import { cleanFarmMsg } from '../farm/state'
 
 export interface NetLike {
   status: Presence
   onMsg?: (m: ServerMsg) => void
   onStatus?: (s: Presence, reason?: string) => void
-  send(m: { t: string; s?: NetState; n?: string; d?: unknown }): void
+  send(m: { t: string; s?: NetState; n?: string; d?: unknown; f?: unknown }): void
   close(): void
 }
 
-type Wire = { from: string; code?: string; tab?: string; k: 'hi' | 'beat' | 'bye' | 's' | 'e'; member?: Member; re?: boolean; s?: NetState; n?: string; d?: unknown }
+type Wire = { from: string; code?: string; tab?: string; k: 'hi' | 'beat' | 'bye' | 's' | 'e' | 'f'; member?: Member; re?: boolean; s?: NetState; n?: string; d?: unknown; f?: unknown }
 
 export class LoopNet implements NetLike {
   status: Presence = 'connecting'
@@ -56,9 +57,10 @@ export class LoopNet implements NetLike {
     else if (w.k === 'bye') this.setPresence('offline')
     else if (w.k === 's' && w.s) { const s = cleanState(w.s); if (s) this.onMsg?.({ t: 's', s }) } // same filter as the real channel, so a field it drops shows up in dev too
     else if (w.k === 'e') { const e = cleanEvent(w); if (e) this.onMsg?.(e) }
+    else if (w.k === 'f') { const f = cleanFarmMsg(w.f); if (f) this.onMsg?.({ t: 'f', f }) }
   }
-  send(m: { t: string; s?: NetState; n?: string; d?: unknown }) {
-    if (m.t === 's') { this.post({ k: 's', s: m.s }); if (m.s) this.latest = m.s } else if (m.t === 'e') this.post({ k: 'e', n: m.n, d: m.d })
+  send(m: { t: string; s?: NetState; n?: string; d?: unknown; f?: unknown }) {
+    if (m.t === 's') { this.post({ k: 's', s: m.s }); if (m.s) this.latest = m.s } else if (m.t === 'e') this.post({ k: 'e', n: m.n, d: m.d }); else if (m.t === 'f') this.post({ k: 'f', f: m.f })
   }
   close(save = true) { if (this.closed) return; if (save) this.bye(); this.closed = true; clearInterval(this.timer); if (this.persist) { clearInterval(this.saveTimer); document.removeEventListener('visibilitychange', this.flush) } removeEventListener('pagehide', this.bye); this.bc.close() }
 }

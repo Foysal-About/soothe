@@ -5,6 +5,7 @@ import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js'
 import type { Look, Role } from '../character/rig'
 import { localApi, localSignOut } from './local'
 import { cleanEvent, cleanState, type Me, type NetState, type Presence, type ServerMsg } from './state'
+import { cleanFarmMsg } from '../farm/state'
 import { isCharId, type CharId } from '../character/charIds'
 
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined
@@ -156,6 +157,7 @@ export class Net {
     const ch: RealtimeChannel = this.ch = sb.channel(`world:${worldId}`, { config: { private: true, broadcast: { self: false }, presence: { key: me.user.id } } })
       .on('broadcast', { event: 's' }, ({ payload }) => { const s = cleanState(payload); if (s) this.onMsg?.({ t: 's', s }) })
       .on('broadcast', { event: 'e' }, ({ payload }) => { const e = cleanEvent(payload); if (e) this.onMsg?.(e) })
+      .on('broadcast', { event: 'f' }, ({ payload }) => { const f = cleanFarmMsg(payload); if (f) this.onMsg?.({ t: 'f', f }) })
       .on('presence', { event: 'sync' }, () => void this.sync())
       .subscribe((st) => {
         if (this.closed) return
@@ -204,13 +206,14 @@ export class Net {
     }
   }
 
-  send(m: { t: string; s?: NetState; n?: string; d?: unknown }) {
+  send(m: { t: string; s?: NetState; n?: string; d?: unknown; f?: unknown }) {
     if (this.closed) return
     if (m.t === 's' && m.s) { this.latest = m.s; this.dirty = true } // saved over HTTP every few seconds, even while the channel is down
     const ch = this.ch; if (this.status !== 'online' || !ch) return
     const drop = () => {} // a send that fails (socket mid-reconnect) is simply lost: the next state message supersedes it
     if (m.t === 's' && m.s) ch.send({ type: 'broadcast', event: 's', payload: m.s }).catch(drop)
     else if (m.t === 'e') ch.send({ type: 'broadcast', event: 'e', payload: { n: m.n, d: m.d } }).catch(drop)
+    else if (m.t === 'f') ch.send({ type: 'broadcast', event: 'f', payload: m.f }).catch(drop)
   }
 
   /** save the latest position to the database so the world remembers it (clamped server-side) */
