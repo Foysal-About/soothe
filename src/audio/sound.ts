@@ -248,6 +248,14 @@ class Sound {
     }, { ref: 6, max: 150, prio: 3, verb: 0.5 })
   }
   /** something hit: strength 0..1; metal for a vehicle */
+  /** a motorcycle's electric horn: one bright, slightly buzzy note */
+  mhorn(at?: V3 | null) {
+    this.fx('vehicle', 0.15, 0.5, at, (d, t) => {
+      const c = this.core.ctx!, g = c.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(1, t + 0.012); g.gain.setValueAtTime(1, t + 0.3); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.42)
+      const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1900; bp.Q.value = 1.2; bp.connect(g); g.connect(d)
+      for (const f of [438, 445]) { const o = c.createOscillator(); o.type = 'square'; o.frequency.value = f; o.connect(bp); o.start(t); o.stop(t + 0.45) }
+    }, { ref: 6, max: 140, prio: 3, verb: 0.4 })
+  }
   thump(strength: number, at?: V3 | null, metal = false) { this.fx(metal ? 'vehicle' : 'sfx', 0.35, 0.7, at, (d, t) => S.impact(this.core, d, t, strength, metal), { ref: 4, max: 70, prio: 3, verb: 0.6 }) }
   /** a sheep (or Clover, faster): the recording, or a synthesised bleat if it is missing */
   baa(at: V3, rate = 1) {

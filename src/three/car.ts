@@ -322,7 +322,9 @@ export class Car implements Ride {
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t
   }
   /** reflections: call once with the renderer; the paint, chrome and glass pick it up */
-  setEnvironment(tex: THREE.Texture) { for (const m of Object.values(this.mats)) (m as THREE.MeshStandardMaterial).envMap = tex; (this.chromeW as THREE.MeshStandardMaterial).envMap = tex }
+  /** the reflection map (the motorcycle borrows it) */
+  env: THREE.Texture | null = null
+  setEnvironment(tex: THREE.Texture) { this.env = tex; for (const m of Object.values(this.mats)) (m as THREE.MeshStandardMaterial).envMap = tex; (this.chromeW as THREE.MeshStandardMaterial).envMap = tex }
   /** the dust sprites live in the scene, not on the car, so they stay where they were dropped */
   get effects() { return this.dust }
 

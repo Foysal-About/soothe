@@ -18,6 +18,7 @@ import { stepPower } from '../audio/world'
 import { towSpot } from './adventure'
 import { fromWire, toWire, wirePlace } from './atlas'
 import type { Ride } from './boat'
+import { VK } from './vehicles/vehicle'
 import { remember } from '../progress'
 
 const DELAY = 130 // ms: render the partner slightly in the past so there are always two samples to blend (room for ~60 ms of network jitter)
@@ -288,12 +289,13 @@ export class RemotePlayer {
     springPose(this.pose, this.vel, t, post, dt)
     this.blink.update(dt)
 
-    this.rig.root.rotation.order = 'YXZ'; this.rig.root.position.copy(this.pos); this.rig.root.rotation.y = this.yaw; this.rig.root.rotation.x = this.tilt
+    const rp = veh?.rider?.(vs!.slot) // a motorcycle: their hands, feet and lean come from this screen's bike
+    this.rig.root.rotation.order = 'YXZ'; this.rig.root.position.copy(this.pos); this.rig.root.rotation.y = this.yaw; this.rig.root.rotation.x = this.tilt; this.rig.root.rotation.z = rp ? rp.roll : 0
     hipPivot(this.rig.root, this.rig.height * 0.52, this.flyW > 0 ? this.tilt : 0, this.yaw)
     const fr: AvatarFrame = {
       p: this.pose, walkW: this.walkW, phase: this.phase, run: this.walkW * run, speed: flying ? 0 : this.gs, swim: this.swimW, swimCycle: this.swimCycle, swimSpeed: this.swimSpeed, t: this.t, blink: this.blink.value,
       idleBreath: Math.sin(this.t * (this.breath > 0 ? 0.6 : 1.7)) * 0.5 + 0.5,
-      lookYaw: 0, lookPitch: 0, turnLean: this.turnLean, speedLean: this.speedLean, fly: this.flyW, grips: onBike ? (this.bikeSeat === 1 ? bike.grips : bike.backGrips) : veh ? (vs!.slot === 0 && (veh as { grips?: [THREE.Vector3, THREE.Vector3] }).grips ? (veh as unknown as { grips: [THREE.Vector3, THREE.Vector3] }).grips : null) : inCar && this.carSeat === 1 ? car.grips : inBoat && (!myBench || this.tgt.bt - 1 < myBench.slot) ? boat.grips : null,
+      lookYaw: 0, lookPitch: 0, turnLean: this.turnLean, speedLean: this.speedLean, fly: this.flyW, pegs: rp?.pegs ?? null, grips: rp?.grips ? rp.grips : onBike ? (this.bikeSeat === 1 ? bike.grips : bike.backGrips) : veh ? (vs!.slot === 0 && (veh as { grips?: [THREE.Vector3, THREE.Vector3] }).grips ? (veh as unknown as { grips: [THREE.Vector3, THREE.Vector3] }).grips : null) : inCar && this.carSeat === 1 ? car.grips : inBoat && (!myBench || this.tgt.bt - 1 < myBench.slot) ? boat.grips : null,
       dt, post, rev: this.rev, emote: this.tgt.em && this.emoteT < this.tgt.ed ? { n: this.tgt.em, t: this.emoteT, d: this.tgt.ed } : null,
       jump: air ? { air: true, vy: this.vyEst, t: this.airT, land: 0 } : this.landT > 0 && this.airT === 0 && this.landT < 0.3 ? { air: false, vy: 0, t: 0, land: this.landT } : null,
     }
@@ -401,7 +403,7 @@ export class Multiplayer {
     else if (n === 'dress') { const id = CHAR_IDS[Math.round(d.x ?? -1)]; if (id) this.onDress?.(id, this.name) }
     else if (n === 'jnote') { partnerWrote(); this.onNote?.(`${this.name} wrote in your journal.`) }
     else if (n === 'bell') { if (Math.hypot(this.game.ctl.pos.x - r.pos.x, this.game.ctl.pos.z - r.pos.z) < 40) sound.chime('bell', { x: r.pos.x, y: r.pos.y + 1, z: r.pos.z }) }
-    else if (n === 'horn') sound.horn(1, { x: r.pos.x, y: r.pos.y + 0.8, z: r.pos.z })
+    else if (n === 'horn') { if (r.vehSeat?.kind === VK.moto) sound.mhorn({ x: r.pos.x, y: r.pos.y + 0.4, z: r.pos.z }); else sound.horn(1, { x: r.pos.x, y: r.pos.y + 0.8, z: r.pos.z }) }
     else if (n === 'drag') { // they called me over: fly to their side
       if (d.x === undefined || d.z === undefined) return
       const at = this.fromPal(d.x, d.z)

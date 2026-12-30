@@ -7,6 +7,7 @@ import { Joystick } from './ui/Joystick'
 import { HuntHud } from './ui/Hunt'
 import { FlightPad } from './ui/FlightPad'
 import { DrivePad } from './ui/DrivePad'
+import { MotoHud } from './ui/MotoHud'
 import type { VehView } from './three/outerworld'
 import { Home } from './ui/Home'
 import { Login, Splash, UsernameSetup, type Panel } from './ui/Onboarding'
@@ -35,11 +36,12 @@ import { RealmHud, TravelPanel } from './ui/Travel'
 import type { TravelView } from './three/travel'
 import { RotateCard, goLandscape, useAutoFullscreen } from './ui/Landscape'
 const Boutique = lazy(() => import('./ui/Boutique').then((m) => ({ default: m.Boutique }))) // the shop's UI loads the first time it opens
-import { mergeAccount, shopHooks } from './shop'
+import { mergeAccount, shopHooks, useShop } from './shop'
 import { isRed, type RedId } from './character/real/looks'
 import { farmHub } from './farm/hub'
 import type { DairyView } from './three/farm/dairy'
 import type { FarmTab } from './ui/Farm'
+const GaragePanel = lazy(() => import('./ui/Garage').then((m) => ({ default: m.GaragePanel }))) // the Enfield garage's panel loads the first time it opens
 const FarmPanel = lazy(() => import('./ui/Farm').then((m) => ({ default: m.FarmPanel }))) // Meadowbrook Dairy's panel loads the first time it opens
 const NO_DAIRY: DairyView = { inFarm: false, spot: null, label: '', cow: null, carrying: 0, tractor: false, parlour: false, tank: 0, hay: 0, vanOut: false, vanLoad: 0 }
 
@@ -112,6 +114,7 @@ export default function App() {
   const [myChar, setMyChar] = useState<CharId | null>(() => savedChar()) // the body I chose; null = my role's own
   const [shopUi, setShopUi] = useState<{ mode: 'shop' | 'wardrobe'; start: string } | null>(null) // the boutique or the wardrobe panel
   const [bq, setBq] = useState<{ door: boolean; inside: boolean; near: string | null }>({ door: false, inside: false, near: null }) // Linden Atelier chips
+  const [garageUi, setGarageUi] = useState(false); const [atGarage, setAtGarage] = useState(false); const shop = useShop() // the Enfield garage and the Classic 350
   const [dv, setDv] = useState<DairyView>(NO_DAIRY); const [farmUi, setFarmUi] = useState<FarmTab | null>(null) // Meadowbrook Dairy: what is in reach, and the panel
   useAutoFullscreen(started)
   const [adv, setAdv] = useState<AdventureView | null>(null) // Lumen Ridge panel
@@ -152,6 +155,7 @@ export default function App() {
       const u = { near: g.pupNear(), goat: g.goatNear(), fire: g.fireNear(), busy: g.paapie.fetching, follow: g.paapie.following, hold: g.holdingBall, house: g.houseNear(), inside: g.inHouse && !g.ctl.flying, brew: g.brewing, cook: g.cookBusy }
       { const v = { door: g.shopDoorNear(), inside: g.boutique.inside && !g.ctl.flying, near: g.boutique.near?.label ?? null }; setBq((o) => (o.door === v.door && o.inside === v.inside && o.near === v.near ? o : v)) }
       { const v = g.dairy.view(), j = JSON.stringify(v); setDv((o) => (JSON.stringify(o) === j ? o : v)) }
+      setAtGarage(g.garageNear())
       setPup((o) => (o.near === u.near && o.goat === u.goat && o.fire === u.fire && o.busy === u.busy && o.follow === u.follow && o.hold === u.hold && o.house === u.house && o.inside === u.inside && o.brew === u.brew && o.cook === u.cook ? o : u))
     }
     return () => clearInterval(id)
@@ -175,6 +179,7 @@ export default function App() {
     g.input.onLock = setLocked
     g.onTalk = (id) => { if (document.pointerLockElement) document.exitPointerLock(); g.input.hold(true); setTalkId(id) }
     g.onShop = (slot) => { if (document.pointerLockElement) document.exitPointerLock(); g.input.hold(true); setShopUi({ mode: 'shop', start: slot }) }
+    g.onGarage = () => { if (document.pointerLockElement) document.exitPointerLock(); g.input.hold(true); setGarageUi(true) }
     g.dairy.onPanel = (tab) => { if (document.pointerLockElement) document.exitPointerLock(); g.input.hold(true); setFarmUi(tab as FarmTab) }
     game.current = g
     if (import.meta.env.DEV) (window as unknown as { game: Game }).game = g
@@ -348,7 +353,7 @@ export default function App() {
         </aside>
       )}
 
-      <nav aria-label="Things to do" className={`nav-chips absolute inset-x-0 bottom-0 flex gap-2 pl-[148px] pr-[5rem] pt-2 transition-all duration-700 [&>*:first-child]:ml-auto [&>*:last-child]:mr-auto sm:gap-2 sm:px-4 ${ui && !cr.on && !night ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-6 opacity-0'}`} style={{ paddingBottom: 'max(1.1rem, env(safe-area-inset-bottom))' }}>
+      <nav aria-label="Things to do" className={`nav-chips absolute inset-x-0 bottom-0 flex gap-2 pl-[148px] pr-[5rem] pt-2 transition-all duration-700 [&>*:first-child]:ml-auto [&>*:last-child]:mr-auto sm:gap-2 sm:px-4 ${ui && !cr.on && !night && vh.on?.kind !== 5 ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-6 opacity-0'}`} style={{ paddingBottom: 'max(1.1rem, env(safe-area-inset-bottom))' }}>
         <button className="chip" aria-label="Travel" title="Travel" onClick={act(() => { game.current?.input.hold(true); setTravelOpen(true) })}><Icon n="globe" /><span className="lbl">Travel</span></button>
         {!away && <button className="chip" onClick={act(() => game.current?.ctl.pond())} aria-label="Sit by the pond" title="Sit by the pond"><Icon n="pond" /><span className="lbl">Sit by the pond</span></button>}
         {!away && <button className="chip" onClick={act(() => game.current?.ctl.treeRest())} aria-label="Rest under a tree" title="Rest under a tree"><Icon n="tree" /><span className="lbl">Rest under a tree</span></button>}
@@ -358,6 +363,7 @@ export default function App() {
         <button className="chip" onClick={act(() => game.current?.toMountain())} aria-label="Lumen Ridge" title="Lumen Ridge"><Icon n="ridge" /><span className="lbl">Lumen Ridge</span></button>
         <button className="chip" onClick={act(() => game.current?.toHollow())} aria-label="Emerald Hollow" title="Emerald Hollow"><Icon n="leaf" /><span className="lbl">Emerald Hollow</span></button>
         <button className="chip" onClick={act(() => game.current?.toDairy())} aria-label="Meadowbrook Dairy" title="Meadowbrook Dairy"><Icon n="barn" /><span className="lbl">Meadowbrook Dairy</span></button>
+        {!away && shop.moto && <button className="chip" onClick={act(() => game.current?.callMoto())} aria-label="Call my Classic 350" title="Call my Classic 350"><Icon n="moto" /><span className="lbl">My Classic 350</span></button>}
         {coupled && <button className="chip" aria-pressed={together} aria-expanded={together} aria-label="Together" title="Together" onClick={() => setTogether(!together)}><Icon n="users" /><span className="lbl">Together</span></button>}
         {!away && <button className="chip" aria-pressed={huntOpen} aria-label="Treasure hunt" title="Treasure hunt" onClick={() => setHuntOpen(!huntOpen)}><Icon n="map" /><span className="lbl">Treasure hunt</span></button>}
         {!away && <button className="chip" aria-pressed={actOpen} aria-label="Activities" title="Activities" onClick={() => setActOpen(!actOpen)}><Icon n="fire" /><span className="lbl">Activities</span></button>}
@@ -369,6 +375,7 @@ export default function App() {
         {cr.on && cr.drv && <DrivePad kmh={cr.kmh} lights={cr.lights} onBrake={(v) => { if (game.current) game.current.input.lift = v }} onHorn={() => game.current?.horn()} onLights={() => game.current?.toggleLights()} />}
         {!cr.on && !vh.on && swim && <FlightPad flying altOnly onToggle={() => {}} onLift={(v) => { if (game.current) game.current.input.lift = v }} />}
         {!cr.on && !vh.on && !swim && <FlightPad flying={flying} onToggle={() => game.current?.toggleFlight()} onLift={(v) => { if (game.current) game.current.input.lift = v }} onJump={pup.hold ? undefined : () => game.current?.jump()} />}
+        {vh.on?.kind === 5 && <MotoHud game={getGame} driver={vh.on.driver} />}
         {vh.on?.driver && vh.on.kind === 1 && <FlightPad flying altOnly onToggle={() => {}} onLift={(v) => { if (game.current) game.current.input.lift = v }} />}
       </div>
 
@@ -451,12 +458,18 @@ export default function App() {
         <div className="absolute left-1/2 top-[24%] flex -translate-x-1/2 flex-col items-center gap-2" role="group" aria-label={vh.on?.name ?? vh.near?.name}>
           {vh.on ? <>
             <div className="flex gap-2">
-              <button className="chip" disabled={!vh.on.canLeave} onClick={() => game.current?.outer.leave()}>{vh.on.kind === 1 ? 'Climb out' : vh.on.kind === 8 ? 'Step off' : 'Get out'}</button>
+              <button className="chip" disabled={!vh.on.canLeave} onClick={() => game.current?.outer.leave()}>{vh.on.kind === 1 ? 'Climb out' : vh.on.kind === 8 ? 'Step off' : vh.on.kind === 5 ? 'Get off' : 'Get out'}</button>
               {vh.on.kind === 1 && <button className="chip" aria-pressed={vh.on.cockpit} onClick={() => game.current?.outer.toggleCockpit()}>{vh.on.cockpit ? 'Outside view' : 'Cockpit view'}</button>}
             </div>
             <Hint fade t={vh.on.hint} />
-            {vh.on.driver && vh.on.speed > 0 && <span className="hint">{vh.on.speed} km/h</span>}
-          </> : <button className="chip" disabled={!!vh.near!.note} onClick={act(() => game.current?.outer.board())}>{vh.near!.note || (vh.near!.pal ? `Join ${sit} in the ${vh.near!.name.toLowerCase()}` : vh.near!.driver ? `Take the ${vh.near!.name.toLowerCase()}` : `Ride the ${vh.near!.name.toLowerCase()}`)}</button>}
+            {vh.on.driver && vh.on.speed > 0 && vh.on.kind !== 5 && <span className="hint">{vh.on.speed} km/h</span>}
+          </> : <button className="chip" disabled={!!vh.near!.note} onClick={act(() => game.current?.outer.board())}>{vh.near!.note || (vh.near!.kind === 5 ? (vh.near!.pal ? `Hop on behind ${sit}` : vh.near!.driver ? 'Ride the Classic 350' : 'Hop on the back') : vh.near!.pal ? `Join ${sit} in the ${vh.near!.name.toLowerCase()}` : vh.near!.driver ? `Take the ${vh.near!.name.toLowerCase()}` : `Ride the ${vh.near!.name.toLowerCase()}`)}</button>}
+        </div>
+      )}
+
+      {ui && atGarage && !vh.on && (
+        <div className="absolute left-1/2 top-[33%] flex -translate-x-1/2 flex-col items-center gap-2" role="group" aria-label="Enfield Garage">
+          <button className="chip" onClick={act(() => game.current?.onGarage?.())}><Icon n="moto" />{shop.moto ? 'Garage · paint and fuel' : 'Garage · the Classic 350'}</button>
         </div>
       )}
 
@@ -569,6 +582,7 @@ export default function App() {
         body={(() => { const c = game.current?.charId ?? myChar; return c && isRed(c) ? c : ((game.current?.mySlot ?? 0) === 1 ? 'rg' : 'rb') as RedId })()}
         onClose={() => { setShopUi(null); game.current?.input.hold(!!panelRef.current) }}
         onWear={(id, now) => { const g = game.current; if (now) equip(id); else if (g && g.charId === id) g.equip(id) }} /></Suspense>}
+      {garageUi && <Suspense fallback={null}><GaragePanel game={getGame} say={say} onClose={() => { setGarageUi(false); game.current?.input.hold(!!panelRef.current) }} /></Suspense>}
       {farmUi && <Suspense fallback={null}><FarmPanel key={farmUi} tab={farmUi} near={dv.spot} onClose={() => { setFarmUi(null); game.current?.input.hold(!!panelRef.current) }} /></Suspense>}
       {panel === 'leave' && <LeaveConfirm code={me?.world?.code} onStay={() => setPanel('pause')} onLeave={goHome} />}
       {panel === 'settings' && <SettingsPanel me={me} onMe={setMe} onClose={() => (started ? setPanel('pause') : setPanel(null))} />}

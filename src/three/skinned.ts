@@ -353,6 +353,23 @@ export class SkinnedHuman implements Rig {
     b.quaternion.slerp(local, k); b.updateMatrixWorld(true)
   }
 
+  private pegW = 0; private pegAt = [new THREE.Vector3(), new THREE.Vector3()]
+  /** two-bone leg IK to a world ankle point (bone side 0 'l', 1 'r'), the knee forward, up and a little out (round a fuel tank) */
+  private legTo(i: number, T: THREE.Vector3, w: number) {
+    const s = i ? 'r' : 'l', th = this.bones.get(`thigh_${s}`)!, ca = this.bones.get(`calf_${s}`)!, ft = this.bones.get(`foot_${s}`)!
+    const S = this.kS.copy(th.getWorldPosition(this.tmpV)), E0 = ca.getWorldPosition(this.tmpV2), l1 = S.distanceTo(E0), l2 = E0.distanceTo(ft.getWorldPosition(this.tmpV3))
+    const to = this.kD.copy(T).sub(S); let d = to.length(); if (d < 1e-3) return
+    to.multiplyScalar(1 / d); d = Math.min(d, (l1 + l2) * 0.999)
+    const a = (l1 * l1 - l2 * l2 + d * d) / (2 * d), h = Math.sqrt(Math.max(0, l1 * l1 - a * a))
+    const yaw = this.root.rotation.y, rx = Math.cos(yaw), rz = -Math.sin(yaw), p = this.root.position
+    const out = (S.x - p.x) * rx + (S.z - p.z) * rz > 0 ? 0.35 : -0.35 // knees out on the thigh's own side
+    const pole = this.kN.set(Math.sin(yaw) + rx * out, 0.3, Math.cos(yaw) + rz * out)
+    const pv = this.kP.copy(pole).addScaledVector(to, -pole.dot(to)).normalize()
+    const knee = this.kE.copy(S).addScaledVector(to, a).addScaledVector(pv, h)
+    this.aim(`thigh_${s}`, `calf_${s}`, this.tmpV3.copy(knee).sub(S), w)
+    this.aim(`calf_${s}`, `foot_${s}`, this.tmpV3.copy(T).sub(ca.getWorldPosition(this.tmpV2)), w)
+  }
+
   ground: ((x: number, z: number) => number) | null = null
   private ikW = 0; private drop = 0
   private fp = [new THREE.Vector3(), new THREE.Vector3()]; private off = [0, 0]; private lift = [0, 0]; private ballLift = [0, 0]
@@ -504,6 +521,13 @@ export class SkinnedHuman implements Rig {
       const dB = hl.distanceToSquared(f.grips[1]) + this.tmpV2.distanceToSquared(f.grips[0])
       const gl = (f.hang ? true : dA <= dB) ? f.grips[0] : f.grips[1], gr = (f.hang ? true : dA <= dB) ? f.grips[1] : f.grips[0]
       ik('upperarm_l', 'lowerarm_l', 'hand_l', gl, -1, this.gripW, !!f.hang); ik('upperarm_r', 'lowerarm_r', 'hand_r', gr, 1, this.gripW, !!f.hang)
+    }
+    // both feet on two points (a motorcycle's footpegs, or one foot put down at a stop)
+    this.pegW = damp(this.pegW, f.pegs ? 1 : 0, 9, dt)
+    if (f.pegs) { this.pegAt[0].copy(f.pegs[0]); this.pegAt[1].copy(f.pegs[1]) }
+    if (this.pegW > 0.01) { // each foot to the nearer point, whatever side the rig calls left
+      const hl = this.bones.get('thigh_l')!.getWorldPosition(this.tmpV), sw = hl.distanceToSquared(this.pegAt[0]) > hl.distanceToSquared(this.pegAt[1])
+      for (let i = 0; i < 2; i++) this.legTo(i, this.pegAt[sw ? 1 - i : i], this.pegW)
     }
     // --- flight: hovering, arms loose and low, elbows soft, one knee drawn up (arms held level read as a T-pose);
     // at speed the body lies flat, arms stretched ahead, legs trailing behind

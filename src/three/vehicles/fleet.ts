@@ -56,7 +56,7 @@ export class Fleet {
   payload(me: { v: Seated; slot: number } | null): Partial<NetState> {
     const out: Partial<NetState> = me ? { vk: me.v.kind, vs: me.slot + 1 } : {}
     const v = this.mine
-    if (v && this.owner.get(v) === 'me') { const p = v.pose(); Object.assign(out, { vq: v.kind, vx: p.x, vy: p.y, vz: p.z, vw: p.yaw, vv: p.v, vp: p.p, vr: p.r, va: p.a }) }
+    if (v && this.owner.get(v) === 'me') { const p = v.pose(), m = v.extra(); Object.assign(out, { vq: v.kind, vx: p.x, vy: p.y, vz: p.z, vw: p.yaw, vv: p.v, vp: p.p, vr: p.r, va: p.a }, m === undefined ? {} : { vm: m }) }
     return out
   }
   /** a key that changes whenever my seat changes (sent at once, not on the next tick) */
@@ -67,8 +67,10 @@ export class Fleet {
     const v = this.driven.find((d) => d.kind === s.vq); if (!v) return
     if (this.owner.get(v) === 'me' && this.mine === v && !(s.vk === v.kind && s.vs === 1)) return // I run it; their echo of an old pose loses
     const pose: VehPose = { x: s.vx, y: s.vy ?? 0, z: s.vz, yaw: s.vw ?? 0, v: s.vv ?? 0, p: s.vp ?? 0, r: s.vr ?? 0, a: s.va ?? 0 }
-    v.receive(pose); this.owner.set(v, 'remote'); if (this.mine === v) this.mine = null
+    v.receive(pose); if (s.vm !== undefined) v.takeExtra(s.vm); this.owner.set(v, 'remote'); if (this.mine === v) this.mine = null
   }
+  /** I moved it without driving it (called it over, parked it): this screen runs it and sends where it is */
+  claim(v: Vehicle) { this.owner.set(v, 'me'); this.mine = v }
   /** which seat to take: the driver's if it is free, else the first seat the partner is not in */
   seatFor(v: Seated, peer: FleetPeer): number {
     const taken = peer.live && peer.seat?.kind === v.kind ? peer.seat.slot : -1

@@ -53,6 +53,7 @@ export class ProceduralHuman implements Rig {
   private settle: { t: number; order: number[]; from: THREE.Vector3[]; go: (boolean | null)[] } | null = null; private setW = 0; private prevW = 0
   private lastFoot = [new THREE.Vector3(), new THREE.Vector3()]; private footT = [new THREE.Vector3(), new THREE.Vector3()]
   private armS = [0, 0]; private armV = [0, 0]; private elS = [0, 0]; private elV = [0, 0] // arm swing and elbow springs (degrees)
+  private pegW = 0; private pegAt = [new THREE.Vector3(), new THREE.Vector3()]
   private ikS = new THREE.Vector3(); private ikT = new THREE.Vector3(); private ikP = new THREE.Vector3(); private ikE = new THREE.Vector3(); private ikD = new THREE.Vector3()
 
   /** `kit`: a body built elsewhere on the same joint tree (Red); without it the rounded parts of this folder are used */
@@ -320,6 +321,13 @@ export class ProceduralHuman implements Rig {
       const dB = hl.distanceToSquared(f.grips[1]) + this.tmpV2.distanceToSquared(f.grips[0])
       const straight = f.hang ? true : dA <= dB, gl = straight ? f.grips[0] : f.grips[1], gr = straight ? f.grips[1] : f.grips[0]
       this.ik('upperarm_l', 'lowerarm_l', 'hand_l', gl, -1, this.gripW, toWorld, !!f.hang); this.ik('upperarm_r', 'lowerarm_r', 'hand_r', gr, 1, this.gripW, toWorld, !!f.hang)
+    }
+    // both feet on two points (a motorcycle's footpegs, or one foot put down at a stop)
+    this.pegW = damp(this.pegW, f.pegs ? 1 : 0, 9, dt)
+    if (f.pegs) { this.pegAt[0].copy(f.pegs[0]); this.pegAt[1].copy(f.pegs[1]) }
+    if (this.pegW > 0.01) { // each foot to the nearer point, whatever side the rig calls left
+      const hl = this.sk.byName.get('thigh_l')!.getWorldPosition(this.tmpV), sw = hl.distanceToSquared(this.pegAt[0]) > hl.distanceToSquared(this.pegAt[1])
+      for (let i = 0; i < 2; i++) this.legIk(i, this.pegAt[sw ? 1 - i : i], this.pegW, yaw)
     }
     // flight: hovering with loose arms, then flat out with the arms ahead and the legs trailing
     const fk = clamp(f.fly ?? 0, 0, 1), lean = clamp(this.root.rotation.x, 0, 1.5)

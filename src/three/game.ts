@@ -11,7 +11,7 @@ import type { Multiplayer, RemotePlayer } from './multiplayer'
 import { Controller, JOG, SPRINT, type Events } from './controller'
 import { POSTURES } from '../character/pose'
 import { HORIZON, SUN_DIR, ZENITH, buildSky } from './sky'
-import { LAKES, POND, RIVER, RIVER_W, ROADS, WORLD, edgeR, buildTerrain, height, jungleK, pondLevel, waterDepth, waterLevel } from './terrain'
+import { LAKES, POND, RIVER, RIVER_W, ROADS, WORLD, edgeR, buildTerrain, height, jungleK, pondLevel, slope, waterDepth, waterLevel } from './terrain'
 import { Ghost, type Body, type GhostCtx } from './ghost'
 import { nearSite } from './horror/sites'
 import { Horror } from './horror/horror'
@@ -60,6 +60,8 @@ import { PhotoDof } from './dof'
 import { Hunt, SOUVENIRS } from './hunt'
 import { CAVES, Caves, arrival, type CaveSite } from './caves'
 import { OuterWorld } from './outerworld'
+import { Garage, atGarage } from './garage'
+import { getShop } from '../shop'
 import { FX, Governor, LADDER, TIERS, type Tier } from './quality'
 import { Crowd, type Tip } from './npc/crowd'
 import { phaseOf } from './npc/plan'
@@ -106,6 +108,8 @@ export class Game {
   get vehMe() { return this.outer?.me ?? null }
   bikeOwner: 'me' | 'remote' | 'none' = 'none'
   private camBoost = 0; private lastLook = 0; private fovX = 0; private baseFov = 58
+  /** the rider's roll on a motorcycle (the body leans with the bike) */
+  private rideRoll = 0
   readonly flock = new Flock()
   readonly picnic = new Picnic()
   hollow!: Hollow
@@ -129,6 +133,8 @@ export class Game {
   readonly village = new Village()
   /** Linden Atelier, the clothes shop on the village green */
   readonly boutique = new Boutique()
+  /** the Enfield garage, where the Classic 350 is bought, painted and fuelled */
+  readonly garage = new Garage()
   /** Meadowbrook Dairy (farm/dairy.ts): the farm's meshes stream in near it; the farm itself is farmHub */
   dairy!: Dairy
   readonly wild = new Wildlife()
@@ -283,17 +289,17 @@ export class Game {
     }
      this.veg.flowerSpots.push(...this.cottage.spots)
     const tulips = buildTulipPatches(q, this.veg.solids); this.scene.add(tulips.group); this.homeExtra.push(tulips.group); this.veg.flowerSpots.push(...tulips.spots) // and the wild tulips
-    this.cam.col.walls = [...garden.solids, ...this.cottage.solids, ...this.boutique.solids]; this.ctl.solids = [...this.veg.solids, ...this.village.solids, ...this.boutique.solids, ...this.hollow.solids, this.swing.solid, ...garden.solids, ...this.benches.flatMap((b) => b.solids), ...this.cottage.solids, ...this.caves.solids]; this.paapie.solids = this.clover.solids = this.ctl.solids; this.paapie.onHeart = this.clover.onHeart = (p) => this.ambient.spawnHeart(p); this.ctl.swing = this.swing; this.ctl.boat = this.boat; this.ctl.car = this.car; this.car.solids = this.ctl.solids; this.parkCar(); this.ctl.bike = this.bike; this.bike.solids = this.ctl.solids; this.parkBike(); this.ctl.bigTrees = this.veg.bigTrees
+    this.cam.col.walls = [...garden.solids, ...this.cottage.solids, ...this.boutique.solids, ...this.garage.solids]; this.ctl.solids = [...this.veg.solids, ...this.village.solids, ...this.boutique.solids, ...this.garage.solids, ...this.hollow.solids, this.swing.solid, ...garden.solids, ...this.benches.flatMap((b) => b.solids), ...this.cottage.solids, ...this.caves.solids]; this.paapie.solids = this.clover.solids = this.ctl.solids; this.paapie.onHeart = this.clover.onHeart = (p) => this.ambient.spawnHeart(p); this.ctl.swing = this.swing; this.ctl.boat = this.boat; this.ctl.car = this.car; this.car.solids = this.ctl.solids; this.parkCar(); this.ctl.bike = this.bike; this.bike.solids = this.ctl.solids; this.parkBike(); this.ctl.bigTrees = this.veg.bigTrees
     this.dairy = new Dairy({ scene: this.scene, solids: this.ctl.solids, trunks: this.cam.col.trunks, ctl: this.ctl, heart: (p) => this.spawnHeart(p) }); farmHub.onSay = (t) => this.ctl.ev.message?.(t)
     { // surfaces: the ground's occlusion and canopy-shadow map (now that every collider is placed), weathered timber, plaster and stone
       bakeGround(this.ctl.solids, this.veg.canopies, height, mobile)
-      weatherAll(wp, 0.45, mobile); weatherAll(this.cottage.group, 0.4, mobile); weatherAll(this.village.group, 0.55, mobile); weatherAll(this.boutique.group, 0.35, mobile)
+      weatherAll(wp, 0.45, mobile); weatherAll(this.cottage.group, 0.4, mobile); weatherAll(this.village.group, 0.55, mobile); weatherAll(this.boutique.group, 0.35, mobile); weatherAll(this.garage.group, 0.4, mobile)
       for (const b of this.benches) weatherAll(b.group, 0.4, mobile)
       weatherAll(this.caves.group, 0.9, mobile, true); for (const m of this.veg.rockMats) weather(m, 1, mobile, true)
     }
     this.ctl.ev = { ...ev, step: (_side, power, wet) => { if (this.avatar.footfall === undefined) { this.audio.myStep(stepPower(this.ctl.speed)); if (wet) this.water.splash(this.ctl.pos.x, this.ctl.pos.z, 0.25 + power * 0.3) } }, splash: (x, z) => { this.water.splash(x, z, 1.8); this.audio?.splash(x, z, 0.8); setTimeout(() => this.water.ripple(x, z, 1.2), 160) }, ripple: (x, z, s) => { this.water.ripple(x, z, s); ev.ripple?.(x, z, s) }, heart: (p) => { this.spawnHeart(p); ev.heart?.(p) } }
 
-    this.scene.add(this.acts.group, this.wild.group, this.village.group, this.boutique.group, this.events.group, this.caves.group, this.hunt.group); this.homeExtra.push(this.caves.group, this.hunt.group);
+    this.scene.add(this.acts.group, this.wild.group, this.village.group, this.boutique.group, this.garage.group, this.events.group, this.caves.group, this.hunt.group); this.homeExtra.push(this.caves.group, this.hunt.group, this.garage.group);
     { // the people: their day follows the shared sky and weather, so both partners see the same crowd with nothing sent
       const wet = () => { const w = getSettings().weather; return w === 'rain' || w === 'storm' || w === 'snow' }
       this.crowd = new Crowd(mobile, (T) => phaseOf(getSettings().sky, getSettings().cycle, T), wet)
@@ -342,6 +348,7 @@ export class Game {
       v.setAttribute('aria-hidden', 'true'); v.appendChild(t); canvas.insertAdjacentElement('afterend', v)
     }
     this.outer = new OuterWorld(this)
+    this.outer.moto.setEnvironment(this.car.env)
     this.ro.observe(canvas)
     document.addEventListener('visibilitychange', this.vis)
     canvas.addEventListener('webglcontextlost', this.ctxLost); canvas.addEventListener('webglcontextrestored', this.ctxBack)
@@ -469,6 +476,7 @@ export class Game {
   private ctxBack = () => {
     clearTimeout(this.lostT); const v = this.veil; v.onclick = null; v.style.pointerEvents = 'none'; v.style.transition = 'opacity .6s ease'; v.style.opacity = '0'
     this.car.setEnvironment(carEnvironment(this.renderer, SUN_DIR)) // a baked render target comes back empty
+    this.outer.moto.setEnvironment(this.car.env)
     this.gov.skip()
   }
 
@@ -570,9 +578,16 @@ export class Game {
   /** Space on foot: a jump (in flight Space climbs, in the car it is the handbrake; hiding in Nightfall it holds your breath) */
   jump() { if (this.input.active && !this.ctl.flying && !this.ctl.seat && !(this.frozen > 0) && !this.horror.hiding) { if (this.ctl.jump()) { this.mp?.sendNow(); buzz(12) } } }
   /** E: the mountain's current interaction if there is one, else a wave */
-  interact() { if (this.horror?.interact()) return; if (this.boutique.near && this.onShop) { this.onShop(this.boutique.near.slot); return } if (this.travel.away) { const v = this.travel.view(); if (v.spot?.kind === 'use') { this.travel.use(v.spot.i); return } } if (this.adventure?.interact()) return; if (!this.travel.away && this.dairy.primary()) return; if (this.crowd.near && this.onTalk) { this.talkVillager(); return } this.ctl.wave() }
+  interact() { if (this.horror?.interact()) return; if (this.boutique.near && this.onShop) { this.onShop(this.boutique.near.slot); return } if (this.travel.away) { const v = this.travel.view(); if (v.spot?.kind === 'use') { this.travel.use(v.spot.i); return } } if (this.adventure?.interact()) return; if (!this.travel.away && this.dairy.primary()) return; if (this.garageNear() && this.onGarage) { this.onGarage(); return } if (this.crowd.near && this.onTalk) { this.talkVillager(); return } this.ctl.wave() }
   /** letter keys the input does not handle itself (Nightfall's L, R, T, V) */
-  key(k: string) { if (k === 'v' && !this.horror?.on && this.outer.toggleCockpit()) return; this.horror?.key(k) }
+  key(k: string) {
+    const mo = this.outer.me, m = this.outer.moto
+    if (mo?.v === m && mo.slot === 0) { // on the Classic: L headlight, Z/X indicators (both: hazards), K the engine
+      if (k === 'l') m.toggleHead(); else if (k === 'z') m.toggleInd(1); else if (k === 'x') m.toggleInd(2); else if (k === 'k') m.toggleEngine(); else return this.horror?.key(k)
+      this.mp?.sendNow(); return
+    }
+    if (k === 'v' && !this.horror?.on && this.outer.toggleCockpit()) return; this.horror?.key(k)
+  }
   /** Q: offer your hand, take theirs, or let go */
   hand() { this.adventure?.hand() }
 
@@ -808,6 +823,26 @@ export class Game {
   }
   get driving() { return this.ctl.inCar && this.ctl.seat!.slot === 0 }
   toggleLights() { this.car.lights = !this.car.lights }
+  /* ---- the Classic 350 ---- */
+  /** App opens the garage's panel (buy, paint, fuel) */
+  onGarage?: () => void
+  /** on foot in the garage or on its forecourt */
+  garageNear() { const c = this.ctl; return !this.travel.away && !c.seat && !c.flying && !this.horror.on && c.posture === 'stand' && atGarage(c.pos.x, c.pos.z) }
+  /** "Call my bike": if it is yours and nobody is riding it, it is parked beside you with a full tank */
+  callMoto() {
+    const m = this.outer.moto, c = this.ctl, r = this.mp?.remote
+    if (!getShop().moto) { c.ev.message?.('The Classic 350 is waiting at the garage. It can be yours there.'); return }
+    if (this.travel.away || c.seat || c.flying || c.swimming || this.horror.on) return
+    if (r?.live && r.vehSeat?.kind === m.kind) { c.ev.message?.(`${this.mp!.name} is out on it right now.`); return }
+    const p = c.pos, y = c.yaw
+    for (const a of [-1.3, 1.3, -2, 2, Math.PI]) {
+      const x = p.x + Math.sin(y + a) * 2.4, z = p.z + Math.cos(y + a) * 2.4
+      if (waterDepth(x, z) > 0 || slope(x, z) > 0.45 || inCottage(x, z) || inRidge(x, z) || edgeR(x, z) > WORLD.edge || c.solids.some((s) => Math.hypot(s.x - x, s.z - z) < s.r + 1.1)) continue
+      m.place(x, z, y); m.setLook(getShop().mlook); m.refuel(); this.fleet.claim(m); this.mp?.sendNow()
+      c.ev.message?.('Your Classic 350 is here beside you, tank full.'); return
+    }
+    c.ev.message?.('No room to park it here. Somewhere a little more open?')
+  }
   /* ---- the tandem ---- */
   /** leaning on the cottage's sunny side, beside the porch, pointing at the path */
   parkBike() { const p = cottageWorld(4.4, 1.6); this.bike.place(p.x, p.z, COTTAGE.yaw) }
@@ -824,6 +859,7 @@ export class Game {
   }
   get pedaling() { return this.ctl.onBike && this.ctl.seat!.slot === 0 }
   horn() {
+    if (this.outer.me?.v === this.outer.moto) { const m = this.outer.moto; sound.mhorn({ x: m.x, y: m.y + 0.9, z: m.z }); this.mp?.emit('horn'); return }
     if (this.ctl.onBike) { sound.chime('bell', { x: this.bike.x, y: height(this.bike.x, this.bike.z) + 1, z: this.bike.z }); this.mp?.emit('bell'); return }
     if (!this.ctl.inCar) return
     sound.horn(1, { x: this.car.x, y: height(this.car.x, this.car.z) + 0.8, z: this.car.z }); this.mp?.emit('horn')
@@ -899,8 +935,11 @@ export class Game {
     if (this.driving && this.ctl.posture === 'perch') frame.grips = this.car.grips // both hands on the wheel
     if (this.ctl.onBike && this.ctl.posture === 'perch') frame.grips = this.pedaling ? this.bike.grips : this.bike.backGrips
     if (inBoat && this.rowing && this.ctl.posture === 'perch') frame.grips = this.boat.grips // the rower's hands are on the oars
+    { const ov = this.outer.me, rp = ov && this.ctl.posture === 'perch' ? ov.v.rider?.(ov.slot) : undefined // a motorcycle: hands on the bars, feet on the pegs, leaning with it
+      if (rp) { if (rp.grips) frame.grips = rp.grips; if (rp.pegs) frame.pegs = rp.pegs }
+      this.rideRoll = rp ? rp.roll : this.rideRoll * Math.exp(-dt * 10) }
     this.avatar.root.rotation.order = 'YXZ'
-    this.avatar.root.position.copy(this.ctl.pos); this.avatar.root.rotation.y = this.ctl.yaw; this.avatar.root.rotation.x = this.ctl.tilt
+    this.avatar.root.position.copy(this.ctl.pos); this.avatar.root.rotation.y = this.ctl.yaw; this.avatar.root.rotation.x = this.ctl.tilt; this.avatar.root.rotation.z = this.rideRoll
     hipPivot(this.avatar.root, this.avatar.height * 0.52, this.ctl.flying || this.ctl.flyW > 0 ? this.ctl.tilt : 0, this.ctl.yaw) // the same tilt the root has, so the hips do not slide during take-off and landing
     this.avatar.apply(frame)
     { const ff = this.avatar.footfall // a clip-driven body: the step sound comes from its own feet
@@ -910,6 +949,7 @@ export class Game {
     const people = this.people; people.length = 0; people.push(this.ctl.pos); if (this.mp?.remote) people.push(this.mp.remote.pos)
     if (!away) { this.flock.update(Date.now() / 1000, dt, people); this.wild.update(Date.now() / 1000, dt, people, this.nightK, this.moods()); this.village.setNight(this.nightK) }
     this.boutique.update(dt, this.ctl.pos.x, this.ctl.pos.z, !away && this.input.active && !this.horror.on, this.nightK)
+    if (!away) this.garage.update(this.nightK)
     { const r = this.mp?.remote, pal = r && r.status === 'online' && r.here && r.rig.root.visible ? r : null, st = getSettings(), c = this.ctl
       this.crowd.update(dt, Date.now() / 1000, {
         me: c.pos, meSpeed: c.speed, meYaw: c.faceYaw, meBusy: !!c.seat || c.flying || c.swimming || this.frozen > 0 || !!c.held || !!c.inVehicle,
@@ -972,7 +1012,7 @@ export class Game {
       if (!veh && getSettings().autoCam && !inp.kb && inp.mag > 0.25 && inp.y > 0.35 && !this.ctl.seat && !this.ctl.flying && !this.cam.indoor && performance.now() - this.lastLook > 1500)
         this.cam.yaw += angDiff(this.cam.yaw, this.ctl.yaw) * (1 - Math.exp(-dt * 0.7 * inp.mag))
       const sprintK = this.ctl.seat || this.ctl.flying ? 0 : THREE.MathUtils.smoothstep(this.ctl.speed, JOG, SPRINT) // a sprint widens the view a touch, like the car
-      const fovT = inCar ? Math.min(1, this.car.speed / 26) * 9 : sprintK * 4
+      const fovT = inCar ? Math.min(1, this.car.speed / 26) * 9 : ov === this.outer.moto ? Math.min(1, this.outer.moto.speed / 30) * 7 : sprintK * 4
       this.fovX += (fovT - this.fovX) * (1 - Math.exp(-dt * 3))
       if (Math.abs(this.camera.fov - (this.baseFov + this.fovX)) > 0.02) { this.camera.fov = this.baseFov + this.fovX; this.camera.updateProjectionMatrix() }
     }

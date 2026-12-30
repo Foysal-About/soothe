@@ -34,6 +34,8 @@ export interface AvatarFrame {
   fly?: number
   /** world positions of the two oar handles while this person is rowing (hands hold them) */
   grips?: [THREE.Vector3, THREE.Vector3] | null
+  /** world points for the two ankles (left, right): a motorcycle's footpegs, or a foot put down at a stop */
+  pegs?: [THREE.Vector3, THREE.Vector3] | null
   /** a jump in progress: in the air (vertical speed, time since take-off), or the last moments of the landing (seconds left) */
   jump?: { air: boolean; vy: number; t: number; land: number } | null
   /** 0..1: hanging on a wall or a rope (the legs reach for the rock, the arms for grips) */

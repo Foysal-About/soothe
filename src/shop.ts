@@ -8,7 +8,9 @@ import { ITEMS, WEAR_RE, decodeWear, encodeWear, item, itemIndex, saveWear, save
 import { savedLook, type RedId } from './character/real/looks'
 
 export interface Outfit { name: string; who: RedId; code: string }
-export interface ShopState { owned: string[]; outfits: Outfit[]; spent: number }
+export interface ShopState { owned: string[]; outfits: Outfit[]; spent: number; /** the Classic 350 is yours, and how it is painted (motorcycle.ts lookCode) */ moto: boolean; mlook: number }
+/** the Classic 350 at the Enfield garage, in petals */
+export const MOTO_PRICE = 600
 export const MAX_OUTFITS = 12
 const KEY = 'soothe-shop'
 
@@ -20,7 +22,8 @@ export function cleanShop(raw: unknown): ShopState {
   const outfits = (Array.isArray(o.outfits) ? o.outfits : []).slice(0, MAX_OUTFITS).flatMap((f: Record<string, unknown>) =>
     f && isRedId(f.who) && typeof f.code === 'string' && WEAR_RE.test(f.code) ? [{ name: String(f.name ?? 'Outfit').replace(/\p{Cc}/gu, '').slice(0, 24) || 'Outfit', who: f.who, code: f.code }] : [])
   const spent = typeof o.spent === 'number' && isFinite(o.spent) ? Math.max(0, Math.min(1e7, Math.floor(o.spent))) : 0
-  return { owned, outfits, spent }
+  const mlook = Number.isInteger(o.mlook) ? Math.max(0, Math.min(15, o.mlook as number)) : 0
+  return { owned, outfits, spent, moto: o.moto === true, mlook }
 }
 
 let cur: ShopState = (() => { try { return cleanShop(JSON.parse(localStorage.getItem(KEY) ?? 'null')) } catch { return cleanShop(null) } })()
@@ -65,8 +68,18 @@ export function saveOutfit(name: string, who: RedId, w: Wear): boolean {
 }
 export const deleteOutfit = (i: number) => set({ ...cur, outfits: cur.outfits.filter((_, k) => k !== i) })
 
+/** buy the motorcycle: once, never past what you have */
+export function buyMoto(): BuyResult {
+  if (cur.moto) return 'owned'
+  if (MOTO_PRICE > balance()) return 'poor'
+  set({ ...cur, moto: true, spent: cur.spent + MOTO_PRICE })
+  return 'ok'
+}
+/** paint and finish, kept even before buying (it is how the showroom bike is shown) */
+export const setMotoLook = (code: number) => { if (code !== cur.mlook) set({ ...cur, mlook: Math.max(0, Math.min(15, Math.floor(code))) }) }
+
 /** what goes into the account: owned ids, spent, outfits, and what each Red body has on */
-function accountData() { return { owned: cur.owned, spent: cur.spent, outfits: cur.outfits, wear: { rb: encodeWear(savedWear('rb', savedLook('rb'))), rg: encodeWear(savedWear('rg', savedLook('rg'))) } } }
+function accountData() { return { owned: cur.owned, spent: cur.spent, outfits: cur.outfits, moto: cur.moto, mlook: cur.mlook, wear: { rb: encodeWear(savedWear('rb', savedLook('rb'))), rg: encodeWear(savedWear('rg', savedLook('rg'))) } } }
 /** call when the outfit on a body changes, so the account copy follows */
 export const wearChanged = () => { clearTimeout(syncT); syncT = window.setTimeout(() => shopHooks.sync?.(accountData()), 1500) }
 
@@ -74,6 +87,6 @@ export const wearChanged = () => { clearTimeout(syncT); syncT = window.setTimeou
 export function mergeAccount(raw: unknown) {
   if (!raw || typeof raw !== 'object') { shopHooks.sync?.(accountData()); return }
   const r = cleanShop(raw), w = (raw as { wear?: Record<string, unknown> }).wear
-  set({ owned: [...new Set([...cur.owned, ...r.owned])], spent: Math.max(cur.spent, r.spent), outfits: r.outfits.length ? r.outfits : cur.outfits })
+  set({ owned: [...new Set([...cur.owned, ...r.owned])], spent: Math.max(cur.spent, r.spent), outfits: r.outfits.length ? r.outfits : cur.outfits, moto: cur.moto || r.moto, mlook: r.moto ? r.mlook : cur.mlook })
   if (w && typeof w === 'object') for (const id of ['rb', 'rg'] as const) { const d = decodeWear(w[id]); if (d) saveWear(id, d) }
 }

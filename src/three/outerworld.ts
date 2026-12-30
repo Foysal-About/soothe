@@ -11,6 +11,9 @@ import { Heli } from './vehicles/heli'
 import { Jeep } from './vehicles/jeep'
 import { Tractor } from './vehicles/tractor'
 import { Motorboat } from './vehicles/motorboat'
+import { Motorcycle } from './vehicles/motorcycle'
+import { GARAGE_BIKE, GARAGE_PUMP } from './garage'
+import { getShop } from '../shop'
 import { Train } from './train'
 import { Balloon } from './balloon'
 import { FARM_HELIPAD, TRACTOR_SPOT } from './regions/farm'
@@ -71,6 +74,8 @@ export class OuterWorld {
   readonly jeep = new Jeep()
   readonly tractor = new Tractor()
   readonly motorboat = new Motorboat()
+  /** the Royal Enfield Classic 350 from the garage (bought with petals, ui/Garage.tsx) */
+  readonly moto: Motorcycle
   readonly train = new Train()
   readonly balloon = new Balloon()
   readonly group = new THREE.Group()
@@ -83,7 +88,7 @@ export class OuterWorld {
   private padLights: THREE.Mesh[] = []
   private tmp = new THREE.Vector3(); private tmp2 = new THREE.Vector3()
   private refuseT = 0
-  private trainAt: string | null = null; private tourT = 0
+  private trainAt: string | null = null; private tourT = 0; private pumpSaid = false
   /** a weather the place you stand in has on your own screen (snow high on Frostcrown when the shared sky is clear or rainy), else null */
   weather: 'snow' | null = null
   /** the Grand Tour: each region's viewpoint, visited together (or alone when nobody else is here) */
@@ -104,6 +109,7 @@ export class OuterWorld {
   constructor(game: Game) {
     this.game = game
     const g = game
+    this.moto = new Motorcycle({ lamp: g.quality.trees >= 1 }) // a real beam only where a light per pixel is affordable
     this.regions = new Regions({
       scene: g.scene, solids: g.ctl.solids, trunks: g.cam.col.trunks, canopies: g.cam.col.canopies,
       quality: { mobile: g.quality.trees < 1, trees: g.quality.trees },
@@ -113,8 +119,10 @@ export class OuterWorld {
     g.ctl.ice = (x, z) => (x - TARN.x) ** 2 + (z - TARN.z) ** 2 < (TARN.r * 1.02) ** 2 // Glass Tarn: you skate
     const meadow = findPad(g.ctl.solids)
     this.pads.push({ ...meadow, name: 'Meadow helipad' }, { ...FROST_HELIPAD, name: 'Frostcrown helipad' }, { ...COVE_HELIPAD, name: 'Palm Cove helipad' }, { ...FARM_HELIPAD, name: 'Hayfield helipad' }, { ...MERE_HELIPAD, name: 'Long Mere helipad' })
-    this.heli.home = meadow; this.jeep.home = JEEP_SPOT; this.tractor.home = TRACTOR_SPOT; this.motorboat.home = MOTORBOAT_SPOT
-    const driven: Vehicle[] = [this.heli, this.jeep, this.tractor, this.motorboat]
+    this.heli.home = meadow; this.jeep.home = JEEP_SPOT; this.tractor.home = TRACTOR_SPOT; this.motorboat.home = MOTORBOAT_SPOT; this.moto.home = GARAGE_BIKE
+    this.moto.setLook(getShop().mlook)
+    this.moto.onSay = (s) => g.ctl.ev.message?.(s); this.moto.onSplash = (x, z, s) => g.splash(x, z, s)
+    const driven: Vehicle[] = [this.heli, this.jeep, this.tractor, this.motorboat, this.moto]
     for (const v of driven) { v.bake(); v.solids = g.ctl.solids; v.goHome(); v.onBump = (s) => sound.thump(s * 0.7, v.group.position, true) }
     this.heli.onRefuse = (s: string) => { if (this.refuseT <= 0) { this.refuseT = 4; g.ctl.ev.message?.(s) } }
     this.motorboat.onWake = (x: number, z: number, s: number) => g.ripple(x, z, s)
@@ -146,7 +154,10 @@ export class OuterWorld {
     const g = this.game, r = g.mp?.remote
     this.refuseT -= dt
     const peer = { seat: r?.vehSeat ?? null, live: !!r?.live }
-    const drive: DriveIn = { x: inp.x, y: inp.y, lift: inp.lift, boost: inp.run }
+    const I = g.input, drive: DriveIn = { x: inp.x, y: inp.y, lift: inp.lift, boost: inp.run, gas: Math.max(I.pedal.gas, I.pad.gas), brk: Math.max(I.pedal.brake, I.pad.brake) }
+    { const m = this.moto, c = g.ctl // who sits on the motorcycle (or is swinging a leg over): with nobody it goes onto its stand
+      m.riders = (this.me?.v === m || (c.cur?.k === 'mount' && c.cur.ride === m) ? 1 : 0) + (peer.live && peer.seat?.kind === m.kind ? 1 : 0); m.night = g.nightK
+      if (this.me?.v === m && this.me.slot === 0) m.setLook(getShop().mlook) } // ridden by me: painted my way (it carries my look to the partner)
     const said = this.fleet.update(dt, Date.now() / 1000, this.me, drive, peer, g.mySlot)
     if (said && this.me?.slot === 0) { // both took the controls at once: the one who yields slides over to the next seat
       const m = this.me; if (m.v.slots > 1 && g.ctl.seat) { g.ctl.seat.slot = 1; g.ctl.ev.message?.(`${g.mp?.name ?? 'They'} got to the controls first. Ride along!`) } else { g.ctl.leaveSeat(); g.ctl.ev.message?.(said) }
@@ -164,13 +175,17 @@ export class OuterWorld {
       if (this.trainAt && !st) sound.toot(this.me?.v === this.train ? null : this.train.locoAt(this.tmp))
       this.trainAt = st }
     this.tour(dt)
+    { const m = this.moto, me = this.me // the forecourt pump fills the tank when you stop beside it
+      const at = me?.v === m && me.slot === 0 && Math.abs(m.v) < 0.5 && Math.hypot(m.x - GARAGE_PUMP.x, m.z - GARAGE_PUMP.z) < 3.2
+      if (at && m.fuel < 0.97) { m.refuel(); if (!this.pumpSaid) g.ctl.ev.message?.('The old pump ticks round. A full tank, and the smell of petrol.') }
+      this.pumpSaid = at }
     { const p = g.ctl.pos, w = p.x > 150 && p.z < -150 && snowK(p.x, p.z, p.y) > 0.5 && ['clear', 'rain'].includes(getSettings().weather) ? 'snow' as const : null
       if (w !== this.weather) { this.weather = w; g.applySky() } }
     // engine, surf and wind sounds live in src/audio/world.ts (each from where it really is)
   }
 
   /** the chase camera's pull-back for the vehicle I am in (0 = on foot) */
-  camBoost() { const m = this.me; if (!m) return 0; return m.v === this.heli ? 1 : m.v === this.train || m.v === this.balloon || m.v === this.tractor ? 0.55 : 0.85 }
+  camBoost() { const m = this.me; if (!m) return 0; return m.v === this.heli ? 1 : m.v === this.train || m.v === this.balloon || m.v === this.tractor ? 0.55 : m.v === this.moto ? 0.6 : 0.85 }
   /** after the orbit camera: the cockpit view or the telescope take over the camera */
   camera(dt: number) {
     const g = this.game, cam = g.camera
@@ -212,6 +227,7 @@ export class OuterWorld {
     if (m) {
       const v = m.v, drv = m.slot === 0 && this.fleet.isDriven(v), pal = g.mp?.name ?? 'your person'
       const hint = v === this.heli ? (drv ? 'W/S forward · A/D turn · Space up · C down · Shift fast · V cockpit' : `${pal} is flying. Enjoy the view.`)
+        : v === this.moto ? (drv ? 'W throttle · S brake · A/D lean · Shift full throttle · Space rear brake · L light · Z/X indicators · H horn' : `${pal} is riding. Hold on.`)
         : v === this.train ? this.trainHint() : v === this.balloon ? this.balloonHint()
         : drv ? 'W/S drive · A/D steer · Shift faster' : `${pal} is driving. Sit back.`
       return { near: null, on: { name: v.name, kind: v.kind, driver: drv, canLeave: v.canLeave(m.slot), hint, cockpit: this.cockpit && v === this.heli, speed: Math.round((v as Vehicle).speed * 3.6 || 0) } }
@@ -220,7 +236,8 @@ export class OuterWorld {
     const n = this.fleet.nearest(c.pos.x, c.pos.z, 3.2)
     if (!n) return { near: null, on: null }
     const slot = this.fleet.seatFor(n.v, peer)
-    const note = n.v === this.train ? (this.train.stoppedAt() ? '' : 'Wait for it to stop.') : n.v === this.balloon ? (this.balloon.grounded ? '' : 'It is up in the sky.') : ''
+    const note = n.v === this.train ? (this.train.stoppedAt() ? '' : 'Wait for it to stop.') : n.v === this.balloon ? (this.balloon.grounded ? '' : 'It is up in the sky.')
+      : n.v === this.moto && slot === 0 && !getShop().moto ? 'Classic 350 · for sale at the garage' : ''
     return { near: { name: n.v.name, kind: n.v.kind, pal: peer.live && peer.seat?.kind === n.v.kind, driver: slot === 0 && this.fleet.isDriven(n.v), note }, on: null }
   }
   private trainHint() { const s = this.train.stoppedAt(); if (s) return `${s.name}. Departing in ${Math.max(0, Math.ceil(this.train.departsIn()))} s.`; const n = this.train.nextStop(); return `Next stop: ${n.name}, in ${Math.ceil(n.inSec)} s.` }
@@ -231,6 +248,7 @@ export class OuterWorld {
     if (n.v === this.train && !this.train.stoppedAt()) { c.ev.message?.('Wait for the train to stop at a station.'); return }
     if (n.v === this.balloon && !this.balloon.grounded) return
     const slot = this.fleet.seatFor(n.v, { seat: r?.vehSeat ?? null, live: !!r?.live }); if (slot < 0) { c.ev.message?.('No seat left.'); return }
+    if (n.v === this.moto && slot === 0 && !getShop().moto) { c.ev.message?.('This one is still in the showroom. Buy it at the garage, or ride pillion when your person takes theirs out.'); return }
     this.cockpit = false
     c.boardVehicle(n.v, slot); g.mp?.sendNow()
   }

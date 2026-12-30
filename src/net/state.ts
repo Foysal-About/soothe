@@ -46,9 +46,11 @@ export interface NetState { x: number; y: number; z: number; yaw: number; sp: nu
   ch?: number
   /** the destination I am in (src/three/realms; 0 or absent = the home meadow) */
   rg?: number
-  /** any other vehicle (src/three/vehicles: 1 helicopter, 2 jeep, 3 tractor, 4 motorboat, 8 train, 9 balloon): the one I sit in and my seat (1..8),
+  /** any other vehicle (src/three/vehicles: 1 helicopter, 2 jeep, 3 tractor, 4 motorboat, 5 motorcycle, 8 train, 9 balloon): the one I sit in and my seat (1..8),
    *  and, from whoever drove one last, which one the pose describes and the pose itself (x, y, z, heading, speed, pitch, roll, spare channel) */
-  vk?: number; vs?: number; vq?: number; vx?: number; vy?: number; vz?: number; vw?: number; vv?: number; vp?: number; vr?: number; va?: number }
+  vk?: number; vs?: number; vq?: number; vx?: number; vy?: number; vz?: number; vw?: number; vv?: number; vp?: number; vr?: number; va?: number
+  /** that vehicle's extra state, when it has one (the motorcycle: paint, finish, lights, indicators, engine, brake light as bits; 0..1023) */
+  vm?: number }
 export interface Member { userId: string; display: string; role: Role | null; appearance: Look | null; status: Presence; state: NetState | null }
 /** username is null until a Google player has chosen one; the dummy backend and old accounts always have it */
 export interface Me { user: { id: string; name: string; display: string; username?: string | null; avatar?: string | null; /** the body they last chose, kept with the account (real backend) */ cid?: CharId | null; /** the boutique: owned clothes, outfits, petals spent (auth metadata, cleaned by shop.ts) */ wd?: unknown }; world: { id: string; code: string; members: Member[]; myRole: Role | null } | null }
@@ -108,7 +110,7 @@ export function cleanState(s: unknown): NetState | null {
     ...(typeof o.sn === 'number' ? { sn: Math.floor(num(o.sn, 0, 1e9) ?? 0), sk: Math.floor(num(o.sk, 0, 7) ?? 0), wx: Math.floor(num(o.wx, 0, 15) ?? 0), cy: o.cy === 1 ? 1 : 0, ...(typeof o.ss === 'number' ? { ss: Math.floor(num(o.ss, 0, 7) ?? 0) } : {}) } : {}),
     ...(typeof o.rg === 'number' ? { rg: Math.floor(num(o.rg, 0, 15) ?? 0) } : {}),
     ...(typeof o.vk === 'number' && o.vk >= 1 ? { vk: Math.floor(num(o.vk, 1, 15) ?? 1), vs: Math.floor(num(o.vs, 1, 8) ?? 1) } : {}),
-    ...(typeof o.vq === 'number' && o.vq >= 1 && typeof o.vx === 'number' && typeof o.vz === 'number' ? { vq: Math.floor(num(o.vq, 1, 15) ?? 1), vx: num(o.vx, -460, 460) ?? 0, vy: num(o.vy, -50, 200) ?? 0, vz: num(o.vz, -460, 460) ?? 0, vw: num(o.vw, -10, 10) ?? 0, vv: num(o.vv, -40, 40) ?? 0, vp: num(o.vp, -1.5, 1.5) ?? 0, vr: num(o.vr, -1.5, 1.5) ?? 0, va: num(o.va, -2, 2) ?? 0 } : {}),
+    ...(typeof o.vq === 'number' && o.vq >= 1 && typeof o.vx === 'number' && typeof o.vz === 'number' ? { vq: Math.floor(num(o.vq, 1, 15) ?? 1), vx: num(o.vx, -460, 460) ?? 0, vy: num(o.vy, -50, 200) ?? 0, vz: num(o.vz, -460, 460) ?? 0, vw: num(o.vw, -10, 10) ?? 0, vv: num(o.vv, -40, 40) ?? 0, vp: num(o.vp, -1.5, 1.5) ?? 0, vr: num(o.vr, -1.5, 1.5) ?? 0, va: num(o.va, -2, 2) ?? 0, ...(typeof o.vm === 'number' ? { vm: Math.floor(num(o.vm, 0, 1023) ?? 0) } : {}) } : {}),
     ...(typeof o.tm === 'number' ? { tm: Math.floor(num(o.tm, 0, 1e7) ?? 0) } : {}),
     ...(typeof o.ht === 'number' ? { ht: Math.floor(num(o.ht, 0, 7999) ?? 0) } : {}),
     ...(typeof o.at === 'number' ? { at: num(o.at, 0, 1e11) ?? 0 } : {}),

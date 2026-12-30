@@ -57,6 +57,7 @@ export class WorldAudio {
   private motors = new Map<Vehicle, Loop>(); private heli: Loop; private burner: Loop; private steam: Loop
   private train = { next: 0, dist: 0, last: null as THREE.Vector3 | null, at: new THREE.Vector3() }
   private bike = { last: 0, next: 0 }
+  private moto: { eng: Loop; road: Loop; starts: number; shifts: number; popT: number; blink: boolean; stand: boolean }
   private pets = new Map<Paapie, { act: number; pant: Loop; sleep: Loop; step: number; bell: number; baaT: number }>()
   // the body
   private posture = ''; private air = false; private fly = ''; private stroke = 0; private bubT = 0; private emoteSeq = -1
@@ -93,6 +94,7 @@ export class WorldAudio {
     this.heli = L('vehicle', recOr(c, 'amb/rotor', 0.6, S.rotor(c), 1), { positional: true, ref: 10, max: 260, roll: 0.8 })
     this.burner = L('vehicle', S.burner(c), { positional: true, ref: 6, max: 120 })
     this.steam = L('vehicle', S.steamHiss(c), { positional: true, ref: 4, max: 50 }) // a parked train's soft hiss
+    this.moto = { eng: L('vehicle', S.thumper(c), { positional: true, ref: 4, max: 140 }), road: L('vehicle', S.roadNoise(c), { positional: true, ref: 3, max: 60 }), starts: 0, shifts: 0, popT: 0, blink: false, stand: true }
     // what is worth having ready before it is first heard
     c.preload(['sfx/cloth', 'sfx/step-gravel-1', 'sfx/step-gravel-2', 'sfx/step-wood-1', 'sfx/step-wood-2', 'sfx/step-water-1', 'sfx/splash', 'sfx/bark-1', 'sfx/bark-2'])
   }
@@ -132,7 +134,7 @@ export class WorldAudio {
     this.body(dt)
     this.creatures(dt, sc)
     if (!g.travel.away) { this.petsFrame(dt); this.vehicles(dt); this.emitters(dt); this.ghost(dt) }
-    else { for (const L of [this.fire, this.ghostL, this.car.eng, this.car.road, this.heli, this.burner, this.steam, ...this.motors.values()]) L.set(0, null, dt) ; for (const f of this.falls) f.L.set(0, f.at, dt) }
+    else { for (const L of [this.fire, this.ghostL, this.car.eng, this.car.road, this.heli, this.burner, this.steam, this.moto.eng, this.moto.road, ...this.motors.values()]) L.set(0, null, dt) ; for (const f of this.falls) f.L.set(0, f.at, dt) }
     core.npcBg.gain.setTargetAtTime(g.crowd.chatting ? 0.3 : 1, core.now, 0.4) // talking with someone: the chatter around you fades back
   }
 
@@ -298,6 +300,32 @@ export class WorldAudio {
 
   /* ------------------------------------------------------------------ vehicles ------------------------------------------------------------------ */
 
+  /** the Classic 350: the thump of the single, its start, gear changes, pops on the overrun, tyres on each surface, wind, the relay, the stand */
+  private motoFrame(dt: number) {
+    const g = this.g, m = g.outer.moto, M = this.moto, at = { x: m.x, y: m.y + 0.45, z: m.z }, mine = g.outer.me?.v === m
+    if (m.starts !== M.starts) { M.starts = m.starts; sound.fx('vehicle', 0.3, 1.4, at, (d, t) => S.enfieldStart(this.core, d, t, 1), { ref: 4, max: 70, prio: 3 }) }
+    if (m.shifts !== M.shifts) { M.shifts = m.shifts; if (m.running) sound.fx('vehicle', 0.12, 0.1, at, (d, t) => S.clunk(this.core, d, t, 1), { ref: 2.5, max: 30 }) }
+    const rpm = m.rpm, run = m.running, k = cl((rpm - 1300) / 1900), x = k * k * (3 - 2 * k)
+    if (M.eng.set(run ? 0.3 + 0.35 * m.thr + 0.15 * Math.min(1, rpm / 5000) : 0, at, dt, run ? 0.08 : 0.35)) {
+      M.eng.param('rLo', Math.max(0.3, rpm / 900), 0.03); M.eng.param('rHi', Math.max(0.3, rpm / 3000), 0.03)
+      M.eng.param('gLo', 1 - x * 0.85, 0.05); M.eng.param('gHi', x, 0.05)
+      M.eng.param('cut', (380 + rpm * 0.2 + m.thr * 1700) * (m.thr < 0.05 && rpm > 2200 ? 0.7 : 1), 0.06) // shut, the note goes soft and burbly
+      M.eng.param('intake', m.thr * Math.min(1, rpm / 5000) * 0.18, 0.08); M.eng.param('inF', 400 + rpm * 0.18, 0.1)
+    }
+    // closing the throttle from high revs: now and then a pop in the silencer
+    if (run && m.thr < 0.05 && rpm > 2400 && m.v > 4 && (M.popT -= dt) <= 0) { M.popT = 0.12 + Math.random() * 0.5; if (Math.random() < 0.55) sound.fx('vehicle', 0.06 + 0.16 * Math.random(), 0.08, at, (d, t) => S.pop(this.core, d, t, 1), { ref: 3, max: 50 }) }
+    // tyres: a hum on asphalt, crunch on gravel, swish through grass, wet hiss in water; the wind grows with speed
+    const sp = Math.abs(m.v)
+    if (M.road.set(sp > 0.4 ? 1 : 0, at, dt, 0.2)) {
+      const sf = m.surf, [lv, f] = sf === 'stone' ? [0.16, 320 + sp * 14] : sf === 'gravel' ? [0.45, 2100] : sf === 'grass' || sf === 'leaf' ? [0.3, 1300] : sf === 'sand' ? [0.35, 1700] : sf === 'snow' ? [0.3, 2500] : sf === 'wood' ? [0.32, 700] : sf === 'mud' ? [0.3, 450] : [0.4, 900]
+      M.road.param('road', Math.min(1, sp / 22) * lv, 0.15); M.road.param('roadF', f, 0.2)
+      M.road.param('wind', (sp / 30) ** 2 * (mine ? 0.45 : 0.15), 0.2); M.road.param('squeal', m.skid * 0.1, 0.05)
+    }
+    // the indicator relay, for the rider; the stand clanks down when it is parked
+    const b = m.blinkOn; if (mine && m.ind && b !== M.blink) sound.fx('vehicle', 0.05, 0.03, at, (d, t) => S.relay(this.core, d, t, 1, b), { ref: 1.5, max: 10 }); M.blink = b
+    const down = m.standK > 0.9; if (down && !M.stand && near(this.core.ear, at) < 30) sound.fx('vehicle', 0.12, 0.15, { x: m.x, y: m.y + 0.2, z: m.z }, (d, t) => S.clank(this.core, d, t, 1), { ref: 2, max: 25 }); M.stand = down
+  }
+
   private vehicles(dt: number) {
     const g = this.g, car = g.car, r = g.mp?.remote
     // the car: starter, a smooth V12 that climbs through seven gears, road and wind noise, a squeal when the tyres slide
@@ -339,6 +367,7 @@ export class WorldAudio {
       const e = v.engine(), f = cyl <= 2 ? 11 + e.rate * 18 : cyl === 3 ? 40 + e.rate * 95 : 22 + e.rate * 60
       if (L.set(e.vol * lvl * (0.6 + 0.4 * e.rate), v.group.position, dt, 0.15)) { L.param('f', f, 0.08); L.param('f2', f * 0.5, 0.08); L.param('cut', (cyl <= 2 ? 260 : 500) + e.rate * (cyl === 3 ? 1400 : 700), 0.1) }
     }
+    this.motoFrame(dt)
     const bal = o.balloon; this.burner.set(bal.burner * 0.22, { x: bal.group.position.x, y: bal.group.position.y + 6, z: bal.group.position.z }, dt, 0.12)
     // the train: chuffs in time with the wheels, clacks over the rail joints, a soft hiss at a station
     const tr = o.train, ts = tr.speed, loco = tr.locoAt(this.train.at)
@@ -392,7 +421,7 @@ export class WorldAudio {
 
   /** the home screen: every world sound fades out (the loops free themselves after a few quiet seconds) */
   private silence(dt: number) { for (const L of this.loops()) L.set(0, null, dt, 0.8) }
-  private loops() { return [...Object.values(this.beds), this.stream, this.surfL, this.fire, this.crowdL, this.ghostL, this.car.eng, this.car.road, this.heli, this.burner, this.steam, ...this.motors.values(), ...this.falls.map((f) => f.L), ...[...this.pets.values()].flatMap((s) => [s.pant, s.sleep])] }
+  private loops() { return [...Object.values(this.beds), this.stream, this.surfL, this.fire, this.crowdL, this.ghostL, this.car.eng, this.car.road, this.heli, this.burner, this.steam, this.moto.eng, this.moto.road, ...this.motors.values(), ...this.falls.map((f) => f.L), ...[...this.pets.values()].flatMap((s) => [s.pant, s.sleep])] }
 
   dispose() { for (const L of this.loops()) L.kill() }
 

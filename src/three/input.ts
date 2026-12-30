@@ -36,6 +36,10 @@ export class Input {
   lift = 0
   /** the touch Sprint button (Nightfall) */
   sprint = false
+  /** separate throttle and brake 0..1: the motorcycle's touch pedals write `pedal`; a gamepad's triggers land in `pad` */
+  pedal = { gas: 0, brake: 0 }
+  readonly pad = { gas: 0, brake: 0, on: false }
+  private padBtn: boolean[] = []
   readonly axes = { x: 0, y: 0, mag: 0, run: false, fast: false, slow: false, kb: false, lift: 0 }
   /** Caps Lock is on: the keyboard walk is a brisk one (read from every key event, so it follows the light on the key) */
   private caps = false
@@ -53,7 +57,22 @@ export class Input {
   /** a menu is open: stop everything the keys and stick were doing, and ignore them until resumed */
   hold(on: boolean) { this.active = !on; if (on) this.release() }
   /** let go of everything held (a menu opened, or the page went to the background mid-touch and never got its pointerup) */
-  release() { this.keys.clear(); this.stick.x = this.stick.y = 0; this.lift = 0; this.sprint = false; this.looks.clear(); this.pinch = 0 }
+  release() { this.keys.clear(); this.stick.x = this.stick.y = 0; this.lift = 0; this.sprint = false; this.pedal.gas = this.pedal.brake = 0; this.looks.clear(); this.pinch = 0 }
+
+  /** a gamepad, if one is connected: left stick moves, right stick looks, RT/LT are throttle and brake, A jumps, B interacts, Y sounds the horn */
+  private gamepad(): { x: number; y: number } | null {
+    const P = this.pad; P.gas = P.brake = 0
+    let gp: Gamepad | null = null
+    try { for (const g of navigator.getGamepads?.() ?? []) if (g && g.connected) { gp = g; break } } catch { /* not allowed here */ }
+    P.on = !!gp; if (!gp || !this.active) return null
+    const dz = (v = 0) => (Math.abs(v) < 0.15 ? 0 : (v - Math.sign(v) * 0.15) / 0.85), b = gp.buttons
+    P.gas = b[7]?.value ?? 0; P.brake = b[6]?.value ?? 0
+    const lx = dz(gp.axes[2]), ly = dz(gp.axes[3]); if (lx || ly) this.h.rotate(lx * 14, ly * 9)
+    const press = (i: number, f?: () => void) => { const d = !!b[i]?.pressed; if (d && !this.padBtn[i]) f?.(); this.padBtn[i] = d }
+    press(0, this.h.jump); press(1, () => this.h.wave()); press(3, this.h.horn)
+    const x = dz(gp.axes[0]), y = -dz(gp.axes[1])
+    return x || y ? { x, y } : null
+  }
 
   /** movement intent this frame: x right, y forward (each -1..1, length at most 1), and whether to run */
   read() {
@@ -61,7 +80,9 @@ export class Input {
     let x = (k.has('d') || k.has('arrowright') ? 1 : 0) - (k.has('a') || k.has('arrowleft') ? 1 : 0)
     let y = (k.has('w') || k.has('arrowup') ? 1 : 0) - (k.has('s') || k.has('arrowdown') ? 1 : 0)
     a.kb = !!(x || y)
+    const gp = this.gamepad()
     if (!x && !y) { x = this.stick.x; y = -this.stick.y }
+    if (!x && !y && gp) { x = gp.x; y = gp.y }
     const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l }
     a.x = x; a.y = y; a.mag = l
     // keyboard: Shift is a jog, and a sprint once held for a moment; Alt a slow walk, Caps Lock a brisk one (see Controller).

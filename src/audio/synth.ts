@@ -417,6 +417,39 @@ export function starter(core: Core, dst: AudioNode, t: number, vol: number): num
   hiss(c, core.brown, dst, t + 0.62, 'lowpass', 400, 0.8, vol * 1.3, 0.01, 0.3); return 0.95
 }
 
+/**
+ * A big single (the Classic 350's long-stroke 349 cc): one exhaust pulse every two turns of the crank, so 7.5 a second at
+ * idle (the slow "thump"), each a low boom with a pipe ring and a crack of pressure, never two alike. Two generated loops
+ * (built at 900 and 3000 rpm) play at rpm/900 and rpm/3000 and cross over as the revs rise; a low-pass that opens with
+ * revs and throttle gives the exhaust its colour, and an intake roar rides on top. nodes: rLo rHi (rates), gLo gHi
+ * (levels), cut (exhaust colour), intake (level), inF (intake pitch).
+ */
+export const thumper = (core: Core): Builder => (dst, c, L) => {
+  const cut = filt(c, 'lowpass', 800, 0.9, dst)
+  const mk = (hi: boolean, g0: number) => { const s = c.createBufferSource(); s.buffer = thumpBuf(c, hi); s.loop = true; const g = gainTo(c, g0, cut); s.connect(g); s.start(c.currentTime, Math.random() * s.buffer.duration); return { s, g } }
+  const lo = mk(false, 1), hi = mk(true, 0)
+  const intake = gainTo(c, 0, dst), ib = filt(c, 'bandpass', 600, 1.4, intake)
+  L.nodes.rLo = lo.s.playbackRate; L.nodes.rHi = hi.s.playbackRate; L.nodes.gLo = lo.g.gain; L.nodes.gHi = hi.g.gain; L.nodes.cut = cut.frequency; L.nodes.intake = intake.gain; L.nodes.inF = ib.frequency
+  return [lo.s, hi.s, loopNoise(c, core.pink, ib)]
+}
+/** the Classic waking: the key (a click and the fuel pump's whirr), the starter, then the first two firings */
+export function enfieldStart(core: Core, dst: AudioNode, t: number, vol: number): number {
+  const c = core.ctx!
+  hiss(c, core.white, dst, t, 'highpass', 3000, 1, vol * 0.4, 0.001, 0.01)
+  tone(c, filt(c, 'bandpass', 900, 2, dst), t + 0.05, 180, 190, 0.45, vol * 0.07, 'sawtooth', 0.05)
+  const st = tone(c, filt(c, 'lowpass', 1000, 1, dst), t + 0.55, 30, 52, 0.55, vol * 0.45, 'sawtooth', 0.02); lfo(c, 9, 6, st.frequency, 'square').stop(t + 1.15)
+  for (const k of [1.08, 1.22]) { tone(c, dst, t + k, 70, 40, 0.14, vol * 0.9, 'sine', 0.002); hiss(c, core.brown, dst, t + k, 'lowpass', 500, 0.8, vol * 0.7, 0.002, 0.08) }
+  return 1.4
+}
+/** a gear going in: a short metallic clunk through the frame */
+export function clunk(core: Core, dst: AudioNode, t: number, vol: number): number { const c = core.ctx!; tone(c, dst, t, 160, 90, 0.07, vol, 'triangle', 0.001); hiss(c, core.white, dst, t, 'bandpass', 1700, 2, vol * 0.5, 0.001, 0.025); return 0.1 }
+/** a pop in the silencer on the overrun */
+export function pop(core: Core, dst: AudioNode, t: number, vol: number): number { const c = core.ctx!; hiss(c, core.brown, dst, t, 'lowpass', 1200, 0.8, vol, 0.001, 0.05); hiss(c, core.white, dst, t, 'bandpass', 2600, 1.5, vol * 0.4, 0.001, 0.015); return 0.08 }
+/** the indicator relay: a tick as the lamp lights, a softer one as it goes out */
+export function relay(core: Core, dst: AudioNode, t: number, vol: number, on: boolean): number { hiss(core.ctx!, core.white, dst, t, on ? 'bandpass' : 'highpass', on ? 2200 : 3400, 3, vol * (on ? 1 : 0.6), 0.0005, 0.006); return 0.02 }
+/** the side stand swinging down onto its stop */
+export function clank(core: Core, dst: AudioNode, t: number, vol: number): number { const c = core.ctx!; tone(c, dst, t, 820, 560, 0.05, vol, 'triangle', 0.001); tone(c, dst, t + 0.01, 1240, 900, 0.08, vol * 0.4, 'sine', 0.001); return 0.12 }
+
 /* ---------------------------------------------------------------- generated loops ---------------------------------------------------------------- */
 
 function gainTo(c: C, v: number, to: AudioNode) { const g = c.createGain(); g.gain.value = v; g.connect(to); return g }
@@ -478,6 +511,26 @@ function frogBuf(c: C) {
       let lp = 0; for (let i = 0; i < n; i++) { lp += (d[i] - lp) * 0.25; d[i] = lp }
       seam(d, sr)
     }
+    return b
+  })
+}
+/** the exhaust pulses for the thumper, at 900 rpm (8 firings) or 3000 rpm (16): wrapped so the loop has no seam */
+function thumpBuf(c: C, hi: boolean) {
+  return memo(c, hi ? 'thumpHi' : 'thumpLo', () => {
+    const sr = c.sampleRate, f0 = hi ? 25 : 7.5, N = hi ? 16 : 8, n = Math.round((sr * N) / f0), b = c.createBuffer(1, n, sr), d = b.getChannelData(0), per = n / N
+    const fb = hi ? 68 : 52, tb = hi ? 0.016 : 0.038, tb2 = hi ? 0.011 : 0.026, fp = hi ? 260 : 190, tp = hi ? 0.008 : 0.016, tc = hi ? 0.004 : 0.007, len = Math.round(sr * (hi ? 0.06 : 0.12))
+    for (let k = 0; k < N; k++) {
+      const at = Math.round(k * per + (Math.random() - 0.5) * per * (hi ? 0.03 : 0.07)), amp = (hi ? 0.85 : 0.72) + Math.random() * (k % 3 === 2 && !hi ? 0.12 : 0.3) // the idle lopes: now and then a softer beat
+      let lp = 0
+      for (let i = 0; i < len; i++) {
+        const t = i / sr, w = Math.random() * 2 - 1; lp += (w - lp) * 0.25
+        const v = (1 - Math.exp(-t / 0.0015)) * (Math.sin(2 * Math.PI * fb * t) * Math.exp(-t / tb) + 0.55 * Math.sin(2 * Math.PI * fb * 2 * t + 0.6) * Math.exp(-t / tb2) + 0.3 * Math.sin(2 * Math.PI * fp * t + 1.1) * Math.exp(-t / tp) + 0.5 * lp * Math.exp(-t / tc))
+        d[(at + i) % n] += amp * v
+      }
+      const tk = Math.round(at + per * 0.5), tl = Math.round(sr * 0.002) // the tappets, half a beat later
+      for (let i = 0; i < tl; i++) d[(tk + i) % n] += (Math.random() * 2 - 1) * 0.04 * (1 - i / tl)
+    }
+    let pk = 0; for (let i = 0; i < n; i++) pk = Math.max(pk, Math.abs(d[i])); for (let i = 0; i < n; i++) d[i] *= 0.85 / (pk || 1)
     return b
   })
 }

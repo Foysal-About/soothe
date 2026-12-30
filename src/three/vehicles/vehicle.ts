@@ -8,12 +8,14 @@ import type { Solid } from '../vegetation'
 import { height, waterDepth } from '../terrain'
 
 /** wire ids (stable forever, never reuse one). 1..7 driven vehicles, 8..15 rides that run on a timetable */
-export const VK = { heli: 1, jeep: 2, tractor: 3, motorboat: 4, train: 8, balloon: 9 } as const
+export const VK = { heli: 1, jeep: 2, tractor: 3, motorboat: 4, moto: 5, train: 8, balloon: 9 } as const
 
 /** what the owner sends: position, heading, speed, pitch, roll, and one spare channel (rotor spin, wheel steer, ...) */
 export interface VehPose { x: number; y: number; z: number; yaw: number; v: number; p: number; r: number; a: number }
-/** the driver's stick: x right +, y forward +, lift up + (Space) / down - (C), boost (Shift) */
-export interface DriveIn { x: number; y: number; lift: number; boost: boolean }
+/** the driver's stick: x right +, y forward +, lift up + (Space) / down - (C), boost (Shift); `gas`/`brk` are separate pedals (touch buttons, gamepad triggers) 0..1 */
+export interface DriveIn { x: number; y: number; lift: number; boost: boolean; gas?: number; brk?: number }
+/** how someone sits on a vehicle that is not a plain seat: both hands, both feet (world points), and the body's roll (a motorcycle leans) */
+export interface RiderPose { grips: [THREE.Vector3, THREE.Vector3] | null; pegs: [THREE.Vector3, THREE.Vector3] | null; roll: number }
 
 const angDiff = (a: number, b: number) => Math.atan2(Math.sin(b - a), Math.cos(b - a))
 
@@ -30,6 +32,8 @@ export interface Seated extends Ride {
   readonly busyLine?: string
   /** metres from x,z to the nearest door (for "Get in" chips) */
   distTo(x: number, z: number): number
+  /** the rider's hands, feet and roll in `slot`, for vehicles that place them (absent: the plain seated pose) */
+  rider?(slot: number): RiderPose
 }
 
 export abstract class Vehicle implements Seated {
@@ -91,6 +95,10 @@ export abstract class Vehicle implements Seated {
   goHome() { this.place(this.home.x, this.home.z, this.home.yaw) }
   /** clear any motion state a subclass keeps (velocity vectors, spin) */
   protected reset() {}
+
+  /** extra state the owner sends beside the pose (NetState.vm), if this kind has any */
+  extra(): number | undefined { return undefined }
+  takeExtra(_n: number) {}
 
   pose(): VehPose { return { x: this.x, y: this.y, z: this.z, yaw: Math.atan2(Math.sin(this.yaw), Math.cos(this.yaw)), v: this.v, p: this.pitch, r: this.roll, a: this.aux } }
   receive(p: VehPose) {
