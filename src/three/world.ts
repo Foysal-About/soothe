@@ -3,29 +3,73 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { BRIDGES, ROADS, ROAD_W, WALKS, height, landHeight, waterDepth, type Bridge } from './terrain'
 import { SCENIC, type Scenic } from './landmarks'
 import { rng } from './noise'
+import { weather } from './pbr'
 
 /** everything the countryside adds that is not a plant: the road, its bridges, lookout decks, picnic blankets, road posts */
 export interface WorldProps { group: THREE.Group }
 
 const lam = (o: THREE.MeshLambertMaterialParameters = {}) => new THREE.MeshLambertMaterial(o)
 
-/** a tileable road: warm asphalt, a cream edge line on each side, a dashed centre line, gravel shoulders (8 m x 7.6 m per repeat) */
-function roadTexture() {
-  const c = document.createElement('canvas'); c.width = 256; c.height = 512
-  const x = c.getContext('2d')!
-  x.fillStyle = '#5d5b59'; x.fillRect(0, 0, 256, 512)
-  const R = rng(5)
-  for (let i = 0; i < 2600; i++) { const g = 70 + R() * 50; x.fillStyle = `rgba(${g + 12},${g + 8},${g},${0.25 + R() * 0.3})`; x.fillRect(R() * 256, R() * 512, 1 + R() * 2, 1 + R() * 2) }
-  x.fillStyle = '#b9a784'; x.fillRect(0, 0, 20, 512); x.fillRect(236, 0, 20, 512) // gravel shoulders
-  for (let i = 0; i < 500; i++) { x.fillStyle = `rgba(${150 + R() * 60},${130 + R() * 50},${90 + R() * 40},.55)`; x.fillRect(R() * 20, R() * 512, 2, 2); x.fillRect(236 + R() * 20, R() * 512, 2, 2) }
-  x.fillStyle = 'rgba(244,236,214,.92)'; x.fillRect(30, 0, 5, 512); x.fillRect(221, 0, 5, 512) // edge lines
-  x.fillStyle = 'rgba(246,220,140,.95)'; x.fillRect(125, 0, 6, 200); x.fillRect(125, 256, 6, 200) // centre dashes
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4
-  return t
+/**
+ * A tileable road (8 m x 7.6 m per repeat): warm asphalt with grain, two worn tyre tracks per lane (darker and smoother),
+ * hairline cracks and a patched repair or two, cream edge lines, a dashed centre line, gravel shoulders. Painted once on a
+ * canvas; the roughness and normal maps come from the same strokes, so the paint is slicker than the asphalt, the tracks are
+ * polished, the gravel is matt and the cracks are real grooves.
+ */
+function roadTextures(aniso: number) {
+  const W = 256, H = 512, R = rng(5)
+  const c = document.createElement('canvas'); c.width = W; c.height = H
+  const rc = document.createElement('canvas'); rc.width = W; rc.height = H // roughness (in green)
+  const hc = document.createElement('canvas'); hc.width = W; hc.height = H // height, for the normal map
+  const x = c.getContext('2d')!, r = rc.getContext('2d')!, h = hc.getContext('2d', { willReadFrequently: true })!
+  const both = (fn: (g: CanvasRenderingContext2D, k: number) => void) => { fn(x, 0); fn(r, 1); fn(h, 2) }
+  both((g, k) => { g.fillStyle = ['#5d5b59', '#d6d6d6', '#808080'][k]; g.fillRect(0, 0, W, H) })
+  for (let i = 0; i < 2600; i++) { // grain: lighter and darker aggregate, little bumps
+    const v = 70 + R() * 50, px = R() * W, py = R() * H, s = 1 + R() * 2, a = 0.25 + R() * 0.3
+    x.fillStyle = `rgba(${v + 12},${v + 8},${v},${a})`; x.fillRect(px, py, s, s)
+    h.fillStyle = `rgba(${150 + R() * 80},${150},${150},${a})`; h.fillRect(px, py, s, s)
+  }
+  for (const lane of [[35, 125], [131, 221]]) for (const f of [0.27, 0.73]) { // tyre tracks: worn darker and polished smooth
+    const cx = lane[0] + (lane[1] - lane[0]) * f, wd = 16
+    const gx = x.createLinearGradient(cx - wd, 0, cx + wd, 0); gx.addColorStop(0, 'rgba(30,30,32,0)'); gx.addColorStop(0.5, 'rgba(30,30,32,0.16)'); gx.addColorStop(1, 'rgba(30,30,32,0)')
+    x.fillStyle = gx; x.fillRect(cx - wd, 0, wd * 2, H)
+    const gr = r.createLinearGradient(cx - wd, 0, cx + wd, 0); gr.addColorStop(0, 'rgba(120,120,120,0)'); gr.addColorStop(0.5, 'rgba(120,120,120,0.5)'); gr.addColorStop(1, 'rgba(120,120,120,0)')
+    r.fillStyle = gr; r.fillRect(cx - wd, 0, wd * 2, H)
+  }
+  { // a patched repair: a darker, smoother rectangle of newer tarmac
+    const px = 60 + R() * 120, py = R() * (H - 90), pw = 30 + R() * 40, ph = 40 + R() * 50
+    x.fillStyle = 'rgba(38,38,40,0.45)'; x.fillRect(px, py, pw, ph); r.fillStyle = 'rgba(150,150,150,0.6)'; r.fillRect(px, py, pw, ph)
+    h.strokeStyle = 'rgba(90,90,90,0.8)'; h.lineWidth = 1.5; h.strokeRect(px, py, pw, ph)
+  }
+  for (let i = 0; i < 7; i++) { // hairline cracks: dark, wandering, grooved
+    let cx = 40 + R() * 176, cy = R() * H
+    x.strokeStyle = 'rgba(28,26,24,0.55)'; h.strokeStyle = 'rgba(40,40,40,0.9)'; x.lineWidth = h.lineWidth = 1
+    x.beginPath(); h.beginPath(); x.moveTo(cx, cy); h.moveTo(cx, cy)
+    for (let k = 0; k < 10; k++) { cx += (R() - 0.5) * 18; cy += (R() - 0.2) * 14; x.lineTo(cx, cy); h.lineTo(cx, cy) }
+    x.stroke(); h.stroke()
+  }
+  both((g, k) => { g.fillStyle = ['#b9a784', '#f5f5f5', '#9a9a9a'][k]; g.fillRect(0, 0, 20, H); g.fillRect(236, 0, 20, H) }) // gravel shoulders
+  for (let i = 0; i < 500; i++) {
+    const px = R() * 20, py = R() * H, v = R()
+    x.fillStyle = `rgba(${150 + v * 60},${130 + v * 50},${90 + v * 40},.55)`; x.fillRect(px, py, 2, 2); x.fillRect(236 + px, py, 2, 2)
+    h.fillStyle = `rgba(${170 + v * 85},0,0,.8)`; h.fillRect(px, py, 2, 2); h.fillRect(236 + px, py, 2, 2)
+  }
+  const lines = (g: CanvasRenderingContext2D, edge: string, mid: string) => { g.fillStyle = edge; g.fillRect(30, 0, 5, H); g.fillRect(221, 0, 5, H); g.fillStyle = mid; g.fillRect(125, 0, 6, 200); g.fillRect(125, 256, 6, 200) }
+  lines(x, 'rgba(244,236,214,.92)', 'rgba(246,220,140,.95)'); lines(r, '#8c8c8c', '#8c8c8c'); lines(h, 'rgba(170,170,170,.9)', 'rgba(170,170,170,.9)') // paint: smoother, a hair proud of the asphalt
+  // normal map from the height canvas (wrapping, so it tiles)
+  const hd = h.getImageData(0, 0, W, H).data, nd = new Uint8Array(W * H * 4), at = (i: number, j: number) => hd[(((j + H) % H) * W + ((i + W) % W)) * 4] / 255
+  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+    const dx = (at(i + 1, j) - at(i - 1, j)) * 3, dy = (at(i, j + 1) - at(i, j - 1)) * 3, l = Math.hypot(dx, dy, 1), o = (j * W + i) * 4
+    nd[o] = (-dx / l * 0.5 + 0.5) * 255; nd[o + 1] = (dy / l * 0.5 + 0.5) * 255; nd[o + 2] = (1 / l * 0.5 + 0.5) * 255; nd[o + 3] = 255 // canvas rows run down, texture v up: flip y
+  }
+  const wrap = <T extends THREE.Texture>(t: T) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = aniso; t.needsUpdate = true; return t }
+  const map = wrap(new THREE.CanvasTexture(c)); map.colorSpace = THREE.SRGBColorSpace
+  const normal = wrap(new THREE.DataTexture(nd, W, H, THREE.RGBAFormat)); normal.flipY = true; normal.generateMipmaps = true; normal.minFilter = THREE.LinearMipmapLinearFilter; normal.magFilter = THREE.LinearFilter
+  return { map, rough: wrap(new THREE.CanvasTexture(rc)), normal }
 }
 
 /** the road ribbon: follows the ground across and along, so it hugs hills and verges */
-function roadMesh(poly: [number, number][], tex: THREE.Texture, skip: (x: number, z: number) => boolean) {
+function roadMesh(poly: [number, number][], mat: THREE.Material, skip: (x: number, z: number) => boolean) {
   const half = ROAD_W + 0.6, cols = 9, pos: number[] = [], uv: number[] = [], idx: number[] = []
   // resample to about 2 m
   const pts: [number, number][] = []
@@ -52,7 +96,7 @@ function roadMesh(poly: [number, number][], tex: THREE.Texture, skip: (x: number
   }
   const g = new THREE.BufferGeometry()
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals()
-  const m = new THREE.Mesh(g, lam({ map: tex, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }))
+  const m = new THREE.Mesh(g, mat)
   m.receiveShadow = true; return m
 }
 
@@ -183,10 +227,12 @@ function picnicSpot(s: Scenic) {
   return g
 }
 
-export function buildWorldProps(mobile: boolean): WorldProps {
-  const group = new THREE.Group(), tex = roadTexture()
+export function buildWorldProps(mobile: boolean, aniso = 4): WorldProps {
+  const group = new THREE.Group(), tex = roadTextures(aniso)
+  const road = new THREE.MeshStandardMaterial({ map: tex.map, roughnessMap: tex.rough, normalMap: tex.normal, normalScale: new THREE.Vector2(0.7, 0.7), roughness: 1, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
+  weather(road, 0.25, mobile) // a little mottling, and dark and glossy in the rain
   const onBridge = (x: number, z: number) => BRIDGES.some((b) => { const dx = x - b.ax, dz = z - b.az, t = (dx * (b.bx - b.ax) + dz * (b.bz - b.az)) / (b.len * b.len); return t > -0.001 && t < 1.001 && Math.abs(-dx * (b.bz - b.az) / b.len + dz * (b.bx - b.ax) / b.len) < b.w })
-  for (const r of ROADS) group.add(roadMesh(r, tex, (x, z) => onBridge(x, z)))
+  for (const r of ROADS) group.add(roadMesh(r, road, (x, z) => onBridge(x, z)))
   void WALKS
   for (const b of BRIDGES) { const m = bridgeMesh(b); m.userData.bridge = b; group.add(m) } // Nightfall hides the pool's bridge while it is broken
   for (const s of SCENIC) group.add(s.kind === 'lookout' ? lookout(s) : picnicSpot(s))

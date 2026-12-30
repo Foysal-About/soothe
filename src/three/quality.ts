@@ -1,14 +1,25 @@
 // Graphics quality: the fixed tiers of the Settings panel and the Auto governor that walks a finer ladder by frame rate.
 
-/** a quality step: pixel ratio cap, sun shadow map size (0 = off; contact shadows then take over) and reach, grass distance */
-export type Tier = { pr: number; sm: number; ext: number; gf: number }
+/**
+ * a quality step: pixel ratio cap, sun shadow map size (0 = off; contact shadows then take over) and reach, grass distance,
+ * and `fx`, the extra effects: 0 none, 1 water reflections at low resolution every other frame plus sunbeams, 2 reflections
+ * at half resolution every frame and softer shadow edges, 3 sharper reflections still (see FX)
+ */
+export type Tier = { pr: number; sm: number; ext: number; gf: number; fx: number }
 export const TIERS: Record<'low' | 'medium' | 'high' | 'ultra', Tier> = {
-  low: { pr: 1, sm: 0, ext: 22, gf: 0.7 }, medium: { pr: 1.25, sm: 1024, ext: 24, gf: 0.85 }, high: { pr: 2, sm: 2048, ext: 30, gf: 1 }, ultra: { pr: 2.5, sm: 4096, ext: 42, gf: 1.35 },
+  low: { pr: 1, sm: 0, ext: 22, gf: 0.7, fx: 0 }, medium: { pr: 1.25, sm: 1024, ext: 24, gf: 0.85, fx: 1 }, high: { pr: 2, sm: 2048, ext: 30, gf: 1, fx: 2 }, ultra: { pr: 2.5, sm: 4096, ext: 42, gf: 1.35, fx: 3 },
 }
 /** Auto's steps, best first, each a little cheaper; desktops start at 0, phones at 2, low-end phones at 3 */
 export const LADDER: Tier[] = [
-  { pr: 2, sm: 2048, ext: 30, gf: 1 }, { pr: 1.5, sm: 2048, ext: 30, gf: 1 }, { pr: 1.5, sm: 1024, ext: 22, gf: 1 }, { pr: 1.25, sm: 1024, ext: 22, gf: 0.85 },
-  { pr: 1, sm: 1024, ext: 20, gf: 0.8 }, { pr: 1, sm: 0, ext: 20, gf: 0.7 }, { pr: 0.8, sm: 0, ext: 20, gf: 0.6 },
+  { pr: 2, sm: 2048, ext: 30, gf: 1, fx: 2 }, { pr: 1.5, sm: 2048, ext: 30, gf: 1, fx: 2 }, { pr: 1.5, sm: 1024, ext: 22, gf: 1, fx: 1 }, { pr: 1.25, sm: 1024, ext: 22, gf: 0.85, fx: 0 },
+  { pr: 1, sm: 1024, ext: 20, gf: 0.8, fx: 0 }, { pr: 1, sm: 0, ext: 20, gf: 0.7, fx: 0 }, { pr: 0.8, sm: 0, ext: 20, gf: 0.6, fx: 0 },
+]
+/** what each `fx` level costs: reflection resolution (fraction of the canvas) and every how many frames it is redrawn, sunbeam count, shadow softness (texels) */
+export const FX = [
+  { refl: 0, every: 1, beams: 0, soft: 1 },
+  { refl: 0.3, every: 2, beams: 14, soft: 1.2 },
+  { refl: 0.5, every: 1, beams: 36, soft: 2 },
+  { refl: 0.62, every: 1, beams: 48, soft: 2.4 },
 ]
 
 /**

@@ -480,7 +480,9 @@ export function buildTerrain(seg: number) {
   for (let i = 0; i < pos.count; i++) pos.setXYZ(i, gridX(pos.getX(i)), 0, gridX(pos.getZ(i)))
   const col = new Float32Array(pos.count * 3)
   const grassA = C('#5fae48'), grassB = C('#9bd05a'), grassD = C('#357a3d'), sand = C('#d9c796'), rock = C('#8e9a7e'), peak = C('#c9ccd8'), path = C('#cdb88a'), mud = C('#7a6a4a'), wood = C('#2e6b3a'), bloom = C('#8fcf62')
-  const tmp = new THREE.Color(), jungle = C('#1f5a30'), dirt = C('#9c5b3b')
+  const tmp = new THREE.Color(), jungle = C('#1f5a30'), dirt = C('#9c5b3b'), verge = C('#a89a78')
+  // per-vertex surface weights for the ground material (pbr.ts): x soil, y rock, z wet, w openness (filled in below)
+  const surf = new Float32Array(pos.count * 4)
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), z = pos.getZ(i), y = landHeight(x, z)
     pos.setY(i, y)
@@ -491,17 +493,29 @@ export function buildTerrain(seg: number) {
     if (fk > 0) tmp.lerp(wood, fk * 0.55)
     if (ff > 0) tmp.lerp(bloom, ff * 0.6)
     const wd = waterLevel(x, z)
-    if (wd > -1e5) { tmp.lerp(sand, 0.85 * (1 - smoothstep(wd + 0.04, wd + 0.3, y))); if (y < wd) tmp.lerp(mud, 0.8) }
-    const pd = Math.min(pathDist(x, z), walkDist(x, z))
-    tmp.lerp(path, (1 - smoothstep(0.9, 2.1, pd)) * 0.9)
+    let soil = 0, wet = 0
+    if (wd > -1e5) { const shore = 1 - smoothstep(wd + 0.04, wd + 0.3, y); tmp.lerp(sand, 0.85 * shore); if (y < wd) tmp.lerp(mud, 0.8); soil = Math.max(soil, shore * 0.5); wet = 1 - smoothstep(wd + 0.02, wd + 0.5, y) }
+    const pd = Math.min(pathDist(x, z), walkDist(x, z)), pk = 1 - smoothstep(0.9, 2.1, pd)
+    tmp.lerp(path, pk * 0.9); soil = Math.max(soil, pk)
+    { const rd = roadDist(x, z) - ROAD_W; if (rd < 3.2) { const vk = (1 - smoothstep(0.4, 3.2, rd)) * 0.55; tmp.lerp(verge, vk); soil = Math.max(soil, vk) } } // a worn gravel verge, so the road ribbon sits into the land
     const hk = jungleK(x, z)
-    if (hk > 0) { tmp.lerp(jungle, hk * 0.62); tmp.lerp(dirt, (1 - smoothstep(0.8, 2.3, pd)) * Math.min(1, hk * 3)) } // deep jungle floor, a red-brown trail
+    if (hk > 0) { tmp.lerp(jungle, hk * 0.62); const tk = (1 - smoothstep(0.8, 2.3, pd)) * Math.min(1, hk * 3); tmp.lerp(dirt, tk); soil = Math.max(soil, tk) } // deep jungle floor, a red-brown trail
     const mt = smoothstep(30, 62, y) + smoothstep(0.7, 1.3, sl)
     tmp.lerp(rock, Math.min(0.85, mt * 0.7)).lerp(peak, smoothstep(70, 110, y))
     if (x * x + z * z > 270 * 270) outerTint(tmp, x, z, y, sl, wd)
     col[i * 3] = tmp.r; col[i * 3 + 1] = tmp.g; col[i * 3 + 2] = tmp.b
+    surf[i * 4] = soil; surf[i * 4 + 1] = Math.min(1, mt * 0.8) * (1 - smoothstep(70, 110, y)); surf[i * 4 + 2] = wet; surf[i * 4 + 3] = 1
+  }
+  { // openness: hollows and ditches (the ground higher all round) see less sky
+    const n = seg + 1
+    for (let j = 1; j < n - 1; j++) for (let i = 1; i < n - 1; i++) {
+      const k = j * n + i, h = pos.getY(k), s = (Math.abs(pos.getX(k + 1) - pos.getX(k - 1)) + Math.abs(pos.getZ(k + n) - pos.getZ(k - n))) / 4
+      const curv = ((pos.getY(k - 1) + pos.getY(k + 1) + pos.getY(k - n) + pos.getY(k + n)) / 4 - h) / Math.max(0.5, s)
+      surf[k * 4 + 3] = 1 - Math.min(0.6, Math.max(0, curv * 1.3))
+    }
   }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3))
+  g.setAttribute('aSurf', new THREE.BufferAttribute(surf, 4))
   g.computeVertexNormals()
   return g
 }

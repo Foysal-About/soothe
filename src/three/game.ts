@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { FOG_FX } from './fog' // first: it rewrites three's fog chunk before any material is built
 import { Avatar } from './avatar'
 import { makeRig } from './skinned'
 import { charCard, makeCharacter, type CharId } from '../character/proc/registry'
@@ -10,11 +11,14 @@ import type { Multiplayer, RemotePlayer } from './multiplayer'
 import { Controller, JOG, SPRINT, type Events } from './controller'
 import { POSTURES } from '../character/pose'
 import { HORIZON, SUN_DIR, ZENITH, buildSky } from './sky'
-import { LAKES, POND, ROADS, WORLD, edgeR, buildTerrain, height, jungleK, waterDepth, waterLevel } from './terrain'
+import { LAKES, POND, RIVER, RIVER_W, ROADS, WORLD, edgeR, buildTerrain, height, jungleK, pondLevel, waterDepth, waterLevel } from './terrain'
 import { Ghost, type Body, type GhostCtx } from './ghost'
 import { nearSite } from './horror/sites'
 import { Horror } from './horror/horror'
-import { buildVegetation, seasonize, windU, type Quality, type Solid } from './vegetation'
+import { LAYER_DETAIL, buildVegetation, seasonize, windU, type Quality, type Solid } from './vegetation'
+import { PBR, bakeGround, groundMaterial, initPbr, weather, weatherAll } from './pbr'
+import { PlanarReflection } from './reflection'
+import { Shafts } from './shafts'
 import { buildWater } from './water'
 import { Swing } from './swing'
 import { Boat, type Ride } from './boat'
@@ -56,7 +60,7 @@ import { PhotoDof } from './dof'
 import { Hunt, SOUVENIRS } from './hunt'
 import { CAVES, Caves, arrival, type CaveSite } from './caves'
 import { OuterWorld } from './outerworld'
-import { Governor, LADDER, TIERS, type Tier } from './quality'
+import { FX, Governor, LADDER, TIERS, type Tier } from './quality'
 import { Crowd, type Tip } from './npc/crowd'
 import { phaseOf } from './npc/plan'
 import { GROTTO } from './caves'
@@ -187,6 +191,12 @@ export class Game {
   mySlot = 0 // bf 0, gf 1: which end of the plank is theirs
   private sun = new THREE.DirectionalLight('#ffe1b0', 2.3)
   private water; private sky; private veg; private ambient
+  /** the water's mirror (reflection.ts): the plane it was drawn for, how strongly it shows (eased), a frame counter for the cheaper steps */
+  private refl = new PlanarReflection(); private reflK = 0; private reflY = -1e9; private reflN = 0
+  /** sunbeams through the woods (shafts.ts) */
+  private shafts!: Shafts
+  /** the current quality step's extra effects (quality.ts FX) */
+  private fx = FX[2]
   private raf = 0; private last = performance.now(); private disposed = false
   private ray = new THREE.Raycaster(); private tmp = new THREE.Vector3(); private ndc = new THREE.Vector2()
   private people: THREE.Vector3[] = []
@@ -209,22 +219,26 @@ export class Game {
     this.renderer.shadowMap.type = THREE.PCFShadowMap
     this.renderer.toneMapping = THREE.NeutralToneMapping
     this.renderer.toneMappingExposure = 1.0
+    this.camera.layers.enable(LAYER_DETAIL) // grass: the main view draws it, the water's mirror skips it
+    const aniso = Math.min(8, this.renderer.capabilities.getMaxAnisotropy())
+    initPbr(mobile, aniso) // the procedural detail maps every ground, road and stone material reads (pbr.ts)
 
-    const q: Quality = weak ? { grass: 0.4, trees: 0.45, flowers: 0.45, grassFar: 40 } : mobile ? { grass: 0.55, trees: 0.6, flowers: 0.6, grassFar: 48 } : { grass: 1, trees: 1, flowers: 1, grassFar: 72 }
+    const q: Quality = weak ? { grass: 0.4, trees: 0.45, flowers: 0.45, grassFar: 40 } : mobile ? { grass: 0.55, trees: 0.6, flowers: 0.6, grassFar: 48 } : { grass: 1, trees: 1, flowers: 1, grassFar: 72, lodFade: true }
     this.quality = q; this.grassFar0 = q.grassFar
     this.scene.fog = new THREE.FogExp2(new THREE.Color('#d6e6ee'), FOG)
     this.scene.background = HORIZON
 
     this.sky = buildSky(); this.scene.add(this.sky.group)
-    const terrain = new THREE.Mesh(buildTerrain(mobile ? 240 : 340), new THREE.MeshLambertMaterial({ vertexColors: true }))
-    ;(terrain.material as THREE.Material).onBeforeCompile = (sh) => seasonize(sh, true) // the meadow floor turns gold in autumn and white in winter
+    // the ground: detail, normals, wet shores, occlusion (pbr.ts); the meadow floor still turns gold in autumn and white in winter
+    const terrain = new THREE.Mesh(buildTerrain(mobile ? 240 : 340), groundMaterial(mobile, (sh) => seasonize(sh, true)))
     this.terrainGeo = terrain.geometry
-    terrain.receiveShadow = true; this.scene.add(terrain, buildAtlas()) // the meadow's ground, and the mountains and passes round it to the other places (atlas.ts)
+    terrain.receiveShadow = true; this.scene.add(terrain, buildAtlas(mobile)) // the meadow's ground, and the mountains and passes round it to the other places (atlas.ts)
     this.veg = buildVegetation(q); this.scene.add(this.veg.group)
+    this.shafts = new Shafts(this.veg.canopies, height, 48); this.scene.add(this.shafts.mesh)
     // the real plant models arrive a moment later and replace the low-poly stand-ins near the player
     loadNature().then((A) => { if (!this.disposed) this.veg.nature = buildNature(this.veg, A, q, mobile) }).catch((e) => console.warn('nature models failed to load', e))
     this.water = buildWater(SUN_DIR, HORIZON, ZENITH, FOG); this.scene.add(this.water.group)
-    { const wp = buildWorldProps(mobile).group; this.homeExtra.push(wp); this.scene.add(wp, this.car.group, this.car.effects, this.bike.group) }
+    const wp = buildWorldProps(mobile, aniso).group; this.homeExtra.push(wp); this.scene.add(wp, this.car.group, this.car.effects, this.bike.group)
     this.bike.onBump = (s) => sound.thump(s * 0.6, { x: this.bike.x, y: height(this.bike.x, this.bike.z) + 0.5, z: this.bike.z })
     this.car.setEnvironment(carEnvironment(this.renderer, SUN_DIR))
     this.car.onSplash = (x, z, s) => this.water.splash(x, z, s)
@@ -271,6 +285,12 @@ export class Game {
     const tulips = buildTulipPatches(q, this.veg.solids); this.scene.add(tulips.group); this.homeExtra.push(tulips.group); this.veg.flowerSpots.push(...tulips.spots) // and the wild tulips
     this.cam.col.walls = [...garden.solids, ...this.cottage.solids, ...this.boutique.solids]; this.ctl.solids = [...this.veg.solids, ...this.village.solids, ...this.boutique.solids, ...this.hollow.solids, this.swing.solid, ...garden.solids, ...this.benches.flatMap((b) => b.solids), ...this.cottage.solids, ...this.caves.solids]; this.paapie.solids = this.clover.solids = this.ctl.solids; this.paapie.onHeart = this.clover.onHeart = (p) => this.ambient.spawnHeart(p); this.ctl.swing = this.swing; this.ctl.boat = this.boat; this.ctl.car = this.car; this.car.solids = this.ctl.solids; this.parkCar(); this.ctl.bike = this.bike; this.bike.solids = this.ctl.solids; this.parkBike(); this.ctl.bigTrees = this.veg.bigTrees
     this.dairy = new Dairy({ scene: this.scene, solids: this.ctl.solids, trunks: this.cam.col.trunks, ctl: this.ctl, heart: (p) => this.spawnHeart(p) }); farmHub.onSay = (t) => this.ctl.ev.message?.(t)
+    { // surfaces: the ground's occlusion and canopy-shadow map (now that every collider is placed), weathered timber, plaster and stone
+      bakeGround(this.ctl.solids, this.veg.canopies, height, mobile)
+      weatherAll(wp, 0.45, mobile); weatherAll(this.cottage.group, 0.4, mobile); weatherAll(this.village.group, 0.55, mobile); weatherAll(this.boutique.group, 0.35, mobile)
+      for (const b of this.benches) weatherAll(b.group, 0.4, mobile)
+      weatherAll(this.caves.group, 0.9, mobile, true); for (const m of this.veg.rockMats) weather(m, 1, mobile, true)
+    }
     this.ctl.ev = { ...ev, step: (_side, power, wet) => { if (this.avatar.footfall === undefined) { this.audio.myStep(stepPower(this.ctl.speed)); if (wet) this.water.splash(this.ctl.pos.x, this.ctl.pos.z, 0.25 + power * 0.3) } }, splash: (x, z) => { this.water.splash(x, z, 1.8); this.audio?.splash(x, z, 0.8); setTimeout(() => this.water.ripple(x, z, 1.2), 160) }, ripple: (x, z, s) => { this.water.ripple(x, z, s); ev.ripple?.(x, z, s) }, heart: (p) => { this.spawnHeart(p); ev.heart?.(p) } }
 
     this.scene.add(this.acts.group, this.wild.group, this.village.group, this.boutique.group, this.events.group, this.caves.group, this.hunt.group); this.homeExtra.push(this.caves.group, this.hunt.group);
@@ -357,6 +377,9 @@ export class Game {
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, T.pr))
     this.sun.castShadow = T.sm > 0
     if (T.sm && this.sun.shadow.mapSize.x !== T.sm) { this.sun.shadow.mapSize.set(T.sm, T.sm); this.sun.shadow.map?.dispose(); this.sun.shadow.map = null }
+    this.fx = FX[T.fx] ?? FX[0]; this.shafts.limit = this.fx.beams
+    // softer penumbrae on the better steps; the normal offset follows the texel size, so no acne on coarse maps and no floating shadows on fine ones
+    this.sun.shadow.radius = this.fx.soft; if (T.sm) this.sun.shadow.normalBias = Math.max(0.02, (2 * T.ext / T.sm) * 1.6)
     const sc = this.sun.shadow.camera as THREE.OrthographicCamera; sc.left = -T.ext; sc.right = T.ext; sc.top = T.ext; sc.bottom = -T.ext; sc.updateProjectionMatrix()
     this.quality.grassFar = this.grassFar0 * T.gf
     { // fewer people drawn, nearer, on a cheaper step (the rest go on living, unseen)
@@ -822,6 +845,7 @@ export class Game {
     this.raf = requestAnimationFrame(this.loop)
     const dt = Math.max(1e-4, Math.min(0.05, (now - this.last) / 1000)); this.last = now
     try { this.step(dt, now / 1000) } catch (e) { this.fault('step', e) }
+    try { this.reflect(dt) } catch (e) { this.fault('reflect', e) }
     try { this.renderer.render(this.scene, this.camera) } catch (e) { this.fault('render', e) }
     if (this.qual === 'auto') { const to = this.gov.frame(now, !document.hidden && !this.cineOn); if (to !== null) this.applyTier(LADDER[to]) }
   }
@@ -992,6 +1016,13 @@ export class Game {
       this.ambient.setSubmerged(c.y < wl - 0.05)
       if (c.y < wl - 0.05) { const L = LAKES.find((q) => (c.x - q.x) ** 2 + (c.z - q.z) ** 2 < (q.r * 1.6) ** 2); f.color.set(L?.sea ? '#3fb3b4' : '#2f6f78'); f.density = L?.sea ? 0.045 : 0.09; this.scene.background = f.color }
       else if (this.scene.background !== HORIZON) this.scene.background = HORIZON
+      // the air and the ground for the shaders: fog glow and height (neither under water, no height fog in a destination), sun strength, rain
+      const sub = c.y < wl - 0.05, a = this.atmo
+      FOG_FX.sun.x = SUN_DIR.x; FOG_FX.sun.y = SUN_DIR.y; FOG_FX.sun.z = SUN_DIR.z
+      FOG_FX.scatter.x = sub ? 0 : a.scatter.r; FOG_FX.scatter.y = sub ? 0 : a.scatter.g; FOG_FX.scatter.z = sub ? 0 : a.scatter.b
+      FOG_FX.height.x = a.fogHeight.x; FOG_FX.height.y = a.fogHeight.y; FOG_FX.height.z = sub || away ? 0 : a.fogHeight.z
+      PBR.uSunK.value = a.sunK; PBR.uWet.value = a.wet
+      this.shafts.update(c, t, away || sub || this.cam.indoor || this.caves.k > 0.3 ? 0 : a.beams, a.beamColor)
     }
     this.seasons(dt, away)
     { const st = getSettings(); this.events.update(dt, t, { cam: this.camera.position, me: this.ctl.pos, away, flying: this.ctl.flying, sky: st.sky, weather: this.travel.weather ?? this.outer.weather ?? st.weather }) }
@@ -1030,6 +1061,35 @@ export class Game {
     c.copy(x).multiplyScalar(px).addScaledVector(y, py).addScaledVector(z, pz)
     this.sun.target.position.copy(c); this.sun.position.copy(c).addScaledVector(SUN_DIR, 70)
     this.sun.target.updateMatrixWorld()
+    PBR.uShadowBox.value.set(c.x, c.z, ext, this.sun.castShadow ? 1 : 0) // the ground and grass fade their baked shadows out where these real ones are
+  }
+
+  private frustum = new THREE.Frustum(); private pv = new THREE.Matrix4(); private sph = new THREE.Sphere()
+  /**
+   * The water's mirror: picks the nearest pond, lake or river reach in view, draws the reflection for its level (every frame
+   * or every other, at the quality step's resolution) and hands it to the water. Switching to water at another level fades
+   * the old reflection out first; with none near, nothing is drawn at all.
+   */
+  private reflect(dt: number) {
+    const f = this.fx, cam = this.camera.position
+    let want: number | null = null
+    if (f.refl > 0 && !this.travel.away && !this.cam.indoor && this.water.group.visible) {
+      this.camera.updateMatrixWorld(); this.pv.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse); this.frustum.setFromProjectionMatrix(this.pv)
+      let best = 200
+      const test = (x: number, y: number, z: number, r: number) => {
+        const d = Math.hypot(x - cam.x, y - cam.y, z - cam.z) - r
+        if (d < best && cam.y > y + 0.05 && this.frustum.intersectsSphere(this.sph.set(this.tmp.set(x, y, z), r))) { best = d; want = y }
+      }
+      test(POND.x, pondLevel, POND.z, POND.r * 1.5)
+      for (const L of LAKES) test(L.x, L.level, L.z, L.r * 2.4)
+      for (let i = 0; i < RIVER.length; i += 3) { const [x, z] = RIVER[i], w = waterLevel(x, z); if (w > -1e5) test(x, w, z, RIVER_W * 4) }
+    }
+    const w = want as number | null, same = w !== null && Math.abs(w - this.reflY) < 0.2
+    this.reflK += ((same ? 1 : 0) - this.reflK) * Math.min(1, dt * 5)
+    if (w !== null && !same && this.reflK < 0.03) { this.reflY = w; this.reflN = 0 } // faded out: take up the new plane
+    if (this.reflK < 0.01) { this.water.reflect(null, this.refl.matrix, 0, 0); return }
+    if (this.reflN++ % f.every === 0) this.refl.render(this.renderer, this.scene, this.camera, this.reflY, f.refl, [this.water.group, this.shafts.mesh])
+    this.water.reflect(this.refl.rt.texture, this.refl.matrix, this.reflY, this.reflK)
   }
   /** soft dark discs under you, your partner and Paapie: they ground the bodies, most of all when sun shadows are off */
   private blobs: THREE.Mesh[] = []
@@ -1084,7 +1144,7 @@ export class Game {
     this.disposed = true; cancelAnimationFrame(this.raf); this.audio?.dispose()
     this.ro.disconnect(); this.input.dispose(); document.removeEventListener('visibilitychange', this.vis); clearTimeout(this.lostT)
     this.canvas.removeEventListener('webglcontextlost', this.ctxLost); this.canvas.removeEventListener('webglcontextrestored', this.ctxBack)
-    this.unsub(); this.picnic.dispose(); this.veil.remove(); this.crowd.dispose()
+    this.unsub(); this.picnic.dispose(); this.veil.remove(); this.crowd.dispose(); this.refl.dispose()
     this.mp?.dispose(); this.mp = null
     // shortcut: scene geometry and textures are left to the GC, not disposed; fine while the App mounts one Game for the page's life
     this.renderer.dispose()

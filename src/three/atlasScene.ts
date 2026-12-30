@@ -5,6 +5,7 @@ import { HOME, PLACES, TILE, passes } from './atlas'
 import { height, landHeight } from './terrain'
 import { fbm } from './noise'
 import { box, cyl, merged, sign } from './realms/kit'
+import { groundMaterial } from './pbr'
 
 const CELL = 50, REACH = 2200
 /** strictly inside the meadow's or a place's tile: their own ground is drawn there */
@@ -12,7 +13,7 @@ const inside = (x: number, z: number) => (Math.abs(x) < HOME && Math.abs(z) < HO
 
 /** The mountains outside the tiles. Tile edges fall on the 50 m grid; the ring of cells just inside a tile is kept with its
  *  inner corners sunk 80 m, so it tucks under the tile's ground and covers any hairline gap where the two meshes meet. */
-function mountains(): THREE.Mesh {
+function mountains(lite: boolean): THREE.Mesh {
   const n = (2 * REACH) / CELL, row = n + 1, pos = new Float32Array(row * row * 3), col = new Float32Array(row * row * 3), idx: number[] = []
   const rock = new THREE.Color('#857d6f'), moss = new THREE.Color('#5d7448'), snow = new THREE.Color('#eef1f4'), c = new THREE.Color()
   const sunk = new Uint8Array(row * row)
@@ -30,7 +31,10 @@ function mountains(): THREE.Mesh {
   }
   const g = new THREE.BufferGeometry()
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.setIndex(idx); g.computeVertexNormals()
-  const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })); m.receiveShadow = true
+  const surf = new Float32Array((pos.length / 3) * 4); for (let i = 0; i < surf.length; i += 4) { surf[i + 1] = 0.25; surf[i + 3] = 1 } // mostly stone; slopes add rock in the shader
+  g.setAttribute('aSurf', new THREE.BufferAttribute(surf, 4))
+  const mat = groundMaterial(lite); mat.side = THREE.DoubleSide
+  const m = new THREE.Mesh(g, mat); m.receiveShadow = true
   return m
 }
 
@@ -66,9 +70,9 @@ function signpost(x: number, z: number, yaw: number, text: string): THREE.Group 
   return g
 }
 
-export function buildAtlas(): THREE.Group {
+export function buildAtlas(lite = false): THREE.Group {
   const g = new THREE.Group()
-  g.add(mountains(), trails())
+  g.add(mountains(lite), trails())
   for (const p of passes()) {
     const nx = -p.dz, nz = p.dx, out = Math.atan2(-p.dx, -p.dz) // facing back toward the meadow
     g.add(signpost(p.mouthA[0] + nx * 5.2, p.mouthA[1] + nz * 5.2, out, p.name))

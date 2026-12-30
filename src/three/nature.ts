@@ -3,7 +3,8 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { rng, fbm } from './noise'
 import { CORE, deckAt, height, pathDist, roadDist, slope, waterLevel } from './terrain'
 import { inKeepClear } from './landmarks'
-import { windify, type Quality, type Solid, type Spot, type Vegetation } from './vegetation'
+import { weather } from './pbr'
+import { NEAR_RING, lodBand, lodSwap, windify, type Quality, type Solid, type Spot, type Vegetation } from './vegetation'
 
 // Real 3D plant models (Quaternius Stylized Nature MegaKit, CC0) placed at the same spots as the low-poly stand-ins.
 // Near the player the models are drawn (instanced, wind in the vertex shader); far away the cheap stand-ins remain.
@@ -44,33 +45,40 @@ export function loadNature(): Promise<NatureAssets> {
   return cache
 }
 
-interface Layer { spots: Spot[]; variant: number[]; meshes: THREE.InstancedMesh[][]; near: number; groups: Variant[]; scale: number; hide: boolean }
+interface Layer { spots: Spot[]; variant: number[]; meshes: THREE.InstancedMesh[][]; leaf: boolean[][]; tint: THREE.Color[]; near: number; hideR: number; groups: Variant[]; scale: number; hide: boolean }
 
 /** Build the near-ring model layers and hand back an update() the vegetation calls every frame. */
 export function buildNature(veg: Vegetation, A: NatureAssets, q: Quality, mobile: boolean): { update(p: THREE.Vector3): void } {
   const R = rng(777), group = new THREE.Group(); veg.group.add(group)
-  const NEAR = mobile ? 30 : 46
+  const NEAR = mobile ? 30 : NEAR_RING, fade = !!q.lodFade
+  const white = new THREE.Color(1, 1, 1)
   const pick = (names: string[]) => names.map((n) => A[n]).filter(Boolean)
   const layers: Layer[] = []
-  const mk = (spots: Spot[], variants: Variant[], near: number, windAmp: [number, number], topH: number, shadow: boolean, hide: boolean, scale = 1, vsel?: (s: Spot, i: number) => number) => {
+  const mk = (spots: Spot[], variants: Variant[], near: number, windAmp: [number, number], topH: number, shadow: boolean, hide: boolean, scale = 1, vsel?: (s: Spot, i: number) => number, rock = false) => {
     if (!spots.length || !variants.length) return
     const variant = spots.map((s, i) => (vsel ? vsel(s, i) : Math.floor(R() * variants.length)) % variants.length)
+    // desktop: the models dissolve out across a band and their stand-ins dissolve in (the CPU swap stays outside it: lodSwap)
+    const band = fade ? lodBand(-1, near, hide) : undefined
     const meshes = variants.map((v, vi) => {
       const cap = variant.filter((x) => x === vi).length
       return v.parts.map((p) => {
-        const mat = p.material.clone(); windify(mat, p.leaf ? windAmp[0] : windAmp[1], topH)
+        const mat = p.material.clone(); windify(mat, p.leaf ? windAmp[0] : windAmp[1], topH, band); if (band) mat.userData.lodOn.value = 1; if (rock) weather(mat, 1, mobile, true)
         const m = new THREE.InstancedMesh(p.geometry, mat, Math.max(1, cap)); m.count = 0; m.frustumCulled = false; m.castShadow = shadow; m.receiveShadow = true
+        if (p.leaf) m.setColorAt(0, white) // per-plant leaf tints, filled in as plants enter the ring
         group.add(m); return m
       })
     })
-    layers.push({ spots, variant, meshes, near, groups: variants, scale, hide })
+    if (band && hide) for (const pr of spots[0].proxies) { const u = (pr.mesh.material as THREE.Material).userData.lodOn as THREE.IUniform<number> | undefined; if (u) u.value = 1 } // the stand-ins may start fading now
+    // no two plants quite the same green: a little lighter or darker, warmer or cooler
+    const tint = spots.map(() => { const v = 0.86 + R() * 0.24, h = (R() - 0.5) * 0.12; return new THREE.Color(v * (1 + h), v, v * (1 - h * 1.4)) })
+    layers.push({ spots, variant, meshes, leaf: variants.map((v) => v.parts.map((p) => p.leaf)), tint, near: band ? lodSwap(near, hide).modelR : near, hideR: band && hide ? lodSwap(near, hide).hideR : near, groups: variants, scale, hide })
   }
   const kindSpots = (k: number) => veg.treeSpots.filter((s) => s.kind === k)
   mk(kindSpots(0), pick(['CommonTree_1', 'CommonTree_2', 'CommonTree_3', 'CommonTree_4']), NEAR, [0.35, 0.05], 7, true, true)
   mk(kindSpots(1), pick(['Pine_1', 'Pine_2', 'Pine_3']), NEAR, [0.18, 0.03], 8, true, true)
   mk(kindSpots(2), pick(['TwistedTree_1', 'TwistedTree_2']), NEAR, [0.3, 0.05], 6, true, true, 0.9)
   mk(veg.bushSpots, pick(['Bush_Common', 'Bush_Common_Flowers']), NEAR * 0.75, [0.12, 0.02], 1.1, false, true)
-  mk(veg.rockSpots, pick(['Rock_Medium_1', 'Rock_Medium_2', 'Rock_Medium_3']), NEAR * 0.8, [0, 0], 1, true, true)
+  mk(veg.rockSpots, pick(['Rock_Medium_1', 'Rock_Medium_2', 'Rock_Medium_3']), NEAR * 0.8, [0, 0], 1, true, true, 1, undefined, true)
 
   // ground cover that has no stand-in: ferns, mushrooms and flower tufts, scattered where trees and meadow meet
   const solids: Solid[] = veg.solids
@@ -96,21 +104,21 @@ export function buildNature(veg: Vegetation, A: NatureAssets, q: Quality, mobile
       if (p.distanceToSquared(last) < 4) return
       last.copy(p)
       for (const L of layers) {
-        const counts = L.meshes.map(() => 0), n2 = L.near * L.near
+        const counts = L.meshes.map(() => 0), n2 = L.near * L.near, h2 = L.hideR * L.hideR
         L.spots.forEach((s, i) => {
-          const near = (s.x - p.x) ** 2 + (s.z - p.z) ** 2 < n2
+          const d2 = (s.x - p.x) ** 2 + (s.z - p.z) ** 2, near = d2 < n2, hidden = d2 < h2
           if (L.hide) for (const pr of s.proxies) {
-            if (near && !pr.hidden) { pr.mesh.setMatrixAt(pr.i, zero); pr.mesh.instanceMatrix.needsUpdate = true; pr.hidden = true }
-            else if (!near && pr.hidden) { pr.mesh.setMatrixAt(pr.i, pr.m); pr.mesh.instanceMatrix.needsUpdate = true; pr.hidden = false }
+            if (hidden && !pr.hidden) { pr.mesh.setMatrixAt(pr.i, zero); pr.mesh.instanceMatrix.needsUpdate = true; pr.hidden = true }
+            else if (!hidden && pr.hidden) { pr.mesh.setMatrixAt(pr.i, pr.m); pr.mesh.instanceMatrix.needsUpdate = true; pr.hidden = false }
           }
           if (!near) return
           const vi = L.variant[i], v = L.groups[vi], k = v.norm * s.sc * L.scale
           q4.setFromAxisAngle(up, s.rot); p3.set(s.x, s.y - 0.05, s.z); s3.set(k, k, k)
           m.compose(p3, q4, s3)
           const c = counts[vi]++
-          for (const mesh of L.meshes[vi]) mesh.setMatrixAt(c, m)
+          L.meshes[vi].forEach((mesh, pi) => { mesh.setMatrixAt(c, m); if (L.leaf[vi][pi]) mesh.setColorAt(c, L.tint[i]) })
         })
-        L.meshes.forEach((ms, vi) => ms.forEach((mesh) => { mesh.count = counts[vi]; mesh.instanceMatrix.needsUpdate = true }))
+        L.meshes.forEach((ms, vi) => ms.forEach((mesh) => { mesh.count = counts[vi]; mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true }))
       }
     },
   }

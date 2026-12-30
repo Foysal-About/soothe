@@ -4,7 +4,11 @@ import { rng } from './noise'
 import { LAKES, POND, RIVER, RIVER_W, height, pondLevel, waterDepth, waterLevel } from './terrain'
 
 const N_RIPPLES = 8
-export interface Water { group: THREE.Group; ripple(x: number, z: number, strength?: number): void; /** a ripple plus a burst of droplets */ splash(x: number, z: number, strength?: number): void; update(t: number, dt?: number): void; sky(sun: THREE.Vector3, horizon: THREE.Color, zenith: THREE.Color, light: number, night: number, glow: THREE.Color): void }
+export interface Water {
+  group: THREE.Group; ripple(x: number, z: number, strength?: number): void; /** a ripple plus a burst of droplets */ splash(x: number, z: number, strength?: number): void; update(t: number, dt?: number): void; sky(sun: THREE.Vector3, horizon: THREE.Color, zenith: THREE.Color, light: number, night: number, glow: THREE.Color): void
+  /** the planar reflection (reflection.ts): its texture (sRGB-encoded), world-to-texture matrix, the plane's height and 0..1 strength */
+  reflect(tex: THREE.Texture | null, mat: THREE.Matrix4, y: number, k: number): void
+}
 
 export function buildWater(sun: THREE.Vector3, horizon: THREE.Color, zenith: THREE.Color, fogDensity: number): Water {
   const ripples = Array.from({ length: N_RIPPLES }, () => new THREE.Vector4(0, 0, -100, 0))
@@ -14,8 +18,10 @@ export function buildWater(sun: THREE.Vector3, horizon: THREE.Color, zenith: THR
     uHorizon: { value: horizon }, uZenith: { value: zenith },
     uShallow: { value: new THREE.Color('#7fd8cf') }, uDeep: { value: new THREE.Color('#1f6a98') },
     uPond: { value: new THREE.Vector3(POND.x, POND.z, POND.r) }, uLight: { value: 1 }, uNight: { value: 0 }, uGlow: { value: new THREE.Color('#ffe6b3') },
+    uReflMat: { value: new THREE.Matrix4() }, uReflP: { value: new THREE.Vector2(0, 0) },
   }])
   uniforms.uRipples.value = ripples // merge() copies; keep the live array
+  uniforms.uRefl = { value: null } // a render target's texture can't go through merge()
   // PART 1 draws only the pond, PART 2 only the river: the two meshes overlap near the outlet, and drawing that water twice would darken it
   const make = (part: number, sea = false) => new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, fog: true, uniforms, defines: sea ? { PART: part, SEA: 1 } : { PART: part },
@@ -32,6 +38,7 @@ export function buildWater(sun: THREE.Vector3, horizon: THREE.Color, zenith: THR
       }`,
     fragmentShader: /* glsl */ `
       uniform float uTime; uniform vec4 uRipples[${N_RIPPLES}]; uniform vec3 uSun, uHorizon, uZenith, uShallow, uDeep, uPond, uGlow; uniform float uLight, uNight;
+      uniform sampler2D uRefl; uniform mat4 uReflMat; uniform vec2 uReflP;
       varying vec3 vW; varying float vDepth; varying vec2 vFlow;
       #include <fog_pars_fragment>
       // the surface slope: long swells, then finer chop that fades with distance (less shimmer far away)
@@ -67,13 +74,23 @@ export function buildWater(sun: THREE.Vector3, horizon: THREE.Color, zenith: THR
           }
         }
         vec3 N = normalize(vec3(-g.x, 1.0, -g.y));
-        float fres = pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.85 + 0.05;
+        float fres = 0.03 + 0.97 * pow(1.0 - max(dot(N, V), 0.0), 4.0); // Schlick (water's F0 is about 0.02), a touch softened for the low view
         vec3 R = reflect(-V, N);
         vec3 sky = mix(uHorizon, uZenith, pow(clamp(R.y, 0.0, 1.0), 0.5));
         float cl = smoothstep(0.35, 0.8, sin(R.x * 5.0 / (R.y + 0.35) + uTime * 0.04) * sin(R.z * 4.0 / (R.y + 0.35) - uTime * 0.03) * 0.5 + 0.5);
         sky = mix(sky, vec3(1.0, 0.97, 0.92), cl * 0.35 * smoothstep(0.0, 0.3, R.y));
         vec2 sc = floor(R.xz * 38.0 / (R.y + 0.3)); // stars in the water at night
         sky += vec3(step(0.995, fract(sin(dot(sc, vec2(12.9898, 78.233))) * 43758.5453))) * uNight * smoothstep(0.1, 0.4, R.y) * (0.6 + 0.4 * sin(uTime * 2.0 + sc.x));
+        // the real surroundings mirrored in the water (trees, hills, the cottage, you), where this water lies on the reflection plane;
+        // the chop bends the image, less far away. Elsewhere the painted sky above stays the reflection.
+        float rk = uReflP.y * (1.0 - smoothstep(0.25, 0.9, abs(vW.y - uReflP.x)));
+        if (rk > 0.003) {
+          vec4 rc = uReflMat * vec4(vW.x, uReflP.x, vW.z, 1.0);
+          vec2 ruv = rc.xy / rc.w + vec2(N.x, N.z) * (0.012 + 0.03 * fine);
+          vec2 edge = smoothstep(vec2(0.0), vec2(0.04), ruv) * (1.0 - smoothstep(vec2(0.96), vec2(1.0), ruv));
+          vec3 rs = pow(texture2D(uRefl, clamp(ruv, 0.002, 0.998)).rgb, vec3(2.2)); // stored sRGB-encoded and tone-mapped, like the screen
+          sky = mix(sky, rs, rk * edge.x * edge.y);
+        }
         float spec = pow(max(dot(R, normalize(uSun)), 0.0), 220.0) * 2.2;
         // glints: tiny facets catching the sun, flickering as the chop moves
         float glint = pow(max(dot(R, normalize(uSun)), 0.0), 36.0) * step(0.93, fract(sin(dot(floor(q * 9.0 + g * 40.0), vec2(41.3, 289.1))) * 43758.5453)) * 1.4 * fine * (1.0 - uNight);
@@ -83,6 +100,9 @@ export function buildWater(sun: THREE.Vector3, horizon: THREE.Color, zenith: THR
         body = mix(vec3(0.52, 0.93, 0.84), vec3(0.05, 0.52, 0.66), dm * 0.85); // a warm lagoon: turquoise over the sand, clear enough to see the reef
         #endif
         vec3 col = mix(body, sky, fres) + uGlow * (spec + glint);
+        // caustics: sunlight focused by the ripples, dancing on the sandy bed in the shallows
+        { vec2 cq = q * 1.9; float c1 = sin(cq.x + sin(cq.y * 1.3 + uTime * 0.9) * 1.4) * sin(cq.y + sin(cq.x * 1.1 - uTime * 0.7) * 1.4);
+          col += uGlow * pow(1.0 - abs(c1), 7.0) * smoothstep(0.03, 0.12, vDepth) * (1.0 - smoothstep(0.2, 1.3, vDepth)) * (1.0 - fres) * 0.22 * fine * (1.0 - uNight) * uLight; }
         // foam: a lace line at the very edge, bands rolling in over the shallows, streaks on fast water, rings round splashes
         float sn = soft(q), edge = smoothstep(0.09, 0.0, vDepth);
         float bands = smoothstep(0.6, 0.95, sin(vDepth * 36.0 - uTime * 1.7 + sn * 4.0) * 0.5 + 0.5) * (1.0 - smoothstep(0.04, 0.38, vDepth));
@@ -91,9 +111,9 @@ export function buildWater(sun: THREE.Vector3, horizon: THREE.Color, zenith: THR
         float foam = clamp(edge * 0.85 + bands * 0.5 + streak + ringFoam * 0.45, 0.0, 1.0) * (0.55 + 0.45 * sn);
         col = mix(col, vec3(0.97, 0.99, 1.0) * (0.55 + 0.45 * uLight), foam * 0.75) * uLight;
         #ifdef SEA
-        gl_FragColor = vec4(col, max(smoothstep(0.0, 0.08, vDepth) * mix(0.42, 0.86, dm), foam * 0.85 * step(0.0, vDepth)));
+        gl_FragColor = vec4(col, max(smoothstep(0.0, 0.08, vDepth) * mix(mix(0.42, 0.86, dm), 1.0, fres * 0.8), foam * 0.85 * step(0.0, vDepth)));
         #else
-        gl_FragColor = vec4(col, max(smoothstep(0.0, 0.08, vDepth) * mix(0.68, 0.95, dm), foam * 0.85 * step(0.0, vDepth)));
+        gl_FragColor = vec4(col, max(smoothstep(0.0, 0.08, vDepth) * mix(mix(0.68, 0.95, dm), 1.0, fres * 0.85), foam * 0.85 * step(0.0, vDepth))); // a grazing look sees the mirror, not the bed
         #endif
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -144,6 +164,7 @@ export function buildWater(sun: THREE.Vector3, horizon: THREE.Color, zenith: THR
     ripple(x, z, strength = 1) { ripples[next].set(x, z, uniforms.uTime.value, strength); next = (next + 1) % N_RIPPLES },
     splash(x, z, strength = 1) { this.ripple(x, z, strength); const w = waterLevel(x, z); if (w > -1e5) drops.burst(x, w, z, strength) },
     update(t, dt = 1 / 60) { uniforms.uTime.value = t; drops.update(dt) },
+    reflect(tex, mat, y, k) { uniforms.uRefl.value = tex; uniforms.uReflMat.value.copy(mat); uniforms.uReflP.value.set(y, k) },
     sky(s, h, z, light, night, glow) { uniforms.uSun.value.copy(s); uniforms.uHorizon.value.copy(h); uniforms.uZenith.value.copy(z); uniforms.uLight.value = light; uniforms.uNight.value = night; uniforms.uGlow.value.copy(glow) }, // merge() cloned the uniform values, so the atmosphere writes through here
   }
 }

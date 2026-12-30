@@ -5,9 +5,22 @@ import { fbm, mix, rng, smoothstep } from './noise'
 import { SUN_DIR } from './sky'
 import { HILLS, CORE, WORLD, edgeR, anyPathDist, deckAt, fieldK, forestK, height, pathDist, roadDist, slope, waterDepth, waterLevel, LAKES } from './terrain'
 import { POND, FIELDS, ROADS } from './terrain'
+import { GROUND_GLSL, PBR } from './pbr'
 
 export interface Solid { x: number; z: number; r: number }
-export interface Quality { grass: number; trees: number; flowers: number; grassFar: number }
+/** a camera layer for fine detail (grass) the main view draws and the water's reflection pass skips */
+export const LAYER_DETAIL = 1
+/** plant density for this device; `lodFade` (desktop): near models and far stand-ins cross-fade instead of popping */
+export interface Quality { grass: number; trees: number; flowers: number; grassFar: number; lodFade?: boolean }
+/** radius (m) of the ring where the real plant models replace the low-poly stand-ins on desktop (phones: 30, no fade) */
+export const NEAR_RING = 46
+/** a dithered cross-fade band: `dir` 1 for a far stand-in (shown beyond the band), -1 for a near model (shown inside it) */
+export interface LodBand { dir: 1 | -1; f0: number; f1: number }
+/** the band a layer with swap radius `near` uses; stand-ins with a near model swap earlier so the CPU swap stays outside it */
+export const lodBand = (dir: 1 | -1, near: number, swap = true): LodBand => (swap ? { dir, f0: near - 8, f1: near - 4 } : { dir, f0: near - 5, f1: near - 1 }) // narrow: without temporal AA a dissolving plant reads as stipple
+/** the CPU side of a fading layer: models are placed within `modelR` and stand-ins hidden within `hideR`, both 2.5 m outside the
+ *  band, because the shader measures from the player now and the ring was rebuilt from where the player was up to 2 m ago */
+export const lodSwap = (near: number, swap = true) => { const b = lodBand(-1, near, swap); return { modelR: b.f1 + 2.5, hideR: b.f0 - 2.5 } }
 
 /** shared wind state: every plant reads the same clock and gust, but phases by its own position */
 export const windU = {
@@ -56,26 +69,51 @@ export function seasonize(s: { vertexShader: string; fragmentShader: string; uni
       }`)
 }
 
-export function windify<T extends THREE.Material>(m: T, amp: number, top: number): T {
+/** the prevailing wind (x, z): gusts roll across the land along it, trees lean and grass bows with it */
+export const WIND_DIR = new THREE.Vector2(0.894, 0.447)
+
+/**
+ * Wind in the vertex shader: each plant leans downwind as gusts roll across the land (the same travelling waves as the grass),
+ * sways about that lean on its own phase, and its leaves shiver. With `lod`, the instance also dissolves in or out across a
+ * distance band from the player (screen-door dither), so the near models and the far stand-ins cross-fade instead of popping.
+ */
+export function windify<T extends THREE.Material>(m: T, amp: number, top: number, lod?: LodBand): T {
+  const on = lod ? (m.userData.lodOn ??= { value: 0 }) as THREE.IUniform<number> : null // 1 once the near models exist for this stand-in
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, { uTime: windU.uTime, uWind: windU.uWind })
-    s.vertexShader = 'uniform float uTime;\nuniform float uWind;\n' + s.vertexShader.replace('#include <begin_vertex>', `
+    if (lod) Object.assign(s.uniforms, { uPlayer: windU.uPlayer, uLodOn: on })
+    s.vertexShader = 'uniform float uTime;\nuniform float uWind;\n' + (lod ? 'uniform vec3 uPlayer;\nuniform float uLodOn;\nvarying float vLod;\n' : '') + s.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
+      mat3 wm = mat3( modelMatrix );
       #ifdef USE_INSTANCING
         vec2 ip = vec2(instanceMatrix[3].x, instanceMatrix[3].z);
+        wm = wm * mat3( instanceMatrix );
       #else
         vec2 ip = vec2(0.0);
       #endif
+      vec2 wd = vec2(${WIND_DIR.x.toFixed(3)}, ${WIND_DIR.y.toFixed(3)});
+      vec3 wo = transpose( wm ) * vec3( wd.x, 0.0, wd.y ); wo.y = 0.0; wo /= max( length( wo ), 1e-4 ); // downwind in the plant's own frame
       float hgt = clamp(position.y / ${top.toFixed(2)}, 0.0, 1.0);
       float ph = ip.x * 0.37 + ip.y * 0.23;
       float gust = 0.55 + 0.45 * sin(uTime * 0.35 + ip.x * 0.02 + ip.y * 0.015);
-      float sw = sin(uTime * (1.0 + 0.5 * sin(ip.x * 0.05 + 1.0)) + ph) * ${amp.toFixed(3)} * hgt * hgt * (0.35 + uWind * gust);
-      transformed.x += sw;
-      transformed.z += sw * 0.5 * cos(ph);
+      float wave = 0.5 + 0.5 * sin(dot(ip, wd) * 0.045 - uTime * 1.25);
+      float gk = uWind * gust * (0.6 + 0.8 * wave * wave);
+      float sw = sin(uTime * (1.0 + 0.5 * sin(ip.x * 0.05 + 1.0)) + ph);
+      float h2 = ${amp.toFixed(3)} * hgt * hgt;
+      float lean = 0.45 * gk * h2, sway = sw * h2 * (0.35 + gk);
+      transformed += wo * (lean + sway) + vec3(-wo.z, 0.0, wo.x) * sway * 0.35 * cos(ph);
+      transformed += normal * sin(uTime * 7.3 + dot(position, vec3(5.1, 3.7, 4.3)) + ph * 3.0) * h2 * 0.05 * (0.3 + gk); // leaf shiver
+      ${lod ? `#ifdef USE_INSTANCING
+        vLod = mix(1.0, smoothstep(${lod.f0.toFixed(1)}, ${lod.f1.toFixed(1)}, distance(ip, uPlayer.xz)), uLodOn);
+      #else
+        vLod = 1.0;
+      #endif` : ''}
     `)
+    if (lod) s.fragmentShader = 'varying float vLod;\n' + s.fragmentShader.replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+      { float lodN = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))); if (${lod.dir > 0 ? 'lodN >= vLod' : 'lodN < vLod'}) discard; }`)
     seasonize(s)
   }
-  m.customProgramCacheKey = () => `wind:${amp.toFixed(3)}:${top.toFixed(2)}` // the default key is the callback's source, the same for every amp and top
+  m.customProgramCacheKey = () => `wind:${amp.toFixed(3)}:${top.toFixed(2)}${lod ? `:${lod.dir}:${lod.f0}:${lod.f1}` : ''}` // the default key is the callback's source, the same for every amp and top
   return m
 }
 
@@ -141,6 +179,8 @@ export function chunkSpots(src: THREE.InstancedMesh, group: THREE.Group, spots: 
 
 export interface Vegetation {
   treeSpots: Spot[]; bushSpots: Spot[]; rockSpots: Spot[]
+  /** the stand-in rocks' materials (the game weathers them) */
+  rockMats: THREE.Material[]
   nature: { update(p: THREE.Vector3): void } | null
   group: THREE.Group
   solids: Solid[]
@@ -154,7 +194,7 @@ export interface Vegetation {
 export function buildVegetation(q: Quality): Vegetation {
   const group = new THREE.Group()
   const treeSpots: Spot[] = [], bushSpots: Spot[] = [], rockSpots: Spot[] = []
-  const solids: Solid[] = [], bigTrees: Solid[] = [], canopies: { x: number; y: number; z: number; r: number }[] = []
+  const solids: Solid[] = [], bigTrees: Solid[] = [], canopies: { x: number; y: number; z: number; r: number }[] = [], rockMats: THREE.Material[] = []
   const R = rng(1234)
   const lambert = (o: THREE.MeshLambertMaterialParameters = {}) => new THREE.MeshLambertMaterial(o)
   const place = (n: number, test: (x: number, z: number) => boolean, tries = 12) => {
@@ -186,10 +226,12 @@ export function buildVegetation(q: Quality): Vegetation {
   const spots = place(total, (x, z) => free(x, z) && fbm(x * 0.012 + 5, z * 0.012 + 9, 3) > 0.46 - 0.12 * smoothstep(60, 130, Math.hypot(x, z)) && Math.hypot(x - 0, z - 0) > 12)
   let idx = 0
   const kindMats: { cm: THREE.Material; tm: THREE.Material }[] = []
+  const fade = (near: number) => (q.lodFade ? lodBand(1, near) : undefined)
   for (const k of kinds) {
     const n = Math.round(spots.length * k.share), list = spots.slice(idx, idx + n); idx += n
     const cm = lambert({ vertexColors: true, flatShading: true }), tm = lambert({ color: k.tc })
-    windify(cm, k.amp, k.top); windify(tm, k.amp * 0.15, 4); kindMats.push({ cm, tm })
+    windify(cm, k.amp, k.top, fade(NEAR_RING)); windify(tm, k.amp * 0.15, 4, fade(NEAR_RING))
+    kindMats.push({ cm: windify(lambert({ vertexColors: true, flatShading: true }), k.amp, k.top), tm: windify(lambert({ color: k.tc }), k.amp * 0.15, 4) })
     const canopy = new THREE.InstancedMesh(k.canopy, cm, list.length), tr = new THREE.InstancedMesh(k.trunk, tm, list.length)
     const m = new THREE.Matrix4(), c = new THREE.Color()
     list.forEach((s, i) => {
@@ -209,7 +251,7 @@ export function buildVegetation(q: Quality): Vegetation {
   const rockG = jitter(new THREE.DodecahedronGeometry(1, 1), 0.35, 77); rockG.scale(1, 0.7, 1); rockG.translate(0, 0.25, 0)
   paint(rockG, (y) => col('#7e7b88').lerp(col('#b3b0bd'), smoothstep(-0.2, 1, y)))
   const rocks = place(Math.round(170 * q.trees), (x, z) => pathDist(x, z) > 1.8 && !nearWater(x, z, 0.1) || (Math.hypot(x - POND.x, z - POND.z) < POND.r + 3 && !nearWater(x, z, 0.1)))
-  const rockM = new THREE.InstancedMesh(rockG, lambert({ vertexColors: true, flatShading: true }), rocks.length), mm = new THREE.Matrix4()
+  const rockM = new THREE.InstancedMesh(rockG, q.lodFade ? windify(lambert({ vertexColors: true, flatShading: true }), 0, 1, fade(NEAR_RING * 0.8)) : lambert({ vertexColors: true, flatShading: true }), rocks.length), mm = new THREE.Matrix4()
   rocks.forEach((s, i) => {
     const sc = 0.35 + Math.pow(R(), 2.2) * 2.2, rot = R() * 6.28
     mm.compose(new THREE.Vector3(s.x, s.y - sc * 0.15, s.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(R() * 0.3, rot, R() * 0.3)), new THREE.Vector3(sc * (0.9 + R() * 0.5), sc * (0.7 + R() * 0.6), sc))
@@ -223,7 +265,7 @@ export function buildVegetation(q: Quality): Vegetation {
   paint(bushG, (y) => col('#3c8a3e').lerp(col('#9fcd4f'), smoothstep(0.1, 0.95, y)))
   const bushes = place(Math.round(260 * q.trees), (x, z) => free(x, z))
   const bushM = new THREE.InstancedMesh(bushG, lambert({ vertexColors: true, flatShading: true }), bushes.length)
-  windify(bushM.material as THREE.Material, 0.08, 1)
+  windify(bushM.material as THREE.Material, 0.08, 1, fade(NEAR_RING * 0.75))
   bushes.forEach((s, i) => { const sc = 0.8 + R() * 1.3, rot = R() * 6.28; mm.compose(new THREE.Vector3(s.x, s.y - 0.05, s.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rot, 0)), new THREE.Vector3(sc, sc, sc)); bushM.setMatrixAt(i, mm); bushSpots.push({ x: s.x, y: s.y, z: s.z, sc, rot, kind: 0, proxies: [{ mesh: bushM, i, m: mm.clone(), hidden: false }] }) })
   bushM.castShadow = bushM.receiveShadow = true; chunkSpots(bushM, group, bushSpots)
 
@@ -290,6 +332,7 @@ export function buildVegetation(q: Quality): Vegetation {
     })
     const rocksOut = placeOut(Math.round(320 * q.trees), (x, z) => roadDist(x, z) > 6 && anyPathDist(x, z) > 1.8 && !nearWater(x, z, 0.1) && (slope(x, z) > 0.22 || R2() < 0.25) && deckAt(x, z) === -Infinity)
     const rm = new THREE.InstancedMesh(rockG, lambert({ vertexColors: true, flatShading: true }), rocksOut.length), m4 = new THREE.Matrix4()
+    rockMats.push(rockM.material as THREE.Material, rm.material as THREE.Material)
     rocksOut.forEach((s, i) => {
       const sc = 0.4 + Math.pow(R2(), 2.2) * 2.4
       m4.compose(new THREE.Vector3(s.x, s.y - sc * 0.15, s.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(R2() * 0.3, R2() * 6.28, R2() * 0.3)), new THREE.Vector3(sc * (0.9 + R2() * 0.5), sc * (0.7 + R2() * 0.6), sc))
@@ -344,15 +387,19 @@ export function buildVegetation(q: Quality): Vegetation {
   blade.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, 0, 0, 0.5, 0, 0, -0.34, 0.5, 0, 0.34, 0.5, 0, 0, 1, 0], 3))
   blade.setIndex([0, 1, 2, 1, 3, 2, 2, 3, 4])
   const gm = new THREE.ShaderMaterial({
-    side: THREE.DoubleSide, fog: true,
-    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, windU, {
+    side: THREE.DoubleSide, fog: true, lights: true, // lights: only for the sun's shadow map (the blades are shaded by hand)
+    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.lights, THREE.UniformsLib.fog, windU, {
       uB1: { value: col('#3a7d36') }, uB2: { value: col('#4a9640') }, uT1: { value: col('#9bd651') }, uT2: { value: col('#cfe86a') }, uTint: { value: new THREE.Vector3(1.04, 1.0, 0.9) }, uSun: { value: SUN_DIR },
     }]),
     vertexShader: /* glsl */ `
       uniform float uTime, uWind, uFar; uniform vec3 uPlayer, uCam, uB1, uB2, uT1, uT2, uPicnic, uSun;
+      uniform sampler2D uDetail;
       attribute vec3 aPos; attribute vec4 aRand;
-      varying vec3 vColor;
+      varying vec3 vColor; varying float vSunVis;
+      #include <common>
       #include <fog_pars_vertex>
+      #include <shadowmap_pars_vertex>
+      ${GROUND_GLSL}
       void main() {
         float h = aRand.y, w = aRand.z;
         float dist = distance(aPos.xz, uCam.xz);
@@ -365,11 +412,14 @@ export function buildVegetation(q: Quality): Vegetation {
         vec2 face = vec2(-s, c); float curl = (aRand.w - 0.5) * 2.0;
         p.xz += face * t * t * 0.2 * h * curl; // blades arc over in all directions, not straight spikes
         vec2 wp = aPos.xz;
+        vec2 wd = vec2(${WIND_DIR.x.toFixed(3)}, ${WIND_DIR.y.toFixed(3)});
         float region = 0.75 + 0.45 * sin(wp.x * 0.021 + 1.3) * sin(wp.y * 0.017 + 0.4);
         float gust = 0.5 + 0.5 * sin(uTime * 0.4 + wp.x * 0.03 + wp.y * 0.02);
+        float wave = 0.5 + 0.5 * sin(dot(wp, wd) * 0.045 - uTime * 1.25); // the gusts the trees feel, rolling across the meadow
         float sway = sin(uTime * 1.7 * region + wp.x * 0.45 + wp.y * 0.3 + aRand.w * 6.283) * 0.5 + sin(uTime * 3.1 + wp.x * 1.3 + aRand.x * 3.0) * 0.12;
-        float amt = (0.09 + uWind * 0.28 * gust) * t * t * h;
+        float amt = (0.09 + uWind * 0.28 * gust * (0.55 + 0.9 * wave * wave)) * t * t * h;
         p.x += sway * amt; p.z += sway * amt * 0.45;
+        p.xz += wd * uWind * wave * wave * 0.14 * t * t * h; // the blades bow downwind as a gust passes
         vec2 d = wp - uPlayer.xz; float dl = length(d);
         float push = 1.0 - smoothstep(0.0, 1.4, dl);
         p.xz += d / max(dl, 0.001) * push * t * t * 0.55 * h;
@@ -377,31 +427,49 @@ export function buildVegetation(q: Quality): Vegetation {
         vec2 bd = abs(wp - uPicnic.xy); float lay = (1.0 - smoothstep(1.2, 1.7, bd.x)) * (1.0 - smoothstep(0.85, 1.3, bd.y)) * uPicnic.z;
         p.y *= 1.0 - lay * 0.95;
         vec3 world = vec3(wp.x, aPos.y, wp.y) + p;
+        // the ground under the blade: canopy occlusion and baked canopy shadow, and the same broad dry patches as the soil
+        vec2 guv = groundUV(wp);
+        vec2 gm = mix(vec2(1.0), textureLod(uGroundAO, guv, 0.0).rg, groundIn(guv));
+        float mac = textureLod(uDetail, wp * 0.0117 + vec2(0.13, 0.57), 0.0).a;
         vec3 base = mix(uB1, uB2, aRand.w), tip = mix(uT1, uT2, fract(aRand.w * 7.3));
+        tip = mix(tip, tip * vec3(1.12, 1.0, 0.7), smoothstep(0.55, 0.85, mac) * 0.55);
         vec3 sd = normalize(uSun);
         float lit = 0.72 + 0.28 * abs(dot(vec3(face.x, 0.0, face.y), sd)) + 0.12 * (sd.y - 0.4);
         float back = pow(max(dot(normalize(world - uCam), sd), 0.0), 3.0) * t * t; // sun shining through the blade tips
         vColor = mix(base, tip, t * t * 0.9 + 0.1 * t) * (0.62 + 0.38 * t) * lit + tip * back * 0.55;
-        vec4 mvPosition = viewMatrix * vec4(world, 1.0);
+        vColor *= mix(0.5, 1.0, gm.r) * mix(1.0, 0.85 + 0.15 * t, 1.0 - gm.r); // darker at the root under trees and walls
+        vSunVis = groundSun(wp, gm.g);
+        vec4 worldPosition = vec4(world, 1.0);
+        vec4 mvPosition = viewMatrix * worldPosition;
         gl_Position = projectionMatrix * mvPosition;
+        #include <shadowmap_vertex>
         #include <fog_vertex>
       }`,
     fragmentShader: /* glsl */ `
-      uniform vec3 uTint; uniform vec4 uSeason; varying vec3 vColor;
+      uniform vec3 uTint; uniform vec4 uSeason; uniform float uSunK; varying vec3 vColor; varying float vSunVis;
+      #include <common>
+      #include <packing>
       #include <fog_pars_fragment>
+      #include <bsdfs>
+      #include <lights_pars_begin>
+      #include <shadowmap_pars_fragment>
+      #include <shadowmask_pars_fragment>
       void main() {
         vec3 c = vColor; float lum = dot(c, vec3(0.3, 0.55, 0.15));
         c = mix(c, vec3(lum * 1.35, lum * 1.12, lum * 0.42), uSeason.x * 0.7); // autumn: straw and gold
         c = mix(c, vec3(0.86, 0.9, 0.95) * (0.75 + lum), uSeason.y * 0.8); // winter: frosted, snow-tipped
         c = mix(c, c * vec3(1.02, 1.1, 0.86), uSeason.z);
+        // in the shade of a tree, a wall or a person: the live shadow map near the player, the baked canopy shadows beyond it
+        c *= mix(1.0 - 0.42 * clamp(uSunK, 0.0, 1.0), 1.0, min(getShadowMask(), vSunVis));
         gl_FragColor = vec4(c * uTint, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
         #include <fog_fragment>
       }`,
   })
-  // merge() clones every uniform, so the shared wind, player and picnic values must be linked back in or the grass never sees them
-  Object.assign(gm.uniforms, { uTime: windU.uTime, uWind: windU.uWind, uPlayer: windU.uPlayer, uCam: windU.uCam, uFar: windU.uFar, uPicnic: windU.uPicnic, uSeason: windU.uSeason })
+  // merge() clones every uniform, so the shared wind, player, picnic and ground values must be linked back in or the grass never sees them
+  Object.assign(gm.uniforms, { uTime: windU.uTime, uWind: windU.uWind, uPlayer: windU.uPlayer, uCam: windU.uCam, uFar: windU.uFar, uPicnic: windU.uPicnic, uSeason: windU.uSeason },
+    { uDetail: PBR.uDetail, uGroundAO: PBR.uGroundAO, uShadowBox: PBR.uShadowBox, uSunK: PBR.uSunK })
   const CELL = 36, cells = new Map<string, THREE.Mesh>()
   const dens = 2.4 * q.grass
   for (let cx = -Math.ceil(CORE / CELL); cx < Math.ceil(CORE / CELL); cx++) {
@@ -430,7 +498,7 @@ export function buildVegetation(q: Quality): Vegetation {
       g.setAttribute('aRand', new THREE.InstancedBufferAttribute(new Float32Array(rnd), 4))
       g.instanceCount = pos.length / 3
       g.boundingSphere = new THREE.Sphere(new THREE.Vector3(x0 + CELL / 2, 4, z0 + CELL / 2), CELL)
-      const mesh = new THREE.Mesh(g, gm); mesh.frustumCulled = true
+      const mesh = new THREE.Mesh(g, gm); mesh.frustumCulled = true; mesh.receiveShadow = true; mesh.layers.set(LAYER_DETAIL)
       group.add(mesh); cells.set(`${cx},${cz}`, mesh)
     }
   }
@@ -462,12 +530,12 @@ export function buildVegetation(q: Quality): Vegetation {
     g.setAttribute('aPos', new THREE.InstancedBufferAttribute(new Float32Array(pos), 3)); g.setAttribute('aRand', new THREE.InstancedBufferAttribute(new Float32Array(rnd), 4))
     g.instanceCount = pos.length / 3
     g.boundingSphere = new THREE.Sphere(new THREE.Vector3(x0 + OC / 2, 4, z0 + OC / 2), OC)
-    const mesh = new THREE.Mesh(g, gm); group.add(mesh); outerCells.set(`${cx},${cz}`, mesh)
+    const mesh = new THREE.Mesh(g, gm); mesh.receiveShadow = true; mesh.layers.set(LAYER_DETAIL); group.add(mesh); outerCells.set(`${cx},${cz}`, mesh)
   }
 
   windU.uFar.value = q.grassFar
   return {
-    group, solids, bigTrees, canopies, flowerSpots, grassTint: gm.uniforms.uTint.value as THREE.Vector3, treeSpots, bushSpots, rockSpots, nature: null as { update(p: THREE.Vector3): void } | null,
+    group, solids, bigTrees, canopies, flowerSpots, rockMats, grassTint: gm.uniforms.uTint.value as THREE.Vector3, treeSpots, bushSpots, rockSpots, nature: null as { update(p: THREE.Vector3): void } | null,
     update(player, cam) {
       this.nature?.update(player)
       windU.uPlayer.value.copy(player); windU.uCam.value.copy(cam)
