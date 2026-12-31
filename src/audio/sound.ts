@@ -27,7 +27,7 @@ class Sound {
   onChange?: (muted: boolean) => void
   private subs = new Set<(m: boolean) => void>()
   private startedAt = 0
-  private scene: 'home' | 'world' = 'home'
+  private scene: 'home' | 'world' | 'maze' = 'home'
   // two music elements so one song can fade into the next; one for the birds bed. iOS lets an element play later only if a tap started it once
   private mus: Track[] = []; private cur = 0
   private birds: Track | null = null
@@ -139,11 +139,14 @@ class Sound {
     } else if (now > this.gapUntil && allow > 0.25) this.crossTo(this.choose(mood), 6)
   }
 
-  setScene(s: 'home' | 'world', force = false) {
+  setScene(s: 'home' | 'world' | 'maze', force = false) {
     if (s === this.scene && !force) return
     this.scene = s
     const c = this.core.ctx; if (!c || !this.birds) return
-    if (s === 'home') {
+    if (s === 'maze') { // Site Umbra brings its own sound (maze/audio.ts): no songs, no birds
+      if (this.playing) { this.fadeOut(this.cur, 2.5); this.playing = null }
+      this.birds.g.gain.setTargetAtTime(0, c.currentTime, 0.6)
+    } else if (s === 'home') {
       if (this.playing !== HOME.src) this.crossTo(HOME, 4, true)
       this.birds.g.gain.setTargetAtTime(0, c.currentTime, 1)
     } else {
@@ -163,7 +166,7 @@ class Sound {
 
   /* ------------------------------------------------------------------ one-shots ------------------------------------------------------------------ */
 
-  private ok() { return !!this.core.ctx && this.scene === 'world' }
+  private ok() { return !!this.core.ctx && this.scene !== 'home' }
   /** run a synth recipe as a one-shot (`len` how long it holds its voice) */
   fx(bus: Bus, vol: number, len: number, at: V3 | null | undefined, run: (dst: GainNode, t: number) => void, o: { ref?: number; max?: number; prio?: number; verb?: number; bg?: boolean; delay?: number } = {}) {
     if (!this.ok()) return false

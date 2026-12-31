@@ -9,7 +9,7 @@ const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)
  * Touch stick. On touch screens it floats: a thumb anywhere in the lower-left zone puts the stick under it (no hunting for
  * a fixed circle), and it slides back to its resting spot when let go. With a mouse it is the plain fixed stick.
  */
-export function Joystick({ onMove }: { onMove: (x: number, y: number) => void }) {
+export function Joystick({ onMove, clip = true }: { onMove: (x: number, y: number) => void; /** leave the bottom chip row free (off where there is no row) */ clip?: boolean }) {
   const zone = useRef<HTMLDivElement>(null)
   const base = useRef<HTMLDivElement>(null)
   const knob = useRef<HTMLDivElement>(null)
@@ -59,7 +59,7 @@ export function Joystick({ onMove }: { onMove: (x: number, y: number) => void })
     <div
       ref={zone}
       className="absolute bottom-0 left-0 h-[min(58vh,340px)] w-[min(44vw,360px)] touch-none"
-      style={{ clipPath: `polygon(0 0, 100% 0, 100% calc(100% - ${NAV_H}px), ${NAV_X}px calc(100% - ${NAV_H}px), ${NAV_X}px 100%, 0 100%)` }}
+      style={clip ? { clipPath: `polygon(0 0, 100% 0, 100% calc(100% - ${NAV_H}px), ${NAV_X}px calc(100% - ${NAV_H}px), ${NAV_X}px 100%, 0 100%)` } : undefined}
       onPointerDown={start} onPointerMove={(e) => { if (id.current === e.pointerId) update(e) }}
       onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}
     >

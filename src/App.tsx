@@ -43,6 +43,9 @@ import type { DairyView } from './three/farm/dairy'
 import type { FarmTab } from './ui/Farm'
 const GaragePanel = lazy(() => import('./ui/Garage').then((m) => ({ default: m.GaragePanel }))) // the Enfield garage's panel loads the first time it opens
 const FarmPanel = lazy(() => import('./ui/Farm').then((m) => ({ default: m.FarmPanel }))) // Meadowbrook Dairy's panel loads the first time it opens
+const MazeMenu = lazy(() => import('./ui/Maze').then((m) => ({ default: m.MazeMenu }))) // Site Umbra's menu and HUD load the first time someone opens horror mode
+const MazeHud = lazy(() => import('./ui/Maze').then((m) => ({ default: m.MazeHud })))
+import type { MazeOptions } from './three/maze/mode'
 const NO_DAIRY: DairyView = { inFarm: false, spot: null, label: '', cow: null, carrying: 0, tractor: false, parlour: false, tank: 0, hay: 0, vanOut: false, vanLoad: 0 }
 
 type Act = [icon: string, label: string, fn: () => void, keepOpen?: boolean]
@@ -116,7 +119,10 @@ export default function App() {
   const [bq, setBq] = useState<{ door: boolean; inside: boolean; near: string | null }>({ door: false, inside: false, near: null }) // Linden Atelier chips
   const [garageUi, setGarageUi] = useState(false); const [atGarage, setAtGarage] = useState(false); const shop = useShop() // the Enfield garage and the Classic 350
   const [dv, setDv] = useState<DairyView>(NO_DAIRY); const [farmUi, setFarmUi] = useState<FarmTab | null>(null) // Meadowbrook Dairy: what is in reach, and the panel
-  useAutoFullscreen(started)
+  const [inMaze, setInMaze] = useState<'title' | 'world' | null>(null) // in Site Umbra, and where we came down from
+  const mazeRef = useRef(inMaze); mazeRef.current = inMaze
+  const [mazeErr, setMazeErr] = useState(''); const [mazeBusy, setMazeBusy] = useState(false)
+  useAutoFullscreen(started || !!inMaze)
   const [adv, setAdv] = useState<AdventureView | null>(null) // Lumen Ridge panel
   const [drag, setDrag] = useState<string | null>(null) // G: Drag them / Let go / Pull free
   const [hand, setHand] = useState<string | null>(null) // hold hands anywhere: Offer your hand / Take their hand / Let go
@@ -176,7 +182,7 @@ export default function App() {
         breath: (phase, n) => setBreath(phase ? { phase, n } : null),
       })
     } catch (e) { setError(String(e)); return }
-    g.input.onLock = setLocked
+    g.input.onLock = (l) => { setLocked(l); g.maze?.lockChanged(l) }
     g.onTalk = (id) => { if (document.pointerLockElement) document.exitPointerLock(); g.input.hold(true); setTalkId(id) }
     g.onShop = (slot) => { if (document.pointerLockElement) document.exitPointerLock(); g.input.hold(true); setShopUi({ mode: 'shop', start: slot }) }
     g.onGarage = () => { if (document.pointerLockElement) document.exitPointerLock(); g.input.hold(true); setGarageUi(true) }
@@ -259,19 +265,36 @@ export default function App() {
   const equip = (id: CharId) => { keepChar(id, me); setMyChar(id); const g = game.current; if (state.current.started && g) { if (!g.mp) g.mySlot = charCard(id).role === 'gf' ? 1 : 0; g.equip(id) } }
   equipRef.current = equip
   useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && state.current.started && !panelRef.current && !document.pointerLockElement) open('pause') }
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && state.current.started && !panelRef.current && !document.pointerLockElement && !mazeRef.current) open('pause') }
     addEventListener('keydown', k); return () => removeEventListener('keydown', k)
   }, [])
   /** back to the home screen: close the partner connection, return to Momo and the home music. No page reload. */
   const goHome = () => {
     const g = game.current; if (!g) return
-    g.reset(); sound.setScene('home'); farmHub.close(); setFarmUi(null)
+    g.reset(); setInMaze(null); sound.setScene('home'); farmHub.close(); setFarmUi(null)
     if (document.fullscreenElement) void document.exitFullscreen?.().catch(() => {})
     clearTimeout(timer.current)
     state.current.started = false; setAutoOn(false)
     setStarted(false); setCoupled(false); setPartner(null); setTogether(false); setLink('connecting'); setQuiet(false); setMsg(null); setBreath(null); setPanel(null)
   }
   const goHomeRef = useRef(goHome); goHomeRef.current = goHome
+  /** down into Site Umbra (from the title screen or the pause menu), or start a run over */
+  const startMaze = async (o: MazeOptions) => {
+    const g = game.current; if (!g) return
+    const from = mazeRef.current ?? (state.current.started ? 'world' : 'title')
+    setTogether(false); setActOpen(false); setMsg(null); setMazeBusy(true)
+    if (document.pointerLockElement) document.exitPointerLock()
+    const ok = await g.enterMaze(o).finally(() => setMazeBusy(false))
+    if (!ok) { if (!g.maze) setInMaze(null); setMazeErr('Site Umbra could not start on this device. Please try again.'); setPanel('horror'); return }
+    setMazeErr(''); setPanel(null)
+    setInMaze(from); void goLandscape()
+  }
+  /** back up: to the title screen or to the meadow, wherever we came from */
+  const leaveMaze = () => {
+    const g = game.current, from = mazeRef.current; if (!g) return
+    g.exitMaze(); setInMaze(null); setPanel(null)
+    if (from === 'world') { sound.setScene('world'); g.input.hold(false) } else { sound.setScene('home'); g.input.hold(true) }
+  }
 
   const mp = () => game.current?.mp
   /** photo mode: hide the interface, save one frame to the downloads folder, bring the interface back */
@@ -295,14 +318,14 @@ export default function App() {
   }
   const photoRef = useRef(photo); photoRef.current = photo
   useEffect(() => {
-    const k = (e: KeyboardEvent) => { if ((e.key === 'p' || e.key === 'P') && state.current.started && !panelRef.current && !(e.target as HTMLElement)?.closest?.('input,textarea')) void photoRef.current() }
+    const k = (e: KeyboardEvent) => { if ((e.key === 'p' || e.key === 'P') && state.current.started && !panelRef.current && !mazeRef.current && !(e.target as HTMLElement)?.closest?.('input,textarea')) void photoRef.current() }
     addEventListener('keydown', k); return () => removeEventListener('keydown', k)
   }, [])
   const getGame = useCallback(() => game.current, [])
   const sit = partner?.name ?? 'them'
   const act = (fn: () => void) => () => { setQuiet(false); fn() }
   const breathing = !!breath
-  const ui = started && !quiet && !shot
+  const ui = started && !quiet && !shot && !inMaze
   const away = !!tv && tv.id > 0 // in a destination: the meadow's own chips (pond, tree, boat, activities) step aside
 
   return (
@@ -551,7 +574,7 @@ export default function App() {
         </div>
       )}
 
-      {locked && <div className="reticle" aria-hidden="true"><i /></div>}
+      {locked && !inMaze && <div className="reticle" aria-hidden="true"><i /></div>}
       {ui && (
         <div className="pointer-events-none absolute right-5 top-[15.6rem] hidden [@media(max-height:500px)]:!hidden sm:block">
           <Hint fade t={locked ? 'WASD move · Shift jog, hold to sprint · Esc free mouse' : 'Click to look · WASD move · M map · P photo'} />
@@ -560,14 +583,14 @@ export default function App() {
       {quiet && <div className="pointer-events-none absolute inset-x-0 bottom-5 flex justify-center"><Hint fade t="Tap anywhere to come back" /></div>}
 
       <Minimap game={getGame} visible={ui && !away} />
-      {started && <HorrorHud game={game.current} mobile={matchMedia('(pointer: coarse)').matches} />}
+      {started && !inMaze && <HorrorHud game={game.current} mobile={matchMedia('(pointer: coarse)').matches} />}
       {travelOpen && game.current && tv && <TravelPanel game={game.current} v={tv} onClose={() => { setTravelOpen(false); game.current?.input.hold(false) }} />}
       {ui && tv && game.current && !night && <RealmHud game={game.current} v={tv} />}
       {nfStart && game.current && <NightfallStart game={game.current} onClose={() => { setNfStart(false); game.current?.input.hold(false) }} />}
       {flash && <div className="pointer-events-none absolute inset-0 z-50 bg-white/80 transition-opacity duration-300" />}
       <RotateCard />
       <LoadBar />
-      <div className={`absolute right-3 z-30 flex gap-2 transition-opacity sm:right-5 ${shot ? 'pointer-events-none opacity-0' : ''} ${ui ? 'top-[9.4rem] sm:top-[12.6rem] [@media(max-height:500px)]:top-2 [@media(max-height:500px)]:right-[7.4rem]' : 'top-3 sm:top-4'}`} style={{ marginTop: 'env(safe-area-inset-top)' }}>
+      <div className={`absolute right-3 z-30 flex gap-2 transition-opacity sm:right-5 ${shot || inMaze ? 'pointer-events-none opacity-0' : ''} ${ui ? 'top-[9.4rem] sm:top-[12.6rem] [@media(max-height:500px)]:top-2 [@media(max-height:500px)]:right-[7.4rem]' : 'top-3 sm:top-4'}`} style={{ marginTop: 'env(safe-area-inset-top)' }}>
         <button aria-label={muted ? 'Turn sound on' : 'Turn sound off'} aria-pressed={!muted} title={muted ? 'Sound off' : 'Sound on'} className="chip ico" onClick={() => sound.toggle()}><Icon n={muted ? 'mute' : 'sound'} /></button>
         {started && <button aria-label="Take a photo" title="Photo (P)" className="chip ico" onClick={() => void photo()}><Icon n="photo" /></button>}
         {started && canFullscreen() && <button aria-label={fs ? 'Exit fullscreen' : 'Fullscreen'} title="Fullscreen" className="chip ico" onClick={() => void toggleFullscreen()}>{fs ? '⤡' : '⤢'}</button>}
@@ -575,7 +598,7 @@ export default function App() {
       </div>
       </Safe></div>
       <Safe name="panels">
-      {panel === 'pause' && <PauseMenu coupled={coupled} code={me?.world?.code} onResume={resume} onSettings={() => setPanel('settings')} onCharacters={() => setPanel('characters')} onWardrobe={() => { setPanel(null); game.current?.input.hold(true); setShopUi({ mode: 'wardrobe', start: 'all' }) }} onJournal={() => setPanel('journal')} onHome={() => (coupled ? setPanel('leave') : goHome())} />}
+      {panel === 'pause' && <PauseMenu coupled={coupled} code={me?.world?.code} onResume={resume} onSettings={() => setPanel('settings')} onCharacters={() => setPanel('characters')} onWardrobe={() => { setPanel(null); game.current?.input.hold(true); setShopUi({ mode: 'wardrobe', start: 'all' }) }} onJournal={() => setPanel('journal')} onHome={() => (coupled ? setPanel('leave') : goHome())} onHorror={() => setPanel('horror')} />}
       {panel === 'characters' && <CharacterPicker current={myChar ?? defaultChar(me?.world?.myRole ?? 'bf')} onEquip={equip} onClose={() => (started ? setPanel('pause') : setPanel(null))} />}
       {panel === 'dress' && <CharacterPicker forName={partner?.name ?? 'them'} current={game.current?.mp?.remote?.charId ?? 'gf'} onEquip={(id) => { game.current?.mp?.dress(id); say(`You chose ${charCard(id).name} for ${partner?.name ?? 'them'}.`); resume() }} onClose={resume} />}
       {shopUi && <Suspense fallback={null}><Boutique mode={shopUi.mode} start={shopUi.start} current={game.current?.charId ?? null}
@@ -585,14 +608,16 @@ export default function App() {
       {garageUi && <Suspense fallback={null}><GaragePanel game={getGame} say={say} onClose={() => { setGarageUi(false); game.current?.input.hold(!!panelRef.current) }} /></Suspense>}
       {farmUi && <Suspense fallback={null}><FarmPanel key={farmUi} tab={farmUi} near={dv.spot} onClose={() => { setFarmUi(null); game.current?.input.hold(!!panelRef.current) }} /></Suspense>}
       {panel === 'leave' && <LeaveConfirm code={me?.world?.code} onStay={() => setPanel('pause')} onLeave={goHome} />}
-      {panel === 'settings' && <SettingsPanel me={me} onMe={setMe} onClose={() => (started ? setPanel('pause') : setPanel(null))} />}
+      {panel === 'settings' && <SettingsPanel me={me} onMe={setMe} onClose={() => (started && !inMaze ? setPanel('pause') : setPanel(null))} />}
+      {panel === 'horror' && <Suspense fallback={null}><MazeMenu error={mazeErr} busy={mazeBusy} from={inMaze ? 'maze' : started ? 'world' : 'title'} onStart={(o) => void startMaze(o)} onClose={() => setPanel(started && !inMaze ? 'pause' : null)} /></Suspense>}
+      {inMaze && game.current && <Suspense fallback={null}><Safe name="maze"><MazeHud game={game.current} from={inMaze} blocked={!!panel} onExit={leaveMaze} onRestart={(o) => void startMaze(o)} onMenu={() => setPanel('horror')} onSettings={() => setPanel('settings')} /></Safe></Suspense>}
       {panel === 'journal' && <JournalPanel shared={coupled} onClose={() => setPanel('pause')} />}
       {panel === 'about' && <AboutPanel onClose={() => setPanel(null)} />}
-      {(booting || restoring || (autoOn && !started && !!me?.world?.myRole && me.user.username !== null && !error)) && <Splash text={restoring || me ? 'Returning to your world…' : 'Opening soothe…'} />}
-      {lost && !started && !booting && me && !me.world && <p role="status" className="absolute inset-x-4 top-4 z-30 mx-auto max-w-md rounded-2xl bg-cream/95 px-4 py-3 text-center text-sm font-semibold text-moss shadow">Your previous world is no longer available. Create a new room below, or join your partner's code.</p>}
-      {!started && !booting && me && me.user.username === null && <UsernameSetup me={me} onMe={setMe} onPanel={setPanel} onSignOut={() => { signOut().finally(() => location.reload()) }} />}
-      {!started && !booting && !me && !solo && <Login notice={notice} onPanel={setPanel} onMe={setMe} onGuest={() => { try { sessionStorage.setItem('soothe-guest', '1') } catch { /* fine */ } setSolo(true) }} />}
-      {!started && !booting && !restoring && (solo || (me && me.user.username !== null)) && !(autoOn && !!me?.world?.myRole && !error) && (
+      {!inMaze && (booting || restoring || (autoOn && !started && !!me?.world?.myRole && me.user.username !== null && !error)) && <Splash text={restoring || me ? 'Returning to your world…' : 'Opening soothe…'} />}
+      {lost && !inMaze && !started && !booting && me && !me.world && <p role="status" className="absolute inset-x-4 top-4 z-30 mx-auto max-w-md rounded-2xl bg-cream/95 px-4 py-3 text-center text-sm font-semibold text-moss shadow">Your previous world is no longer available. Create a new room below, or join your partner's code.</p>}
+      {!started && !inMaze && !booting && me && me.user.username === null && <UsernameSetup me={me} onMe={setMe} onPanel={setPanel} onSignOut={() => { signOut().finally(() => location.reload()) }} />}
+      {!started && !inMaze && !booting && !me && !solo && <Login notice={notice} onPanel={setPanel} onMe={setMe} onGuest={() => { try { sessionStorage.setItem('soothe-guest', '1') } catch { /* fine */ } setSolo(true) }} />}
+      {!started && !inMaze && !booting && !restoring && (solo || (me && me.user.username !== null)) && !(autoOn && !!me?.world?.myRole && !error) && (
         <Home onPanel={setPanel} me={me} onMe={setMe} ready={ready} error={error} onPlay={begin}
           onAccount={() => { try { sessionStorage.removeItem('soothe-guest') } catch { /* fine */ } signOut().finally(() => location.reload()) }} />
       )}

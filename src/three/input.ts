@@ -54,6 +54,8 @@ export class Input {
   }
   private noMenu = (e: Event) => e.preventDefault()
 
+  /** a movement key (WASD, arrows, Shift, Space, C, Alt) is held right now */
+  held(k: string) { return this.active && this.keys.has(k) }
   /** a menu is open: stop everything the keys and stick were doing, and ignore them until resumed */
   hold(on: boolean) { this.active = !on; if (on) this.release() }
   /** let go of everything held (a menu opened, or the page went to the background mid-touch and never got its pointerup) */

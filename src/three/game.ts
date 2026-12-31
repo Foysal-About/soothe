@@ -37,6 +37,7 @@ import { COOK_T, DISHES, type Dish } from './cooking'
 import { CLOVER, Paapie } from './paapie'
 import { Ball } from './ball'
 import { sound } from '../audio/sound'
+import { dread } from '../audio/dread'
 import { WorldAudio, stepPower } from '../audio/world'
 import { bakeAtlas, bakeMap } from './minimap'
 import { buildNature, loadNature } from './nature'
@@ -70,6 +71,7 @@ import { ALPENROSE, COVE, FARMSTEAD, MERE, OBSERVATORY } from './outer'
 import { BASE_CAMP } from './ridge'
 import { Dairy } from './farm/dairy'
 import { farmHub } from '../farm/hub'
+import type { MazeMode, MazeOptions } from './maze/mode' // Site Umbra is a lazy chunk, loaded the first time someone goes down
 
 const FOG = 0.0034
 /** metres from x,z to the nearest open water (pond or river), roughly; far away reads as 40 */
@@ -339,7 +341,13 @@ export class Game {
     this.flock.onBaa = (x, z) => sound.baa({ x, y: height(x, z) + 0.7, z }) // heard from where the sheep stands
 
     this.ctl.inCorridor = (x, z) => inRidge(x, z) || walkOK(x, z); this.ctl.noFly = (x, z) => inRidge(x, z); this.ctl.airOK = airOK
-    this.input = new Input(canvas, { rotate: (dx, dy) => { this.lastLook = performance.now(); this.cam.rotate(dx, dy) }, horn: () => this.horn(), zoom: (dy) => this.cam.zoom(dy), click: (e) => this.click(e), wave: () => this.interact(), key: (k) => this.key(k), fly: () => this.toggleFlight(), jump: () => this.jump(), hand: () => this.hand(), drag: () => this.adventure?.drag() })
+    // in Site Umbra the same keys mean other things: F the flashlight, E use, Q a med kit, G the pulse emitter, a click fires
+    this.input = new Input(canvas, {
+      rotate: (dx, dy) => { if (this.maze) return this.maze.look(dx, dy); this.lastLook = performance.now(); this.cam.rotate(dx, dy) },
+      horn: () => { if (!this.maze) this.horn() }, zoom: (dy) => { if (!this.maze) this.cam.zoom(dy) },
+      click: (e) => (this.maze ? this.maze.click(e, canvas) : this.click(e)), wave: () => (this.maze ? this.maze.interact() : this.interact()), key: (k) => (this.maze ? this.maze.key(k) : this.key(k)),
+      fly: () => (this.maze ? this.maze.toggleLight() : this.toggleFlight()), jump: () => { if (!this.maze) this.jump() }, hand: () => (this.maze ? this.maze.useMedkit() : this.hand()), drag: () => (this.maze ? this.maze.fire() : this.adventure?.drag()),
+    })
     this.unsub = onSettings(() => { const s = getSettings(); if (s.quality !== this.qual) this.applyQuality(); this.applySky(); this.shareSky(s) })
     { // the veil for cinematic transitions: a cream wash with the place's name, over the canvas (under nothing that needs a tap)
       const v = this.veil, t = document.createElement('span')
@@ -395,8 +403,47 @@ export class Game {
     this.resize()
   }
 
+  /** Site Umbra, the horror maze, when it is running: the world is neither stepped nor drawn meanwhile */
+  maze: MazeMode | null = null
+  /** what the last descent was (for Try again) */
+  mazeOpts: MazeOptions | null = null
+  private mazeBusy = false
+  /** go down into Site Umbra (or start it over): a dark veil while the facility is built and its shaders compiled */
+  async enterMaze(o: MazeOptions): Promise<boolean> {
+    if (this.mazeBusy || this.disposed) return false
+    this.mazeBusy = true
+    const v = this.veil, t = v.firstElementChild as HTMLElement
+    t.textContent = 'Descending…'; t.style.color = '#cfc8b6'; v.style.background = 'radial-gradient(circle at 50% 45%, #101211, #020202)'; v.style.transition = 'opacity .35s ease'; v.style.opacity = '1'
+    try {
+      const { MazeMode } = await import('./maze/mode')
+      await new Promise((r) => setTimeout(r, 400)) // the veil has painted before the long build starts
+      if (this.disposed) return false
+      this.maze?.dispose(); this.maze = null
+      const T = this.qual === 'auto' ? LADDER[this.gov.lvl] : TIERS[this.qual]
+      if (document.pointerLockElement) document.exitPointerLock()
+      this.maze = new MazeMode(this.renderer, this.input, o, { lite: this.lowQuality || T.sm === 0, shadows: !this.lowQuality && T.sm >= 2048, aniso: Math.min(8, this.renderer.capabilities.getMaxAnisotropy()) })
+      this.mazeOpts = { ...o, seed: this.maze.seed }
+      this.input.release(); this.input.hold(false); this.resize(); this.last = performance.now(); this.gov.skip()
+      return true
+    } catch (e) {
+      console.error('[soothe] Site Umbra failed to start', e); this.maze?.dispose(); this.maze = null
+      return false
+    } finally {
+      this.mazeBusy = false; v.style.transition = 'opacity 1.4s ease'; v.style.opacity = '0'
+    }
+  }
+  /** back up: Site Umbra lets go of everything it made, and the world carries on where it was */
+  exitMaze() {
+    if (!this.maze) return
+    this.maze.dispose(); this.maze = null
+    if (this.horror.on) dread.active(true) // a Nightfall run left paused up here gets its own dread back
+    if (document.pointerLockElement) document.exitPointerLock()
+    this.input.release(); this.resize(); this.last = performance.now(); this.gov.skip()
+  }
+
   /** back to the home screen without reloading: drop the partner connection, return to Momo, stop the keys */
   reset() {
+    this.exitMaze()
     this.travel.reset(); this.mp?.dispose(); this.mp = null; this.picnic.clear(); this.hollow.reset(); this.adventure = new Adventure(this); this.tether.reset(); this.ctl.held = null; this.horror.quit(false)
     this.ball.hide(); this.aim.on = false; this.throwing = false; this.aimRing.visible = this.aimDots.visible = false; this.paapie.setAuthority(true); this.clover.setAuthority(true)
     this.charId = null; this.setRig(new Avatar()); this.teleport(0, 0, 2.1); this.car.v = 0; this.carOwner = 'none'; this.parkCar(); this.bikeOwner = 'none'; this.parkBike()
@@ -456,12 +503,13 @@ export class Game {
     this.baseFov = this.lowQuality ? (a < 1 ? 70 : 2 * Math.atan(Math.tan(35 * Math.PI / 180) / a) * 180 / Math.PI) : a < 0.8 ? 70 : 58
     this.camera.fov = this.baseFov + this.fovX
     this.camera.updateProjectionMatrix()
+    this.maze?.resize(w, h)
     if (!this.cam.zoomed) this.cam.dist = this.lowQuality || a < 0.8 ? BOOM.phone : BOOM.desk // the close shoulder camera, until the player zooms
     this.gov.skip() // a rotation or fullscreen hitch must not count toward a quality change
   }
   private ro = new ResizeObserver(() => this.resize()) // fires after the rotated layout settles, unlike window 'resize'
   /** background (app switch, screen lock, a call): let go of everything held; back: no catch-up frame, no stale frame-rate sample */
-  private vis = () => { if (document.hidden) this.input.release(); else { this.last = performance.now(); this.gov.skip() } }
+  private vis = () => { if (document.hidden) { this.input.release(); this.maze?.pause(true) } else { this.last = performance.now(); this.gov.skip() } }
   /**
    * The GPU dropped the context (memory pressure, or iOS after a long background). three.js re-uploads everything when it
    * is restored; meanwhile a calm dark card, and a reload offer if it never comes back (the position is saved on page hide).
@@ -880,6 +928,11 @@ export class Game {
     // the next frame is booked first: an exception anywhere below used to end the loop for good (the game froze until a reload)
     this.raf = requestAnimationFrame(this.loop)
     const dt = Math.max(1e-4, Math.min(0.05, (now - this.last) / 1000)); this.last = now
+    if (this.maze) { // Site Umbra has the frame: its own scene and camera on this renderer
+      try { this.maze.frame(dt) } catch (e) { this.fault('maze', e) }
+      if (this.qual === 'auto') { const to = this.gov.frame(now, !document.hidden && !this.mazeBusy); if (to !== null) this.applyTier(LADDER[to]) }
+      return
+    }
     try { this.step(dt, now / 1000) } catch (e) { this.fault('step', e) }
     try { this.reflect(dt) } catch (e) { this.fault('reflect', e) }
     try { this.renderer.render(this.scene, this.camera) } catch (e) { this.fault('render', e) }
@@ -1181,7 +1234,7 @@ export class Game {
   }
 
   dispose() {
-    this.disposed = true; cancelAnimationFrame(this.raf); this.audio?.dispose()
+    this.disposed = true; cancelAnimationFrame(this.raf); this.audio?.dispose(); this.maze?.dispose(); this.maze = null
     this.ro.disconnect(); this.input.dispose(); document.removeEventListener('visibilitychange', this.vis); clearTimeout(this.lostT)
     this.canvas.removeEventListener('webglcontextlost', this.ctxLost); this.canvas.removeEventListener('webglcontextrestored', this.ctxBack)
     this.unsub(); this.picnic.dispose(); this.veil.remove(); this.crowd.dispose(); this.refl.dispose()
