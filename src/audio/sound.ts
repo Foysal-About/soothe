@@ -143,7 +143,7 @@ class Sound {
     if (s === this.scene && !force) return
     this.scene = s
     const c = this.core.ctx; if (!c || !this.birds) return
-    if (s === 'maze') { // Site Umbra brings its own sound (maze/audio.ts): no songs, no birds
+    if (s === 'maze') { // Silent Maze brings its own sound (maze/audio.ts): no songs, no birds
       if (this.playing) { this.fadeOut(this.cur, 2.5); this.playing = null }
       this.birds.g.gain.setTargetAtTime(0, c.currentTime, 0.6)
     } else if (s === 'home') {

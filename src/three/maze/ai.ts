@@ -1,51 +1,46 @@
-// The three things loose in Site Umbra. Pure (no three.js): the mode gives them an AIWorld each frame and draws them from
-// their state; ai.test.ts drives them headless.
+// What hunts you in Silent Maze. Pure (no three.js): the mode gives them an AIWorld each frame and draws them from their
+// state; ai.test.ts drives them headless.
 //
-//  Stalker  (E-14 "Tallow")   tall and patient. Patrols, hears footsteps and doors, investigates, chases on sight,
-//                              searches where it lost you (and the lockers there), bashes shut doors, pounds on a sealed
-//                              safe room. It wakes fully when your light is on it.
-//  Watcher  (E-09 "Porcelain") moves only while unobserved, and fast. Seen means in view, in line of sight and lit.
-//  Crawler  (E-22 "Skitter")   lurks in the ducts, comes out in dark corridors, flees a beam held on it, bites and runs.
-import { CELL, DOOR, OPEN, SAFE, WALL, edgeMid, edgeOf, nbOf } from './gen'
+//  Hunter   the map's hunter (the tall one, the Tenant, the Wardens, the raptor...). A state machine:
+//             IDLE → PATROL → INVESTIGATE → CHASE → ATTACK → SEARCH (→ IDLE)
+//           It walks the maze by flow fields (never through walls), hears footsteps, doors and gunfire by path distance,
+//           builds awareness while it sees you, chases with prediction, opens or bashes shut doors, strikes in reach,
+//           searches where it lost you, and grows faster, sharper and more persistent as the run goes on (`threat`).
+//  Watcher  (hospital) moves only while unobserved, and fast. Seen means in view, in line of sight and lit.
+//  Crawler  (ducts) lurks, comes out in dark corridors, flees a beam held on it, bites and runs.
+import { CELL, DOOR, OPEN, WALL, edgeMid, edgeOf, nbOf } from './gen'
 import type { MazeMap, Who } from './map'
-import type { Diff } from './config'
+import type { Diff, HunterDef } from './config'
 
-export type Kind = 'stalker' | 'watcher' | 'crawler'
-export type Cue = 'alert' | 'growl' | 'step' | 'bang' | 'creak' | 'scrape' | 'snap' | 'miss' | 'hiss' | 'screech' | 'search' | 'emerge'
+export type Kind = 'hunter' | 'watcher' | 'crawler'
+export type HState = 'idle' | 'patrol' | 'investigate' | 'chase' | 'attack' | 'search'
+export type Cue = 'alert' | 'growl' | 'step' | 'bang' | 'creak' | 'scrape' | 'miss' | 'hiss' | 'screech' | 'search' | 'emerge'
 export interface Noise { x: number; z: number; r: number }
 export interface Me {
   x: number; z: number; vx: number; vz: number
   crouch: boolean
-  /** the locker the player is in, or -1 */
-  hidden: number
-  /** inside a sealed safe room */
-  safe: boolean
   /** the flashlight is on and has charge */
   light: boolean
   dead: boolean
 }
 export interface AIWorld {
   map: MazeMap; me: Me; diff: Diff
-  /** 0..1: how far the run has got (cards and generators); everything sharpens with it */
+  /** 0..1: rage. Grows with time survived and access items found; everything sharpens with it */
   threat: number
   noises: Noise[]
   /** cells the player passed through lately (newest last) */
   heat: number[]
-  /** how lit a point is by the facility's lamps, 0..1 */
+  /** how lit a point is by the maze's lamps, 0..1 */
   lit(x: number, z: number): number
   /** how strongly the flashlight beam falls on a point, 0..1 (cone, range, line of sight) */
   beam(x: number, y: number, z: number): number
   /** the player can see this creature right now (in view, in line of sight, lit) */
   seen(c: Creature): boolean
-  /** hiding lockers: where each stands and which way its door faces */
-  lockers: readonly { x: number; z: number; yaw: number }[]
   rand(): number
-  hit(c: Creature, dmg: number, how: 'claw' | 'snap' | 'bite' | 'drag'): void
+  hit(c: Creature, dmg: number, how: 'claw' | 'snap' | 'bite'): void
   cue(c: Creature, s: Cue): void
   /** a creature opens a shut door (loud: bashed in) */
   force(e: number, loud: boolean): void
-  /** the player is dragged out of a locker */
-  pull(locker: number): void
 }
 
 export const angDiff = (a: number, b: number) => Math.atan2(Math.sin(b - a), Math.cos(b - a))
@@ -60,7 +55,7 @@ export abstract class Creature {
   state = 'off'; st = 0
   /** drawn at all (the crawler vanishes into the ducts) */
   shown = false
-  /** the pulse emitter: slowed, and briefly stunned */
+  /** the plasma gun: slowed, and briefly stunned */
   slow = 0; stun = 0
   /** gait cycles walked; attack wind-up 0..1; pose (the watcher's frozen poses) */
   phase = 0; atk = 0; pose = 0
@@ -74,17 +69,20 @@ export abstract class Creature {
   place(m: MazeMap, c: number) { const p = m.center(c); this.x = p.x; this.z = p.z }
   dist(w: AIWorld) { return Math.hypot(w.me.x - this.x, w.me.z - this.z) }
   cell(m: MazeMap) { return m.cellAt(this.x, this.z) }
+  /** 0..1: how hard it is after you (bodies and sound read it) */
+  get hot() { return 0 }
   abstract update(w: AIWorld, dt: number): void
-  /** the pulse emitter hit it */
-  zap(secs: number) { this.slow = secs; this.stun = 0.9 }
+  /** a plasma bolt hit it */
+  zap(secs: number) { this.slow = secs; this.stun = 2.2 }
 
   protected face(tx: number, tz: number, k: number) { this.yaw += angDiff(this.yaw, Math.atan2(tx - this.x, tz - this.z)) * Math.min(1, k) }
 
   /**
    * Walk toward a point through the maze at v m/s, cutting corners where the body fits and lining up on doorways.
    * Returns the path length left (m), or -1 when there is no way there. A shut door ahead stops it and sets `door`.
+   * `turn` (rad/s) caps how fast it can swing round: a body that cannot turn slows right down on a corner.
    */
-  protected travel(w: AIWorld, tx: number, tz: number, v: number, dt: number, r = 0.34): number {
+  protected travel(w: AIWorld, tx: number, tz: number, v: number, dt: number, r = 0.34, turn = 0): number {
     const m = w.map, c = m.cellAt(this.x, this.z), t = m.cellAt(tx, tz)
     this.door = -1
     if (c < 0 || t < 0) { this.v = 0; return -1 }
@@ -105,8 +103,11 @@ export abstract class Creature {
     }
     const dx = ax - this.x, dz = az - this.z, d = Math.hypot(dx, dz), x0 = this.x, z0 = this.z
     if (d > 1e-4) {
-      const s = Math.min(d, v * dt); this.x += (dx / d) * s; this.z += (dz / d) * s
-      this.yaw += angDiff(this.yaw, Math.atan2(dx, dz)) * Math.min(1, dt * 7)
+      const want = Math.atan2(dx, dz), off = angDiff(this.yaw, want)
+      let s = Math.min(d, v * dt)
+      if (turn > 0) { this.yaw += Math.max(-turn * dt, Math.min(turn * dt, off)); s *= Math.max(0.22, Math.cos(Math.min(Math.PI / 2, Math.abs(off)))) }
+      else this.yaw += off * Math.min(1, dt * 7)
+      this.x += (dx / d) * s; this.z += (dz / d) * s
     }
     const p = this.p; p.x = this.x; p.z = this.z; m.collide(p, r, this.who === 'crawler'); this.x = p.x; this.z = p.z
     const moved = Math.hypot(this.x - x0, this.z - z0)
@@ -131,57 +132,70 @@ export abstract class Creature {
   }
 }
 
-/* ------------------------------------------------------------------ E-14, the tall one ------------------------------------------------------------------ */
+/* ------------------------------------------------------------------ the hunter ------------------------------------------------------------------ */
 
-export class Stalker extends Creature {
-  readonly kind = 'stalker' as const
+export class Hunter extends Creature {
+  readonly kind = 'hunter' as const
   protected readonly who = 'stalker' as const
+  declare state: HState | 'off'
+  readonly spec: HunterDef
   /** 0..1+: how sure it is that something is there (1 = it charges) */
   aware = 0
-  /** looking round while it waits (radians, for the head) */
+  /** looking round while it stands (radians, for the head) */
   look = 0
-  protected stride = 1.95
+  /** beating on a shut door (bodies pound it) */
+  bashing = false
+  private struck = false
   private lx = 0; private lz = 0; private lt = 99; private lvx = 0; private lvz = 0
-  private tx = 0; private tz = 0; private wait = 0; private searchT = 0; private grace = 0
-  private bangs = 0; private doorE = -1; private resume = 'patrol'
-  private hid = -1; private known = -1; private checked = new Set<number>(); private sniff = -1
-  private sawT = 0
+  private tx = 0; private tz = 0; private wait = 0; private searchT = 0; private doorT = 0; private bangs = 0
 
-  spawn(w: AIWorld, c: number, grace: number) { this.place(w.map, c); this.shown = true; this.grace = grace; this.set('patrol'); this.pick(w) }
-  /** it heard breathing in a locker: it goes straight for that door */
-  found(locker: number) { this.known = locker; this.hid = locker; this.grace = 0; this.set('locker') }
-  get chasing() { return this.state === 'chase' || this.state === 'windup' || this.state === 'locker' || this.state === 'bash' }
+  constructor(spec: HunterDef) { super(); this.spec = spec; this.stride = (spec.body === 'beast' ? 2.3 : 1.95) * spec.scale }
+
+  get chasing() { return this.state === 'chase' || this.state === 'attack' }
+  get hot() { return this.chasing ? 1 : this.state === 'investigate' ? 0.4 : 0 }
+
+  /** placed somewhere and standing still (IDLE) for `secs` before it starts its rounds */
+  spawn(w: AIWorld, c: number, secs: number) { this.place(w.map, c); this.shown = true; this.set('idle'); this.wait = secs; this.aware = 0 }
+  /** it senses roughly where you are (the director's nudge, a lift alarm): it comes to look, unless it is already after you */
+  sense(w: AIWorld, x: number, z: number, exact = false) {
+    if (this.state === 'off' || this.chasing) return
+    const j = exact ? 0 : CELL * 0.8, tx = x + (w.rand() - 0.5) * j * 2, tz = z + (w.rand() - 0.5) * j * 2
+    const ok = w.map.cellAt(tx, tz) >= 0
+    this.go('investigate', ok ? tx : x, ok ? tz : z); this.aware = Math.max(this.aware, 0.5); w.cue(this, 'search')
+  }
 
   /** it sees the player: in front of it (or very close), within a range set by their light, in line of sight */
   sees(w: AIWorld): boolean {
-    const me = w.me; if (me.hidden >= 0 || me.safe || me.dead) return false
+    const me = w.me; if (me.dead) return false
     const dx = me.x - this.x, dz = me.z - this.z, d = Math.hypot(dx, dz)
     let range = me.light ? 24 : w.lit(me.x, me.z) > 0.3 ? 14 : 6.5
     if (me.crouch) range *= 0.65
-    range *= w.diff.sight * (1 + 0.15 * w.threat)
+    range *= this.spec.sight * w.diff.sight * (1 + 0.25 * w.threat)
     if (d > range) return false
-    if (d > 2.2 && Math.abs(angDiff(this.yaw, Math.atan2(dx, dz))) > 1.3) return false
+    if (d > 2.2 && Math.abs(angDiff(this.yaw, Math.atan2(dx, dz))) > this.spec.fov) return false
     return w.map.los(this.x, this.z, me.x, me.z)
   }
 
-  private go(s: string, x: number, z: number) { this.set(s); this.tx = x; this.tz = z; this.wait = 0 }
+  private go(s: HState, x: number, z: number) { this.set(s); this.tx = x; this.tz = z; this.wait = 0 }
+  private chase(w: AIWorld) { this.set('chase'); this.aware = 1; this.doorT = 0; w.cue(this, 'alert') }
+  /** the next patrol point: junctions and rooms, more and more often where the player has been lately */
   private pick(w: AIWorld) {
     const m = w.map, R = w.rand, mc = m.cellAt(w.me.x, w.me.z), here = this.cell(m), fm = mc >= 0 ? m.flow(mc, 'stalker') : null
     for (let tries = 0; tries < 40; tries++) {
-      // now and then it drifts toward where the player has been lately: never straight onto them
-      let c = w.heat.length && R() < 0.3 + 0.35 * w.threat ? w.heat[Math.floor(R() * w.heat.length)] : Math.floor(R() * m.N)
-      if (c === here || (fm && fm[c] >= 0 && fm[c] < 3)) continue
-      if (open(m, c) < 3 && m.L.room[c] < 0 && R() < 0.7) continue // junctions and rooms, mostly
-      if (m.flow(c, 'stalker')[here] < 0) { c = -1; continue }
+      const c = w.heat.length && R() < 0.25 + 0.55 * w.threat ? w.heat[Math.floor(R() * w.heat.length)] : Math.floor(R() * m.N)
+      if (c === here || (fm && fm[c] >= 0 && fm[c] < 2 && w.threat < 0.6)) continue
+      if (open(m, c) < 3 && m.L.room[c] < 0 && R() < 0.6) continue
+      if (m.flow(c, 'stalker')[here] < 0) continue
       const p = m.center(c); this.tx = p.x + (R() - 0.5) * 1.2; this.tz = p.z + (R() - 0.5) * 1.2; return
     }
   }
-  private goSearch(w: AIWorld) {
-    this.set('search'); this.checked.clear(); this.searchT = (12 + w.rand() * 8) * w.diff.persist
+  private goSearch(w: AIWorld, k = 1) {
+    this.set('search'); this.searchT = (10 + w.rand() * 8) * w.diff.persist * (1 + 0.4 * w.threat) * k; this.wait = 0
     // it guesses: a little further along the way the player was heading
-    const k = Math.min(2.2, this.lt + 0.8), x = this.lx + this.lvx * k, z = this.lz + this.lvz * k
+    const g = Math.min(2.2, this.lt + 0.8), x = this.lx + this.lvx * g, z = this.lz + this.lvz * g
     if (w.map.cellAt(x, z) >= 0 && w.map.los(this.lx, this.lz, x, z)) { this.tx = x; this.tz = z } else { this.tx = this.lx; this.tz = this.lz }
   }
+  /** while searching: a cell or three from where it lost you */
   private wander(w: AIWorld) {
     const m = w.map, lc = m.cellAt(this.lx, this.lz); if (lc < 0) return
     const f = m.flow(lc, 'stalker'), cand: number[] = []
@@ -189,124 +203,105 @@ export class Stalker extends Creature {
     if (!cand.length) return
     const p = m.center(cand[Math.floor(w.rand() * cand.length)]); this.tx = p.x + (w.rand() - 0.5); this.tz = p.z + (w.rand() - 0.5)
   }
+  /** sounds by walking distance: the loudest one in reach draws it (INVESTIGATE) */
   private listen(w: AIWorld) {
     const m = w.map, here = this.cell(m); if (here < 0) return
     let best: { x: number; z: number; k: number } | null = null
     for (const n of w.noises) {
       const nc = m.cellAt(n.x, n.z); if (nc < 0) continue
       const steps = m.flow(nc, 'sound')[here]; if (steps < 0) continue
-      const reach = (n.r * w.diff.hear * (1 + 0.25 * w.threat)) / CELL, k = 1 - steps / Math.max(0.01, reach)
+      const reach = (n.r * w.diff.hear * this.spec.hear * (1 + 0.3 * w.threat)) / CELL, k = 1 - steps / Math.max(0.01, reach)
       if (k > 0 && (!best || k > best.k)) best = { x: n.x, z: n.z, k }
     }
     if (!best) return
     this.aware = Math.min(0.95, this.aware + 0.12 + 0.25 * best.k)
     if (this.state !== 'investigate' || best.k > 0.5) { if (this.state !== 'investigate') w.cue(this, 'search'); this.go('investigate', best.x, best.z) }
   }
+  /** sight and sound while it is not chasing; true when it has just started a chase */
+  private perceive(w: AIWorld, dt: number, see: boolean, d: number): boolean {
+    if (see) this.aware = Math.min(1.2, this.aware + dt * w.diff.react * (0.5 + 2.6 * Math.max(0, 1 - d / 15)) * (1 + 0.5 * w.threat))
+    else this.aware = Math.max(0, this.aware - dt * 0.12)
+    if (see && (this.aware >= 1 || d < 3)) { this.chase(w); return true }
+    if (see && this.aware > 0.3 && this.state !== 'investigate') { this.go('investigate', w.me.x, w.me.z); w.cue(this, 'search') }
+    this.listen(w)
+    return false
+  }
+  /** at a shut door: the tall ones open it in a moment, the raptor beats it in. True while busy with it */
+  private atDoor(w: AIWorld, dt: number, calm: boolean): boolean {
+    if (this.door < 0) { this.doorT = 0; this.bashing = false; this.bangs = 0; return false }
+    const need = this.spec.door * (calm ? 1.8 : 1), bash = this.spec.door > 0.6
+    this.v = 0; this.bashing = bash
+    if (this.doorT === 0 && !bash) w.cue(this, 'creak')
+    this.doorT += dt
+    if (bash && this.doorT > 0.45 * (this.bangs + 1)) { this.bangs++; w.cue(this, 'bang') }
+    if (this.doorT >= need) { w.force(this.door, bash); this.doorT = 0; this.bashing = false; this.bangs = 0 }
+    return true
+  }
 
   update(w: AIWorld, dt: number) {
     if (this.state === 'off') return
     this.st += dt
-    const me = w.me, d = this.dist(w), see = this.sees(w)
-    if (see) { this.lx = me.x; this.lz = me.z; this.lt = 0; this.lvx = me.vx; this.lvz = me.vz; this.sawT += dt } else { this.lt += dt; this.sawT = 0 }
-    // the player ducked into a locker while it was watching: it knows which one
-    if (me.hidden >= 0 && this.hid < 0 && this.lt < 0.9 && (this.state === 'chase' || this.state === 'windup' || this.aware > 0.7)) this.known = me.hidden
-    if (me.hidden < 0) this.known = -1
-    this.hid = me.hidden
+    const me = w.me, d = this.dist(w), see = this.sees(w), S = this.spec
+    if (see) { this.lx = me.x; this.lz = me.z; this.lt = 0; this.lvx = me.vx; this.lvz = me.vz } else this.lt += dt
     if (this.slow > 0) this.slow -= dt
-    if (this.stun > 0) { this.stun -= dt; this.v = 0; this.atk = 0; return }
-    const k = (this.slow > 0 ? 0.35 : 1) * (1 + 0.12 * w.threat)
-    if (this.grace > 0) { // asleep where it stands for the first moments of the run, unless you walk right into it
-      this.grace -= dt; this.v = 0; this.look = Math.sin(this.st * 0.4) * 0.3
-      if (!(see && d < 5)) return
-      this.grace = 0
-    }
-    // a light shone full in its face: it knows exactly where you are
-    if (me.light && me.hidden < 0 && !me.safe && w.beam(this.x, 2.0, this.z) > 0.3 && w.map.los(this.x, this.z, me.x, me.z) && this.state !== 'chase' && this.state !== 'windup') { this.aware = 1; this.lx = me.x; this.lz = me.z; this.lt = 0; this.set('chase'); w.cue(this, 'alert') }
+    if (this.stun > 0) { this.stun -= dt; this.v = 0; this.atk = 0; this.bashing = false; return }
+    const k = (this.slow > 0 ? 0.4 : 1) * w.diff.speed * (1 + 0.3 * w.threat)
+    // a light held full in its face: it knows exactly where you are
+    if (!this.chasing && me.light && !me.dead && w.beam(this.x, 2.0 * S.scale, this.z) > 0.3 && w.map.los(this.x, this.z, me.x, me.z)) { this.lx = me.x; this.lz = me.z; this.lt = 0; this.chase(w) }
     this.look *= 1 - Math.min(1, dt * 2)
 
     switch (this.state) {
+      case 'idle': {
+        this.v = 0; this.look = Math.sin(this.st * 0.9) * 0.9
+        if (this.perceive(w, dt, see, d)) break
+        if (this.state === 'idle' && (this.wait -= dt) <= 0) { this.set('patrol'); this.pick(w) }
+        break
+      }
       case 'patrol': case 'investigate': case 'search': {
-        if (this.state === 'search' && (this.searchT -= dt) <= 0) { this.set('patrol'); this.pick(w); break }
-        if (see) this.aware = Math.min(1.2, this.aware + dt * w.diff.react * (0.45 + 2.4 * Math.max(0, 1 - d / 16)))
-        else this.aware = Math.max(0, this.aware - dt * 0.15)
-        if (this.aware >= 1 && see) { this.set('chase'); w.cue(this, 'alert'); break }
-        if (see && this.aware > 0.3 && this.state !== 'investigate') this.go('investigate', me.x, me.z)
-        this.listen(w)
-        if (this.sniff >= 0) { // standing at a locker, listening at the door
-          this.v = 0; const L = w.lockers[this.sniff]; this.face(L.x, L.z, dt * 4)
-          if (this.st > 1.8) { if (me.hidden === this.sniff) { this.known = this.sniff; this.set('locker') } else { this.sniff = -1; this.st = 0 } }
-          break
-        }
+        if (this.perceive(w, dt, see, d)) break
+        if (this.state === 'search' && (this.searchT -= dt) <= 0) { this.set('idle'); this.wait = 1.5 + w.rand() * 2; break }
         if (this.wait > 0) { this.wait -= dt; this.v = 0; this.look = Math.sin(this.st * 1.3) * 0.9; break }
-        const v = this.state === 'patrol' ? w.diff.walk * k * (0.85 + 0.25 * Math.sin(this.st * 0.37)) : w.diff.walk * k * 1.45
+        const v = this.state === 'patrol' ? S.walk * k * (0.9 + 0.15 * Math.sin(this.st * 0.37)) : S.walk * k * (this.state === 'investigate' ? 1.6 : 1.25)
         const left = this.travel(w, this.tx, this.tz, v, dt)
-        if (this.door >= 0) { w.force(this.door, false); w.cue(this, 'creak'); this.wait = 0.7; break } // it just opens doors when nothing is up
-        if (left > 0.7) {
-          if (this.state === 'search') w.lockers.forEach((L, i) => { // passing a locker while searching: it may stop and listen at it
-            if (this.sniff < 0 && !this.checked.has(i) && Math.hypot(L.x - this.x, L.z - this.z) < 1.5) { this.checked.add(i); if (w.rand() < w.diff.check * (1 + w.threat)) { this.sniff = i; this.st = 0 } }
-          })
-          break
-        }
-        if (this.state === 'investigate') { this.lx = this.tx; this.lz = this.tz; this.lt = 0; this.lvx = this.lvz = 0; this.goSearch(w); this.searchT *= 0.6; break }
-        if (this.state === 'search') { if (left < 0) { this.set('patrol'); this.pick(w) } else { this.wander(w); this.wait = 1 + w.rand() * 1.8 } break }
-        this.wait = 1 + w.rand() * 3; if (w.rand() < 0.15) this.look = 0; this.pick(w)
+        if (this.atDoor(w, dt, true)) break
+        if (left > 0.7) break
+        if (this.state === 'investigate') { this.lx = this.tx; this.lz = this.tz; this.lt = 0; this.lvx = this.lvz = 0; this.goSearch(w, 0.6); break }
+        if (this.state === 'search') { if (left < 0) { this.set('patrol'); this.pick(w) } else { this.wander(w); this.wait = 0.8 + w.rand() * 1.6 } break }
+        this.wait = 1 + w.rand() * 2.5 * (1 - 0.6 * w.threat); this.pick(w)
         break
       }
       case 'chase': {
-        if (me.safe) { this.set('pound'); this.bangs = 0; break }
-        if (me.hidden >= 0) { if (this.known >= 0) this.set('locker'); else this.goSearch(w); break }
-        if (!see && this.lt > 2.6 * w.diff.persist) { this.goSearch(w); break }
+        if (me.dead) { this.goSearch(w); break }
+        if (!see && this.lt > S.persist * w.diff.persist * (1 + 0.5 * w.threat)) { this.goSearch(w); break }
         const t = Math.min(this.lt, 1.2), px = see ? me.x : this.lx + this.lvx * t, pz = see ? me.z : this.lz + this.lvz * t
-        const tx = w.map.cellAt(px, pz) >= 0 ? px : this.lx, tz = w.map.cellAt(px, pz) >= 0 ? pz : this.lz
-        this.travel(w, tx, tz, w.diff.chase * k * Math.min(1, 0.5 + this.st * 0.7), dt)
-        if (this.door >= 0) { this.doorE = this.door; this.resume = 'chase'; this.bangs = 0; this.set('bash'); break }
-        if (see && d < 1.8) { this.set('windup'); w.cue(this, 'growl') }
+        const ok = w.map.cellAt(px, pz) >= 0
+        this.travel(w, ok ? px : this.lx, ok ? pz : this.lz, S.run * k * Math.min(1, 0.55 + this.st * 0.6), dt, 0.34, S.turn)
+        if (this.atDoor(w, dt, false)) break
+        if (see && d < S.reach * 0.85) { this.set('attack'); this.struck = false; w.cue(this, 'growl') }
         break
       }
-      case 'windup': {
-        this.v = 0; this.face(me.x, me.z, dt * 8); this.atk = Math.min(1, this.st / 0.55)
-        if (this.st >= 0.55) {
-          this.atk = 0
-          if (d < 2.3 && me.hidden < 0 && !me.safe && w.map.los(this.x, this.z, me.x, me.z)) { w.hit(this, w.diff.hit, 'claw'); this.set('recoil') }
-          else { w.cue(this, 'miss'); this.set('chase') }
+      case 'attack': {
+        const wind = S.windup / (1 + 0.25 * w.threat)
+        this.face(me.x, me.z, dt * 8)
+        if (!this.struck) {
+          this.v = 0; this.atk = Math.min(1, this.st / wind)
+          if (this.st >= wind) {
+            this.struck = true; this.atk = 0
+            if (d < S.reach + 0.35 && !me.dead && w.map.los(this.x, this.z, me.x, me.z)) w.hit(this, Math.round(S.dmg * w.diff.dmg), 'claw')
+            else w.cue(this, 'miss')
+          }
+          break
         }
-        break
-      }
-      case 'recoil': { // after a blow it steps back a moment: the player's chance to run
-        const dx = this.x - me.x, dz = this.z - me.z, l = Math.hypot(dx, dz) || 1
-        this.travel(w, this.x + (dx / l) * 1.5, this.z + (dz / l) * 1.5, 0.7, dt); this.face(me.x, me.z, dt * 5)
-        if (this.st > 1.9) { if (see) this.set('chase'); else this.goSearch(w) }
-        break
-      }
-      case 'bash': { // a shut door between it and you: three blows and it is through
-        this.v = 0
-        if (this.st > 0.42 * (this.bangs + 1)) { this.bangs++; w.cue(this, 'bang') }
-        if (this.bangs >= 3) { w.force(this.doorE, true); this.set(this.resume) }
-        break
-      }
-      case 'locker': {
-        if (me.hidden !== this.known) { this.set(see ? 'chase' : 'search'); this.checked.clear(); this.searchT = 6; break }
-        const L = w.lockers[this.known], fx = L.x + Math.sin(L.yaw) * 0.95, fz = L.z + Math.cos(L.yaw) * 0.95
-        if (Math.hypot(fx - this.x, fz - this.z) > 0.45) { this.travel(w, fx, fz, w.diff.chase * k * 0.8, dt); if (this.door >= 0) w.force(this.door, true); this.st = 0; break }
-        this.v = 0; this.face(L.x, L.z, dt * 6); this.atk = Math.min(1, this.st / 0.8)
-        if (this.st > 0.8) { this.atk = 0; w.pull(this.known); w.hit(this, Math.round(w.diff.hit * 0.85), 'drag'); this.known = -1; this.set('recoil') }
-        break
-      }
-      case 'pound': { // you sealed yourself in: it beats on the door, then loses interest
-        const sc = w.map.L.edge.findIndex((k2, e) => k2 === SAFE && w.map.sealed[e] === 1 && Math.hypot(edgeMid(w.map.W, e).x - me.x, edgeMid(w.map.W, e).z - me.z) < CELL * 2.5)
-        if (!me.safe) { this.set(see ? 'chase' : 'search'); break }
-        if (sc >= 0) {
-          const m = edgeMid(w.map.W, sc), left = this.travel(w, m.x, m.z, w.diff.walk * k * 1.5, dt)
-          if (left >= 0 && Math.hypot(m.x - this.x, m.z - this.z) < 1.6) { this.v = 0; if (this.st > 0.7 * (this.bangs + 1)) { this.bangs++; w.cue(this, 'bang') } }
-        }
-        if (this.bangs >= 5 || this.st > 9) { this.aware = 0.4; this.set('patrol'); this.pick(w); this.wait = 2 }
+        if (this.st < wind + 0.6) { const dx = this.x - me.x, dz = this.z - me.z, l = Math.hypot(dx, dz) || 1; this.travel(w, this.x + (dx / l), this.z + (dz / l), 0.8, dt); this.face(me.x, me.z, dt * 5) } // it steps back a moment: the player's chance to run
+        else this.v = 0
+        if (this.st >= wind + S.recover * (1 - 0.3 * w.threat)) { if (see) this.set('chase'); else this.goSearch(w) }
         break
       }
     }
   }
 }
 
-/* ------------------------------------------------------------------ E-09, the porcelain one ------------------------------------------------------------------ */
+/* ------------------------------------------------------------------ the porcelain one ------------------------------------------------------------------ */
 
 export const WATCH_POSES = 5
 
@@ -322,6 +317,7 @@ export class Watcher extends Creature {
 
   spawn(w: AIWorld) { const c = this.far(w, 7, 11); if (c < 0) return; this.place(w.map, c); this.shown = true; this.set('stalk'); this.pose = Math.floor(w.rand() * WATCH_POSES) }
   zap(secs: number) { this.frozen = secs + 1; this.slow = secs }
+  get hot() { return this.state === 'stalk' ? 0.6 : 0 }
 
   update(w: AIWorld, dt: number) {
     if (this.state === 'off') return
@@ -338,7 +334,7 @@ export class Watcher extends Creature {
           if (this.moved > 0.8) { this.pose = (this.pose + 1 + Math.floor(w.rand() * (WATCH_POSES - 1))) % WATCH_POSES; this.moved = 0 }
           this.face(me.x, me.z, 1)
         }
-        if (me.safe || me.hidden >= 0 || me.dead) { if (this.st > 14) this.set('relocate'); break }
+        if (me.dead) { if (this.st > 14) this.set('relocate'); break }
         if (see || this.unseen < 0.12) break
         const d = this.dist(w)
         if (d < 1.3) { if (this.unseen > 0.3) { w.hit(this, w.diff.snap, 'snap'); this.set('relocate') } break }
@@ -360,7 +356,7 @@ export class Watcher extends Creature {
   }
 }
 
-/* ------------------------------------------------------------------ E-22, the crawler ------------------------------------------------------------------ */
+/* ------------------------------------------------------------------ the crawler ------------------------------------------------------------------ */
 
 export class Crawler extends Creature {
   readonly kind = 'crawler' as const
@@ -372,6 +368,7 @@ export class Crawler extends Creature {
 
   wake(w: AIWorld) { if (this.state !== 'off') return; this.set('lurk'); this.lurkT = 8 + w.rand() * 10 }
   zap(secs: number) { this.slow = secs; this.stun = 0.6; if (this.state === 'hunt') this.burn = 9 } // it bolts on its next step
+  get hot() { return this.state === 'hunt' ? 0.8 : 0 }
 
   update(w: AIWorld, dt: number) {
     if (this.state === 'off') return
@@ -384,7 +381,7 @@ export class Crawler extends Creature {
         this.shown = false; this.v = 0
         const loud = w.noises.some((n) => n.r > 9) ? 2.5 : 1
         if ((this.lurkT -= dt * loud * (1 + 0.5 * w.threat)) > 0) break
-        if (me.safe || me.hidden >= 0 || me.dead || w.lit(me.x, me.z) > 0.35) { this.lurkT = 4; break }
+        if (me.dead || w.lit(me.x, me.z) > 0.35) { this.lurkT = 4; break }
         // out of a duct where it can, else any dark corridor out of sight, three to five cells away
         const c = this.far(w, 3, 5); if (c < 0) { this.lurkT = 5; break }
         let x = m.center(c).x, z = m.center(c).z
@@ -393,7 +390,7 @@ export class Crawler extends Creature {
         break
       }
       case 'hunt': {
-        if (me.safe || me.hidden >= 0 || me.dead) { this.flee(w); break }
+        if (me.dead) { this.flee(w); break }
         const b = w.beam(this.x, 0.5, this.z)
         this.burn = b > 0.2 ? this.burn + dt * (0.6 + b) : Math.max(0, this.burn - dt * 0.4)
         if (this.burn > 0.6) { w.cue(this, 'screech'); this.flee(w); break }

@@ -1,9 +1,10 @@
-// Site Umbra's meshes, built from a Layout. Static geometry (walls, floor, ceiling, furniture, pipes, decals, signs) is
+// Silent Maze's meshes, built from a Layout in a map's theme. Static geometry (walls, floor, ceiling, furniture, pipes, decals, signs) is
 // merged per material per 4×4-cell chunk, so a frame draws a few dozen meshes that frustum- and distance-cull as blocks.
 // UVs are baked from world position (triplanar by face), so walls run seamlessly and props need no unwrapping. Doors,
-// items, generator lamps and fans, the exit's blast doors and the lamp fixtures stay separate because they change.
+// items, the exit's blast doors and the lamp fixtures stay separate because they change.
 import * as THREE from 'three'
-import { CEIL, CELL, DOOR, DOOR_H, DOOR_W, DX, DZ, EXIT, EXIT_W, LOCK, OPEN, SAFE, VENT, VENT_H, VENT_W, WALL, WALL_T, cellsOf, cx, cz, edgeMid, edgeOf, nbOf, type Gen, type Item, type Layout, type RoomKind } from './gen'
+import { CEIL, CELL, DOOR, DOOR_H, DOOR_W, DX, DZ, EXIT, EXIT_W, LOCK, OPEN, VENT, VENT_H, VENT_W, WALL, WALL_T, cellsOf, cx, cz, edgeMid, edgeOf, nbOf, type Item, type Layout, type RoomKind } from './gen'
+import type { PropKind, Theme } from './config'
 import type { Box, MazeMap } from './map'
 import { DECAL, SIGNS, WRITING, textures } from './textures'
 
@@ -71,15 +72,12 @@ const COL = {
 }
 
 export interface DoorView { e: number; kind: number; x: number; z: number; alongZ: boolean; leaf: THREE.Object3D; leaf2?: THREE.Object3D; reader: THREE.MeshBasicMaterial[]; open: number }
-export interface ItemView { it: Item; mesh: THREE.Object3D; taken: boolean }
-export interface GenView { g: Gen; lamp: THREE.MeshBasicMaterial; fan: THREE.Object3D; on: boolean; x: number; z: number; parts: THREE.Object3D[] }
+export interface ItemView { it: Item; mesh: THREE.Object3D; taken: boolean; glow?: THREE.Sprite }
 export interface Level {
   group: THREE.Group
   chunks: { obj: THREE.Object3D; x: number; z: number }[]
   doors: DoorView[]; doorAt: Map<number, DoorView>
   items: ItemView[]
-  gens: GenView[]
-  lockers: { x: number; z: number; yaw: number }[]
   /** lamp fixtures: one instance per Layout lamp (tubes and wall lamps in separate meshes) */
   tubes: THREE.InstancedMesh; wallLamps: THREE.InstancedMesh; lampSlot: number[]
   glints: THREE.Points
@@ -87,10 +85,11 @@ export interface Level {
   dispose(): void
 }
 
-const SIGN_OF: Partial<Record<RoomKind, string>> = { medbay: 'MEDICAL', lab: 'LABORATORY', office: 'RECORDS', storage: 'STORAGE', server: 'SERVERS', cells: 'HOLDING', start: 'HOLDING', generator: 'GENERATOR', safe: 'SAFE ROOM' }
+const SIGN_OF: Partial<Record<RoomKind, string>> = { medbay: 'MEDICAL', ward: 'MEDICAL', lab: 'LABORATORY', office: 'RECORDS', storage: 'STORAGE', server: 'SERVERS', cells: 'HOLDING' }
 
-export function buildLevel(L: Layout, map: MazeMap, opts: { lite: boolean; aniso: number }): Level {
-  const T = textures(opts.lite ? 256 : 512, opts.aniso)
+export function buildLevel(L: Layout, map: MazeMap, th: Theme, opts: { lite: boolean; aniso: number }): Level {
+  const T = textures(opts.lite ? 256 : 512, opts.aniso, th)
+  const DOORC = C(th.door), FRAME = C(th.frame)
   /* ---------------- materials ---------------- */
   const std = (o: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(o)
   const mats: Record<MatKey, THREE.Material> = {
@@ -114,7 +113,7 @@ export function buildLevel(L: Layout, map: MazeMap, opts: { lite: boolean; aniso
   }
   const box = (m: MatKey, x: number, y: number, z: number, sx: number, sy: number, sz: number, col: THREE.Color, yaw = 0) => bag(x, z, m).box(x, y, z, sx, sy, sz, col, yaw)
   const M4 = new THREE.Matrix4(), Q = new THREE.Quaternion(), V = new THREE.Vector3(), S1 = new THREE.Vector3(1, 1, 1), YA = new THREE.Vector3(0, 1, 0), XA = new THREE.Vector3(1, 0, 0), ZA = new THREE.Vector3(0, 0, 1)
-  const cyl = new THREE.CylinderGeometry(1, 1, 1, 10, 1), cylLo = new THREE.CylinderGeometry(1, 1, 1, 6, 1)
+  const cyl = new THREE.CylinderGeometry(1, 1, 1, 10, 1), cylLo = new THREE.CylinderGeometry(1, 1, 1, 6, 1), sph = new THREE.SphereGeometry(1, 8, 6)
   /** a cylinder of radius r and length l, centred at (x,y,z), along an axis ('y' upright, 'x' or 'z' lying) */
   const tube = (m: MatKey, x: number, y: number, z: number, r: number, l: number, axis: 'x' | 'y' | 'z', col: THREE.Color, lo = false) => {
     Q.setFromAxisAngle(axis === 'x' ? ZA : axis === 'z' ? XA : YA, axis === 'y' ? 0 : Math.PI / 2)
@@ -132,7 +131,7 @@ export function buildLevel(L: Layout, map: MazeMap, opts: { lite: boolean; aniso
   }
 
   /* ---------------- walls, floor, ceiling ---------------- */
-  const roomTint = (c: number) => { const r = L.room[c]; if (r < 0) return COL.white; const k = L.rooms[r].kind; return k === 'cells' || k === 'start' ? COL.wallCell : k === 'lab' || k === 'medbay' || k === 'safe' ? COL.wallRoom : COL.white }
+  const roomTint = (c: number) => { const r = L.room[c]; if (r < 0) return COL.white; const k = L.rooms[r].kind; return k === 'cells' ? COL.wallCell : k === 'lab' || k === 'medbay' || k === 'ward' ? COL.wallRoom : COL.white }
   const wallSeg = (e: number) => {
     const k = L.edge[e]; if (k === OPEN) return
     const m = edgeMid(W, e), [a, b] = cellsOf(W, H, e), half = CELL / 2 + WALL_T / 2, tint = b >= 0 ? roomTint(L.room[a] >= 0 ? a : b) : roomTint(a)
@@ -144,7 +143,7 @@ export function buildLevel(L: Layout, map: MazeMap, opts: { lite: boolean; aniso
     const gw = k === VENT ? VENT_W : k === EXIT ? EXIT_W : DOOR_W, gh = k === VENT ? VENT_H : k === EXIT ? 2.8 : DOOR_H
     seg(-half, -gw / 2, 0, CEIL); seg(gw / 2, half, 0, CEIL); seg(-gw / 2, gw / 2, gh, CEIL)
     // a steel frame round the opening
-    const fr = k === VENT ? COL.steel : k === LOCK ? COL.yellow : k === SAFE ? C('#2f6d45') : k === EXIT ? COL.yellow : COL.dark, t = WALL_T + 0.06
+    const fr = k === VENT ? COL.steel : k === LOCK || k === EXIT ? COL.yellow : FRAME, t = WALL_T + 0.06
     for (const s of [-1, 1]) { if (m.alongZ) box('metal', m.x, gh / 2, m.z + s * (gw / 2 + 0.05), t, gh, 0.1, fr); else box('metal', m.x + s * (gw / 2 + 0.05), gh / 2, m.z, 0.1, gh, t, fr) }
     if (m.alongZ) box('metal', m.x, gh + 0.05, m.z, t, 0.1, gw + 0.2, fr); else box('metal', m.x, gh + 0.05, m.z, gw + 0.2, 0.1, t, fr)
     if (k === VENT) { // the duct: a steel box through the wall, its grate torn off and dropped beside it
@@ -167,8 +166,6 @@ export function buildLevel(L: Layout, map: MazeMap, opts: { lite: boolean; aniso
   /* ---------------- what is where already (so furniture keeps clear) ---------------- */
   const taken = new Set<number>() // cell*4+side
   const sideOf = (c: number, x: number, z: number) => { const dx = x - cx(L, c), dz = z - cz(L, c); return Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 0 : 2) : dz > 0 ? 1 : 3 }
-  for (const s of L.lockers) taken.add(s.cell * 4 + s.dir)
-  for (const g of L.gens) taken.add(g.cell * 4 + g.dir)
   for (const it of L.items) taken.add(it.cell * 4 + sideOf(it.cell, it.x, it.z))
   taken.add(L.exit.cell * 4 + L.exit.dir)
   const isWall = (c: number, d: number) => { const e = edgeOf(W, H, c, d); return e < 0 || nbOf(W, H, c, d) < 0 ? L.edge[e] !== EXIT : L.edge[e] === WALL }
@@ -233,6 +230,19 @@ export function buildLevel(L: Layout, map: MazeMap, opts: { lite: boolean; aniso
       for (const a of [-0.25, 0.25]) { const p = at(a, 0); box('metal', p.x, 0.7, p.z, 0.48, 1.4, 0.6, C('#7c8277'), f.yaw); for (let k = 0; k < 4; k++) { const q = at(a, 0.31); box('metal', q.x, 0.2 + k * 0.34, q.z, 0.18, 0.03, 0.02, COL.dark, f.yaw) } }
       solid(c, f.x, f.z, 0.5, 0.32, f.yaw)
     },
+    rocks(c: number, d: number) { // fallen masonry and boulders against the wall
+      const f = wallFrame(c, d, 0.45), at = f.at
+      for (let k = 0; k < 3 + Math.floor(R() * 3); k++) { const p = at((R() - 0.5) * 1.6, (R() - 0.5) * 0.4), s = 0.25 + R() * 0.45; box('paint', p.x, s * 0.4, p.z, s, s * 0.8, s * (0.7 + R() * 0.5), C('#6a6458', 0.7 + R() * 0.4), R() * 3) }
+      solid(c, f.x, f.z, 0.95, 0.42, f.yaw)
+    },
+    bones(c: number, d: number) { // what is left of someone: a ribcage, a skull, scattered long bones
+      const f = wallFrame(c, d, 0.4), at = f.at, bone = C('#c9bfa6', 0.8)
+      const rc = at(-0.2, 0); for (let k = 0; k < 6; k++) box('paint', rc.x, 0.08 + Math.sin(k) * 0.02, rc.z, 0.04, 0.03, 0.5 - Math.abs(k - 2.5) * 0.06, bone, f.yaw + 0.2 + k * 0.02)
+      box('paint', rc.x, 0.05, rc.z, 0.5, 0.05, 0.05, bone, f.yaw + 0.2)
+      const sk = at(0.45, 0.1); bag(sk.x, sk.z, 'paint').geo(sph, M4.compose(V.set(sk.x, 0.1, sk.z), Q.identity(), S1.set(0.11, 0.094, 0.127)), bone); S1.set(1, 1, 1)
+      for (let k = 0; k < 3; k++) { const p = at(-0.7 + R() * 1.4, (R() - 0.5) * 0.5); box('paint', p.x, 0.03, p.z, 0.45, 0.04, 0.05, bone, R() * 6) }
+      if (R() < 0.6) { const p = at(0, 0.3); bag(p.x, p.z, 'decal').quad([new THREE.Vector3(p.x - 0.7, 0.007, p.z - 0.7), new THREE.Vector3(p.x - 0.7, 0.007, p.z + 0.7), new THREE.Vector3(p.x + 0.7, 0.007, p.z + 0.7), new THREE.Vector3(p.x + 0.7, 0.007, p.z - 0.7)], new THREE.Vector3(0, 1, 0), [0, 0.75, 0.25, 1], COL.white) }
+    },
     cage(c: number, d: number) { // bars across a wall niche: a holding cell's door
       const f = wallFrame(c, d, 0.45), at = f.at
       for (let k = 0; k < 13; k++) { const p = at(-1.5 + k * 0.25, 0.45); tube('metal', p.x, CEIL / 2 - 0.2, p.z, 0.02, CEIL - 0.4, 'y', COL.dark, true) }
@@ -241,22 +251,29 @@ export function buildLevel(L: Layout, map: MazeMap, opts: { lite: boolean; aniso
       solid(c, f.x, f.z, 1.6, 0.5, f.yaw)
     },
   }
-  const ROOM_PROPS: Record<RoomKind, (keyof typeof P)[]> = {
-    start: ['cage', 'bed'], cells: ['cage', 'cage', 'bed'], lab: ['bench', 'bench', 'shelf', 'cabinet'], office: ['desk', 'desk', 'cabinet', 'shelf'], storage: ['shelf', 'crates', 'barrels', 'shelf'],
-    server: ['rack', 'rack', 'desk'], medbay: ['bed', 'bed', 'cabinet'], generator: ['barrels', 'crates'], safe: ['bed', 'shelf', 'cabinet'],
+  const startProps: Record<string, PropKind[]> = { scp: ['cage', 'bed'], prison: ['cage', 'bed'], hospital: ['bed', 'cabinet'], lab: ['bench', 'cabinet'], industrial: ['shelf', 'barrels'], dino: ['rocks', 'crates'], backrooms: [] }
+  const ROOM_PROPS: Record<RoomKind, PropKind[]> = {
+    start: startProps[th.id] ?? ['cabinet'], cells: ['cage', 'cage', 'bed'], lab: ['bench', 'bench', 'shelf', 'cabinet'], office: th.id === 'backrooms' ? [] : ['desk', 'desk', 'cabinet', 'shelf'], storage: th.id === 'dino' ? ['crates', 'rocks', 'shelf'] : ['shelf', 'crates', 'barrels', 'shelf'],
+    server: ['rack', 'rack', 'desk'], medbay: ['bed', 'bed', 'cabinet'], ward: ['bed', 'bed', 'bed', 'cabinet'], hall: [], cave: ['rocks', 'bones', 'rocks'],
   }
   for (const r of L.rooms) for (const c of r.cells) for (const d of freeSides(c)) {
-    if (R() > (r.kind === 'safe' ? 0.6 : 0.72)) continue
-    const opts = ROOM_PROPS[r.kind]; P[opts[Math.floor(R() * opts.length)]](c, d); taken.add(c * 4 + d)
+    const opts = ROOM_PROPS[r.kind]; if (!opts.length || R() > 0.72) continue
+    P[opts[Math.floor(R() * opts.length)]](c, d); taken.add(c * 4 + d)
   }
-  for (let c = 0; c < W * H; c++) { // corridors: something against a wall now and then, never blocking the middle
+  if (th.props.length) for (let c = 0; c < W * H; c++) { // corridors: something against a wall now and then, never blocking the middle
     if (L.room[c] >= 0 || c === L.start) continue
-    const fs = freeSides(c); if (!fs.length || R() > 0.22) continue
-    const d = fs[Math.floor(R() * fs.length)], k = R(); (k < 0.35 ? P.crates : k < 0.6 ? P.barrels : k < 0.8 ? P.cabinet : P.bed)(c, d); taken.add(c * 4 + d)
+    const fs = freeSides(c); if (!fs.length || R() > 0.2) continue
+    const d = fs[Math.floor(R() * fs.length)]; P[th.props[Math.floor(R() * th.props.length)]](c, d); taken.add(c * 4 + d)
+  }
+  for (const r of L.rooms) if (r.kind === 'hall') { // the Backrooms' empty rooms: square pillars at the inner corners
+    for (let j = r.y + 1; j < r.y + r.h; j++) for (let i = r.x + 1; i < r.x + r.w; i++) {
+      const x = i * CELL, z = j * CELL; box('wall', x, CEIL / 2, z, 0.6, CEIL, 0.6, COL.white)
+      for (const c of [(j - 1) * W + i - 1, (j - 1) * W + i, j * W + i - 1, j * W + i]) map.boxes[c].push({ x0: x - 0.3, x1: x + 0.3, z0: z - 0.3, z1: z + 0.3 })
+    }
   }
 
   /* ---------------- pipes along the corridors, conduits, ceiling grates ---------------- */
-  for (let c = 0; c < W * H; c++) {
+  if (th.pipes) for (let c = 0; c < W * H; c++) {
     const ew = !isWall(c, 0) && !isWall(c, 2) && isWall(c, 1) && isWall(c, 3), ns = !isWall(c, 1) && !isWall(c, 3) && isWall(c, 0) && isWall(c, 2)
     const x = cx(L, c), z = cz(L, c)
     if (ew || ns) for (const [o, r, col] of [[1.25, 0.09, COL.pipe], [1.45, 0.06, COL.pipe2], [1.02, 0.035, COL.dark]] as [number, number, THREE.Color][]) {
@@ -264,6 +281,15 @@ export function buildLevel(L: Layout, map: MazeMap, opts: { lite: boolean; aniso
     }
     if ((ew || ns) && R() < 0.5) { if (ew) box('metal', x, CEIL - 0.14, z - 1.25, 0.06, 0.28, 0.5, COL.dark); else box('metal', x - 1.25, CEIL - 0.14, z, 0.5, 0.28, 0.06, COL.dark) }
     if (R() < 0.12) box('metal', x + (R() - 0.5), CEIL - 0.01, z + (R() - 0.5), 0.6, 0.02, 0.6, COL.dark) // a ceiling vent grille
+  }
+  if (th.vines) for (let c = 0; c < W * H; c++) { // the ruins: roots and vines hanging from the ceiling, some nearly to the floor
+    if (R() > 0.45) continue
+    const x = cx(L, c), z = cz(L, c)
+    for (let k = 0; k < 2 + Math.floor(R() * 5); k++) {
+      const ox = x + (R() - 0.5) * (CELL - 0.6), oz = z + (R() - 0.5) * (CELL - 0.6), l = 0.4 + R() * R() * 2.2, g = C('#2f3a1c', 0.6 + R() * 0.6)
+      box('paint', ox, CEIL - l / 2, oz, 0.03 + R() * 0.03, l, 0.03 + R() * 0.03, g, R() * 3)
+      if (R() < 0.5) box('paint', ox + 0.04, CEIL - l * 0.5, oz, 0.12, 0.05, 0.02, C('#3f5a22'), R() * 3)
+    }
   }
 
   /* ---------------- decals: blood, puddles, scrawled warnings ---------------- */
@@ -280,13 +306,14 @@ export function buildLevel(L: Layout, map: MazeMap, opts: { lite: boolean; aniso
     bag(x, z, m).quad([a, b, b.clone().setY(y + h / 2), a.clone().setY(y + h / 2)], N.set(-DX[d], 0, -DZ[d]), r, col)
   }
   for (let c = 0; c < W * H; c++) {
-    const x = cx(L, c), z = cz(L, c), k = R()
+    const x = cx(L, c), z = cz(L, c), k = R() / Math.max(0.15, th.blood)
+    if (th.blood < 0.5 && R() < 0.12) floorDecal(x + (R() - 0.5) * 2, z + (R() - 0.5) * 2, 1.4 + R() * 1.6, DECAL.puddle, R() * 6.3) // damp, not blood
     if (k < 0.1) floorDecal(x + (R() - 0.5) * 2, z + (R() - 0.5) * 2, 1.2 + R() * 1.2, R() < 0.5 ? DECAL.splat : DECAL.splat2, R() * 6.3)
     else if (k < 0.15) floorDecal(x, z, 2.2, DECAL.smear, Math.floor(R() * 4) * Math.PI / 2 + (R() - 0.5) * 0.4)
     else if (k < 0.3) floorDecal(x + (R() - 0.5) * 2, z + (R() - 0.5) * 2, 1.4 + R() * 1.6, DECAL.puddle, R() * 6.3)
     else if (k < 0.34) floorDecal(x, z, 1.6, DECAL.steps, Math.floor(R() * 4) * Math.PI / 2)
     const ws = [0, 1, 2, 3].filter((d) => isWall(c, d))
-    if (ws.length && R() < 0.12) { const d = ws[Math.floor(R() * ws.length)]; wallQuad('decal', c, d, (R() - 0.5) * 1.6, 1.1 + R() * 0.6, 0.9, 0.9, tile(R() < 0.5 ? DECAL.hands : DECAL.drips)) }
+    if (ws.length && R() < 0.12 * th.blood) { const d = ws[Math.floor(R() * ws.length)]; wallQuad('decal', c, d, (R() - 0.5) * 1.6, 1.1 + R() * 0.6, 0.9, 0.9, tile(R() < 0.5 ? DECAL.hands : DECAL.drips)) }
     if (ws.length && R() < 0.05) { const d = ws[Math.floor(R() * ws.length)]; wallQuad('decal', c, d, (R() - 0.5) * 1.2, 0.6, 1.4, 1.2, tile(DECAL.scorch)) }
   }
   { // the warnings: written where they will be read (the way out of the holding cells, then deeper)
@@ -299,52 +326,26 @@ export function buildLevel(L: Layout, map: MazeMap, opts: { lite: boolean; aniso
 
   /* ---------------- signs ---------------- */
   const sign = (c: number, d: number, name: string, along = 0, y = 2.05, w = 1.0) => { const k = SIGNS.indexOf(name); if (k >= 0) wallQuad('sign', c, d, along, y, w, w / 2, tile(k, 4, 8)) }
-  const SECTOR = ['SECTOR A', 'SECTOR B', 'SECTOR C', 'SECTOR D']
-  for (let c = 0; c < W * H; c++) {
+  const SECTOR = ['ZONE A', 'ZONE B', 'ZONE C', 'ZONE D']
+  if (th.signs) for (let c = 0; c < W * H; c++) {
     let open = 0; for (let d = 0; d < 4; d++) if (!isWall(c, d)) open++
     if (L.room[c] < 0 && open >= 3 && R() < 0.5) { const ws = [0, 1, 2, 3].filter((d) => isWall(c, d)); if (ws.length) sign(c, ws[0], SECTOR[L.need[c]] , 0, 2.1, 1.1) }
     else if (L.room[c] < 0 && R() < 0.04) { const ws = [0, 1, 2, 3].filter((d) => isWall(c, d)); if (ws.length) sign(c, ws[0], ['CAUTION', 'BIOHAZARD', 'AUTHORISED\nPERSONNEL ONLY', 'DANGER\nHIGH VOLTAGE', 'CONTAINMENT'][Math.floor(R() * 5)], (R() - 0.5) * 1.2, 1.7, 0.9) }
   }
   for (let e = 0; e < W * H * 2; e++) { // over each doorway: what lies behind it
-    const k = L.edge[e]; if (k !== LOCK && k !== SAFE && k !== DOOR && k !== VENT && k !== EXIT) continue
+    const k = L.edge[e]; if (k !== LOCK && k !== DOOR && k !== VENT && k !== EXIT) continue
+    if (!th.signs && (k === DOOR || k === VENT)) continue
     const [a, b] = cellsOf(W, H, e)
     for (const [c, o] of [[a, b], [b, a]]) {
       if (c < 0) continue
       const d = [0, 1, 2, 3].find((q) => nbOf(W, H, c, q) === o || (o < 0 && edgeOf(W, H, c, q) === e))!
       const ro = o >= 0 && L.room[o] >= 0 ? L.rooms[L.room[o]].kind : null
-      const name = k === LOCK ? `LEVEL ${L.lock[e]}\nCLEARANCE` : k === EXIT ? 'EVACUATION\nLIFT' : k === VENT ? 'MAINTENANCE\nDUCT' : ro && L.room[c] !== L.room[o] ? SIGN_OF[ro] : null
+      const name = k === LOCK ? `LEVEL ${L.lock[e]}\nACCESS` : k === EXIT ? 'EMERGENCY\nEXIT' : k === VENT ? 'MAINTENANCE\nDUCT' : ro && L.room[c] !== L.room[o] ? SIGN_OF[ro] : null
       if (name) sign(c, d, name, k === VENT ? 0 : -1.35, k === VENT ? 1.25 : 2.0, k === VENT ? 0.7 : 0.75)
     }
   }
 
-  /* ---------------- lockers and generators (static bodies) ---------------- */
-  const lockers = L.lockers.map((s) => {
-    const y = s.yaw, f = (a: number, b: number) => ({ x: s.x + a * Math.cos(y) + b * Math.sin(y), z: s.z - a * Math.sin(y) + b * Math.cos(y) })
-    box('metal', s.x, 1.0, s.z, 0.78, 2.0, 0.55, COL.locker, y)
-    const fr = f(0, 0.28); box('metal', fr.x, 1.0, fr.z, 0.7, 1.9, 0.02, COL.locker.clone().multiplyScalar(0.85), y)
-    for (let k = 0; k < 5; k++) { const v = f(0, 0.295); box('metal', v.x, 1.55 + k * 0.06, v.z, 0.4, 0.015, 0.01, COL.black, y) } // the slits you peer through
-    const h = f(0.26, 0.31); box('metal', h.x, 1.0, h.z, 0.03, 0.18, 0.03, COL.dark, y)
-    solid(s.cell, s.x, s.z, 0.4, 0.29, y)
-    return { x: s.x, z: s.z, yaw: y }
-  })
   const glowMats: THREE.MeshBasicMaterial[] = []
-  const gens: GenView[] = L.gens.map((g) => {
-    const y = g.yaw, f = (a: number, b: number) => ({ x: g.x + a * Math.cos(y) + b * Math.sin(y), z: g.z - a * Math.sin(y) + b * Math.cos(y) })
-    box('metal', g.x, 0.08, g.z, 2.0, 0.16, 1.1, COL.dark, y)
-    box('metal', g.x, 0.75, g.z, 1.6, 1.2, 0.95, COL.gen, y)
-    const rad = f(-0.95, 0); box('metal', rad.x, 0.75, rad.z, 0.25, 1.15, 0.9, COL.dark, y)
-    for (let k = 0; k < 8; k++) { const q = f(-1.08, -0.38 + k * 0.11); box('metal', q.x, 0.75, q.z, 0.02, 1.0, 0.04, COL.steel, y) }
-    const ex = f(0.5, -0.3); tube('metal', ex.x, (1.35 + CEIL) / 2, ex.z, 0.07, CEIL - 1.35, 'y', COL.pipe)
-    const pn = f(0.55, 0.5); box('metal', pn.x, 1.15, pn.z, 0.45, 0.4, 0.06, COL.black, y)
-    for (const s of [-1, 1]) { const t2 = f(0.2 * s, -0.25); tube('metal', t2.x, 1.42, t2.z, 0.18, 0.55, 'x', C('#6a4a2a')) }
-    solid(g.cell, g.x, g.z, 1.05, 0.6, y)
-    const lm = new THREE.MeshBasicMaterial({ color: '#ff2a1a' }); glowMats.push(lm)
-    const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 6), lm), lp = f(0.55, 0.54); lamp.position.set(lp.x, 1.25, lp.z)
-    const fan = new THREE.Group(), blades = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.04, 0.02), mats.metal), b2 = blades.clone(); b2.rotation.z = Math.PI / 2; fan.add(blades, b2)
-    const fp = f(-1.1, 0); fan.position.set(fp.x, 0.75, fp.z); fan.rotation.y = y + Math.PI / 2
-    geos.push(lamp.geometry, blades.geometry)
-    return { g, lamp: lm, fan, on: false, x: g.x, z: g.z, parts: [lamp, fan] }
-  })
 
   /* ---------------- assemble the chunks ---------------- */
   const group = new THREE.Group(), chunkMap = new Map<string, THREE.Group>()
@@ -358,12 +359,11 @@ export function buildLevel(L: Layout, map: MazeMap, opts: { lite: boolean; aniso
     ch.add(mesh)
   }
   const chunks = [...chunkMap.entries()].map(([k, obj]) => { const [ix, iz] = k.split(',').map(Number); return { obj: obj as THREE.Object3D, x: (ix + 0.5) * CH * CELL, z: (iz + 0.5) * CH * CELL } })
-  for (const g of gens) group.add(...g.parts)
 
   /* ---------------- doors ---------------- */
   const doorGeo = (() => { // a hinged steel door with a small wired window and a push bar, hinge at local x = 0, width along +x
     const b = new Bag(1.2, 1.2), w = DOOR_W - 0.04
-    b.box(w / 2, DOOR_H / 2 - 0.01, 0, w, DOOR_H - 0.03, 0.06, C('#6c7570'))
+    b.box(w / 2, DOOR_H / 2 - 0.01, 0, w, DOOR_H - 0.03, 0.06, DOORC)
     b.box(w / 2 + 0.25, 1.65, 0, 0.36, 0.42, 0.07, COL.black)
     for (const s of [-1, 1]) { b.box(w - 0.15, 1.02, s * 0.06, 0.04, 0.16, 0.05, COL.dark); b.box(w / 2, 0.12, s * 0.035, w, 0.2, 0.01, COL.dark) }
     return b.build()!
@@ -379,7 +379,7 @@ export function buildLevel(L: Layout, map: MazeMap, opts: { lite: boolean; aniso
   geos.push(doorGeo, slideGeo, exitGeo)
   const doors: DoorView[] = [], doorAt = new Map<number, DoorView>()
   for (let e = 0; e < W * H * 2; e++) {
-    const k = L.edge[e]; if (k !== DOOR && k !== LOCK && k !== SAFE && k !== EXIT) continue
+    const k = L.edge[e]; if (k !== DOOR && k !== LOCK && k !== EXIT) continue
     const m = edgeMid(W, e), yaw = m.alongZ ? Math.PI / 2 : 0, reader: THREE.MeshBasicMaterial[] = []
     const root = new THREE.Group(); root.position.set(m.x, 0, m.z); root.rotation.y = yaw; group.add(root)
     let leaf: THREE.Object3D, leaf2: THREE.Object3D | undefined
@@ -388,7 +388,7 @@ export function buildLevel(L: Layout, map: MazeMap, opts: { lite: boolean; aniso
     else { leaf = new THREE.Mesh(slideGeo, mats.metal); (leaf as THREE.Mesh).castShadow = true; root.add(leaf) }
     if (k !== DOOR) for (const s of [-1, 1]) { // a reader or button panel beside it on both sides, its lamp red until it opens
       const pn = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.26, 0.05), mats.metal); pn.position.set(-(k === EXIT ? EXIT_W : DOOR_W) / 2 - 0.28, 1.25, s * (WALL_T / 2 + 0.03)); root.add(pn); geos.push(pn.geometry)
-      const lm = new THREE.MeshBasicMaterial({ color: k === SAFE ? '#38ff7a' : '#ff2b1c' }); reader.push(lm); glowMats.push(lm)
+      const lm = new THREE.MeshBasicMaterial({ color: '#ff2b1c' }); reader.push(lm); glowMats.push(lm)
       const l = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.03, 0.02), lm); l.position.set(pn.position.x, 1.33, s * (WALL_T / 2 + 0.06)); root.add(l); geos.push(l.geometry)
     }
     const dv: DoorView = { e, kind: k, x: m.x, z: m.z, alongZ: m.alongZ, leaf, leaf2, reader, open: 0 }
@@ -411,6 +411,8 @@ export function buildLevel(L: Layout, map: MazeMap, opts: { lite: boolean; aniso
   }
 
   /* ---------------- items ---------------- */
+  const glowSprites: THREE.SpriteMaterial[] = []
+  const spark = (() => { const c = document.createElement('canvas'); c.width = c.height = 32; const g = c.getContext('2d')!, gr = g.createRadialGradient(16, 16, 0, 16, 16, 16); gr.addColorStop(0, 'rgba(255,250,220,1)'); gr.addColorStop(0.25, 'rgba(255,240,200,.45)'); gr.addColorStop(1, 'rgba(255,240,200,0)'); g.fillStyle = gr; g.fillRect(0, 0, 32, 32); return new THREE.CanvasTexture(c) })()
   const itemMat = std({ map: T.grime, vertexColors: true, roughness: 0.5, metalness: 0.2, emissive: '#ffffff', emissiveIntensity: 0.06 })
   const itemGeo: Record<string, THREE.BufferGeometry> = {}
   const mk = (f: (b: Bag) => void) => { const b = new Bag(0.3, 0.3); f(b); const g = b.build()!; geos.push(g); return g }
@@ -420,15 +422,27 @@ export function buildLevel(L: Layout, map: MazeMap, opts: { lite: boolean; aniso
   itemGeo.battery = mk((b) => { M4.compose(V.set(0, 0.028, 0), Q.setFromAxisAngle(ZA, Math.PI / 2), S1.set(0.028, 0.1, 0.028)); b.geo(cyl, M4, C('#2c2c2c')); M4.compose(V.set(0.055, 0.028, 0), Q, S1.set(0.02, 0.012, 0.02)); b.geo(cyl, M4, C('#c8a040')); b.box(-0.02, 0.028, 0, 0.04, 0.058, 0.058, C('#c8a040')); S1.set(1, 1, 1) })
   itemGeo.medkit = mk((b) => { b.box(0, 0.07, 0, 0.34, 0.14, 0.24, C('#e8e4da')); b.box(0, 0.142, 0, 0.16, 0.004, 0.05, COL.cross); b.box(0, 0.142, 0, 0.05, 0.004, 0.16, COL.cross); b.box(0, 0.15, 0, 0.12, 0.02, 0.03, COL.dark) })
   itemGeo.cell = mk((b) => { M4.compose(V.set(0, 0.08, 0), Q.identity(), S1.set(0.045, 0.16, 0.045)); b.geo(cyl, M4, C('#3a4248')); M4.compose(V.set(0, 0.08, 0), Q, S1.set(0.047, 0.08, 0.047)); b.geo(cyl, M4, COL.blue.clone().multiplyScalar(2)); S1.set(1, 1, 1) })
-  itemGeo.note = mk((b) => { b.box(0, 0.003, 0, 0.22, 0.004, 0.3, COL.paper); for (let k = 0; k < 7; k++) b.box(-0.02, 0.0055, -0.1 + k * 0.03, 0.14, 0.001, 0.006, COL.dark) })
+  itemGeo.boost = mk((b) => { // an adrenaline shot: a green-glowing barrel, plunger, needle cap
+    Q.setFromAxisAngle(ZA, Math.PI / 2)
+    M4.compose(V.set(0, 0.025, 0), Q, S1.set(0.022, 0.12, 0.022)); b.geo(cyl, M4, C('#5dff7a', 2.2))
+    M4.compose(V.set(0.075, 0.025, 0), Q, S1.set(0.008, 0.04, 0.008)); b.geo(cyl, M4, COL.dark)
+    M4.compose(V.set(-0.08, 0.025, 0), Q, S1.set(0.026, 0.02, 0.026)); b.geo(cyl, M4, COL.dark)
+    b.box(-0.1, 0.025, 0, 0.012, 0.06, 0.06, COL.dark); S1.set(1, 1, 1)
+  })
+  const cardCol = ['', '#3fbf6a', '#e0a92a', '#d8352a']
   const items: ItemView[] = L.items.map((it) => {
     const mesh = new THREE.Mesh(itemGeo[it.kind === 'card' ? `card${it.level}` : it.kind], itemMat); mesh.position.set(it.x, 0, it.z); mesh.rotation.y = it.yaw; mesh.castShadow = it.kind === 'medkit'
-    group.add(mesh); return { it, mesh, taken: false }
+    group.add(mesh)
+    let glow: THREE.Sprite | undefined
+    if (it.kind === 'card' || it.kind === 'boost') { // a coloured haze over the things that matter most, so a sweep of the light (or the dark) shows them
+      const sm = new THREE.SpriteMaterial({ map: spark, color: it.kind === 'card' ? cardCol[it.level] : '#5dff7a', transparent: true, opacity: 0.7, depthWrite: false, blending: THREE.AdditiveBlending, fog: true })
+      glow = new THREE.Sprite(sm); glow.position.set(it.x, 0.32, it.z); glow.scale.setScalar(it.kind === 'card' ? 0.9 : 0.5); group.add(glow); glowSprites.push(sm)
+    }
+    return { it, mesh, taken: false, glow }
   })
   // a soft glint over each item, so a sweep of the light catches it
   const gp = new Float32Array(items.length * 3); items.forEach((v, i) => gp.set([v.it.x, 0.12, v.it.z], i * 3))
   const gg = new THREE.BufferGeometry(); gg.setAttribute('position', new THREE.BufferAttribute(gp, 3)); geos.push(gg)
-  const spark = (() => { const c = document.createElement('canvas'); c.width = c.height = 32; const g = c.getContext('2d')!, gr = g.createRadialGradient(16, 16, 0, 16, 16, 16); gr.addColorStop(0, 'rgba(255,250,220,1)'); gr.addColorStop(0.25, 'rgba(255,240,200,.45)'); gr.addColorStop(1, 'rgba(255,240,200,0)'); g.fillStyle = gr; g.fillRect(0, 0, 32, 32); return new THREE.CanvasTexture(c) })()
   const glints = new THREE.Points(gg, new THREE.PointsMaterial({ map: spark, size: 0.22, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending, color: '#fff4d0' }))
   glints.frustumCulled = false; group.add(glints)
 
@@ -448,13 +462,13 @@ export function buildLevel(L: Layout, map: MazeMap, opts: { lite: boolean; aniso
   group.add(tubes, wallLamps)
 
   return {
-    group, chunks, doors, doorAt, items, gens, lockers, tubes, wallLamps, lampSlot, glints, exitLight,
+    group, chunks, doors, doorAt, items, tubes, wallLamps, lampSlot, glints, exitLight,
     dispose() {
       for (const g of geos) g.dispose()
-      cyl.dispose(); cylLo.dispose(); spark.dispose()
+      cyl.dispose(); cylLo.dispose(); sph.dispose(); spark.dispose()
       for (const m of Object.values(mats)) m.dispose()
       for (const m of glowMats) m.dispose()
-      itemMat.dispose(); (tubes.material as THREE.Material).dispose(); (wallLamps.material as THREE.Material).dispose(); tubes.dispose(); wallLamps.dispose(); (glints.material as THREE.Material).dispose()
+      itemMat.dispose(); for (const m of glowSprites) m.dispose(); (tubes.material as THREE.Material).dispose(); (wallLamps.material as THREE.Material).dispose(); tubes.dispose(); wallLamps.dispose(); (glints.material as THREE.Material).dispose()
       group.traverse((o) => { if (o instanceof THREE.Mesh && !geos.includes(o.geometry)) o.geometry.dispose() })
     },
   }

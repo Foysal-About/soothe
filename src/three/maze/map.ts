@@ -1,6 +1,6 @@
-// The facility at run time: which doors are open, unlocked or sealed, sight lines through the grid, path fields for the
+// The maze at run time: which doors are open or unlocked, sight lines through the grid, path fields for the
 // creatures and the player's collision. Pure (no three.js): the AI tests drive it headless.
-import { CELL, DOOR, DOOR_W, EXIT, EXIT_W, LOCK, OPEN, SAFE, VENT, VENT_W, WALL_T, cellsOf, cx, cz, edgeMid, edgeOf, nbOf, type Layout } from './gen'
+import { CELL, DOOR, DOOR_W, EXIT, EXIT_W, LOCK, OPEN, VENT, VENT_W, WALL_T, cellsOf, cx, cz, edgeMid, edgeOf, nbOf, type Layout } from './gen'
 
 export type Who = 'player' | 'stalker' | 'watcher' | 'crawler' | 'sound'
 const WHO: Who[] = ['player', 'stalker', 'watcher', 'crawler', 'sound']
@@ -9,19 +9,17 @@ type P = { x: number; z: number }
 
 export class MazeMap {
   readonly L: Layout; readonly W: number; readonly H: number; readonly N: number
-  /** 0 shut .. 1 open, per edge with a door (doors, security doors, the safe room's door, the exit) */
+  /** 0 shut .. 1 open, per edge with a door (doors, security doors, the exit) */
   readonly open: Float32Array
   readonly unlocked: Uint8Array
-  /** a safe room's door is sealed (creatures cannot pass it) */
-  readonly sealed: Uint8Array
-  /** solid furniture per cell: lockers, generators, benches */
+  /** solid furniture per cell: shelves, beds, pillars, rocks */
   readonly boxes: Box[][]
   private ver = 0
   private cache = new Map<number, { v: number; f: Int16Array }>()
 
   constructor(L: Layout) {
     this.L = L; this.W = L.W; this.H = L.H; this.N = L.W * L.H
-    this.open = new Float32Array(this.N * 2); this.unlocked = new Uint8Array(this.N * 2); this.sealed = new Uint8Array(this.N * 2)
+    this.open = new Float32Array(this.N * 2); this.unlocked = new Uint8Array(this.N * 2)
     this.boxes = Array.from({ length: this.N }, () => [])
   }
 
@@ -35,7 +33,6 @@ export class MazeMap {
   /** a door's state changed: path fields that depend on it are stale */
   setOpen(e: number, v: number) { const was = this.open[e] > 0.5; this.open[e] = v; if (was !== v > 0.5) this.ver++ }
   setUnlocked(e: number) { if (!this.unlocked[e]) { this.unlocked[e] = 1; this.ver++ } }
-  setSealed(e: number, on: boolean) { if (!!this.sealed[e] !== on) { this.sealed[e] = on ? 1 : 0; this.ver++ } }
 
   /** can `who` move across edge e (doors: creatures that open doors count a shut one as passable) */
   passable(e: number, who: Who, crouch = false): boolean {
@@ -43,7 +40,6 @@ export class MazeMap {
       case OPEN: return true
       case DOOR: return who === 'crawler' || who === 'player' ? this.open[e] > 0.5 : true
       case LOCK: return who === 'sound' || (this.unlocked[e] === 1 && this.open[e] > 0.5)
-      case SAFE: return who === 'sound' || (!this.sealed[e] && (who === 'stalker' || who === 'watcher' || this.open[e] > 0.5))
       case VENT: return who === 'crawler' || who === 'sound' || (who === 'player' && crouch)
       default: return false
     }
@@ -51,7 +47,7 @@ export class MazeMap {
   /** light and sight pass this edge (a door only while open) */
   transparent(e: number) {
     const k = this.L.edge[e]
-    return k === OPEN || ((k === DOOR || k === LOCK || k === SAFE || k === EXIT) && this.open[e] > 0.5)
+    return k === OPEN || ((k === DOOR || k === LOCK || k === EXIT) && this.open[e] > 0.5)
   }
   /** the clear half-width of an edge that sight can pass (a doorway is narrower than an open wall) */
   private gap(e: number) { const k = this.L.edge[e]; return k === OPEN ? CELL / 2 : k === EXIT ? EXIT_W / 2 : DOOR_W / 2 }
@@ -124,7 +120,7 @@ export class MazeMap {
   private edgeBoxes(e: number, crouch: boolean, out: Box[]) {
     const k = this.L.edge[e]; if (k === OPEN) return
     const m = edgeMid(this.W, e), h = WALL_T / 2, half = CELL / 2 + h
-    const gap = k === DOOR || k === LOCK || k === SAFE ? (this.open[e] > 0.85 ? DOOR_W : 0) : k === VENT ? (crouch ? VENT_W : 0) : k === EXIT ? (this.open[e] > 0.85 ? EXIT_W : 0) : 0
+    const gap = k === DOOR || k === LOCK ? (this.open[e] > 0.85 ? DOOR_W : 0) : k === VENT ? (crouch ? VENT_W : 0) : k === EXIT ? (this.open[e] > 0.85 ? EXIT_W : 0) : 0
     const seg = (a: number, b: number) => out.push(m.alongZ ? { x0: m.x - h, x1: m.x + h, z0: m.z + a, z1: m.z + b } : { x0: m.x + a, x1: m.x + b, z0: m.z - h, z1: m.z + h })
     if (!gap) seg(-half, half); else { seg(-half, -gap / 2); seg(gap / 2, half) }
     if (k === VENT) { // the duct's sides reach a little into each cell, so the crawl is a short tunnel

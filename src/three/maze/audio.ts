@@ -1,4 +1,4 @@
-// Site Umbra's sound. Everything is synthesised and runs through the shared engine (audio/core.ts: buses, HRTF panners,
+// Silent Maze's sound. Everything is synthesised and runs through the shared engine (audio/core.ts: buses, HRTF panners,
 // the convolver whose room follows the corridors) and Nightfall's dread layers (audio/dread.ts: drone, heartbeat, chase
 // strings, breathing), which here follow the creatures.
 //
@@ -14,7 +14,8 @@ import type { MazeMap } from './map'
 
 type Run = (core: Core, dst: AudioNode, t: number) => void
 export type Sfx = 'step' | 'stepMetal' | 'heavy' | 'growl' | 'alert' | 'bang' | 'creak' | 'slam' | 'doorOpen' | 'slide' | 'scrape' | 'snap' | 'hiss' | 'screech' | 'rattle'
-  | 'beep' | 'deny' | 'unlock' | 'pickup' | 'zap' | 'hurt' | 'medkit' | 'battery' | 'locker' | 'genStart' | 'powerOn' | 'powerOut' | 'chime' | 'impact' | 'click' | 'gasp' | 'miss'
+  | 'beep' | 'deny' | 'unlock' | 'pickup' | 'zap' | 'hurt' | 'medkit' | 'battery' | 'powerOn' | 'powerOut' | 'chime' | 'impact' | 'click' | 'gasp' | 'miss'
+  | 'plasma' | 'plasmaHit' | 'boost' | 'roar' | 'beacon' | 'key'
 
 const now = () => sound.core.now
 function osc(c: AudioContext, type: OscillatorType, f: number, to: AudioNode, t0: number, t1: number) { const o = c.createOscillator(); o.type = type; o.frequency.value = f; o.connect(to); o.start(t0); o.stop(t1); return o }
@@ -66,8 +67,21 @@ const R: Record<Sfx, [ 'sfx' | 'horror' | 'life', number, number, number, Run]> 
   miss: ['horror', 0.8, 0.5, 0.3, (k, d, t) => { S.whoosh(k, d, t, 0.6, 0.35, 300, 1400) }],
   medkit: ['sfx', 0.7, 1.2, 0.2, (k, d, t) => { S.rustle(k, d, t, 0.5, 0.5); S.rustle(k, d, t + 0.55, 0.4, 0.4); noise(k, k.white, filt(k.ctx!, 'highpass', 3000, 0.7, env(k.ctx!, d, t + 0.3, 0.2, 0.01, 0.15)), t + 0.3, 0.2) }],
   battery: ['sfx', 0.7, 0.6, 0.2, (k, d, t) => { S.clunk(k, d, t, 0.4); S.clank(k, d, t + 0.18, 0.15); S.clunk(k, d, t + 0.36, 0.5) }],
-  locker: ['sfx', 0.75, 0.7, 0.5, (k, d, t) => { S.door(k, d, t, false); S.clank(k, d, t + 0.05, 0.25); S.clank(k, d, t + 0.12, 0.15) }],
-  genStart: ['sfx', 0.9, 1.6, 0.7, (k, d, t) => { S.starter(k, d, t, 0.6) }],
+  plasma: ['sfx', 0.9, 0.7, 0.7, (k, d, t) => { // the plasma gun: a charged crack, a falling whine, a thump in the chest
+    const c = k.ctx!, o = osc(c, 'sawtooth', 1900, filt(c, 'lowpass', 5200, 1, env(c, d, t, 0.45, 0.004, 0.32)), t, t + 0.36); o.frequency.exponentialRampToValueAtTime(140, t + 0.32)
+    const o2 = osc(c, 'square', 95, filt(c, 'lowpass', 400, 1, env(c, d, t, 0.6, 0.004, 0.18)), t, t + 0.2); o2.frequency.exponentialRampToValueAtTime(40, t + 0.18)
+    noise(k, k.white, filt(c, 'bandpass', 4200, 1.5, env(c, d, t, 0.35, 0.002, 0.12)), t, 0.15)
+  }],
+  plasmaHit: ['sfx', 0.9, 0.9, 0.8, (k, d, t) => { const c = k.ctx!; S.impact(k, d, t, 0.6, false); noise(k, k.white, filt(c, 'bandpass', 2600, 2, env(c, d, t, 0.5, 0.002, 0.6)), t, 0.65); const o = osc(c, 'sine', 900, env(c, d, t, 0.3, 0.005, 0.5), t, t + 0.55); o.frequency.exponentialRampToValueAtTime(3200, t + 0.5) }],
+  boost: ['sfx', 0.7, 1.2, 0.2, (k, d, t) => { const c = k.ctx!; noise(k, k.white, filt(c, 'highpass', 2500, 0.7, env(c, d, t, 0.3, 0.01, 0.12)), t, 0.15); S.thud(k, d, t + 0.15, 0.7); S.thud(k, d, t + 0.5, 0.8); const o = osc(c, 'sine', 180, env(c, d, t + 0.1, 0.25, 0.3, 0.7), t + 0.1, t + 1.1); o.frequency.exponentialRampToValueAtTime(520, t + 1) }],
+  roar: ['horror', 1, 2, 0.9, (k, d, t) => { // the raptor: a bark that tears into a rattling honk
+    const c = k.ctx!, len = 1.4, g = env(c, d, t, 0.6, 0.05, len), f = filt(c, 'bandpass', 700, 2, g), f2 = filt(c, 'bandpass', 1900, 4, g)
+    for (const r of [1, 1.03, 1.51]) { const o = osc(c, 'sawtooth', 160 * r, f, t, t + len + 0.1); o.connect(f2); o.frequency.setValueAtTime(120 * r, t); o.frequency.exponentialRampToValueAtTime(340 * r, t + 0.25); o.frequency.exponentialRampToValueAtTime(95 * r, t + len) }
+    const am = c.createGain(); am.gain.value = 0.55; am.connect(g.gain); osc(c, 'square', 31, am, t, t + len + 0.1)
+    noise(k, k.white, filt(c, 'bandpass', 3000, 1, env(c, d, t, 0.25, 0.03, len * 0.7)), t, len)
+  }],
+  beacon: ['sfx', 0.3, 0.4, 0.5, (k, d, t) => { const c = k.ctx!; osc(c, 'sine', 2350, env(c, d, t, 0.3, 0.003, 0.09), t, t + 0.12); osc(c, 'sine', 2350, env(c, d, t + 0.16, 0.18, 0.003, 0.07), t + 0.16, t + 0.26) }],
+  key: ['sfx', 0.8, 1.6, 0.6, (k, d, t) => { const c = k.ctx!; [523, 784, 1047].forEach((f, i) => osc(c, 'triangle', f, env(c, d, t + i * 0.11, 0.3, 0.005, 0.9), t + i * 0.11, t + i * 0.11 + 1)); dread.pickup() }],
   powerOn: ['sfx', 0.9, 2.2, 0.9, (k, d, t) => { const c = k.ctx!; S.impact(k, d, t, 1, true); const o = osc(c, 'sawtooth', 40, filt(c, 'lowpass', 300, 1, env(c, d, t, 0.25, 0.6, 1.4)), t, t + 2.1); o.frequency.exponentialRampToValueAtTime(120, t + 1.8); for (let i = 0; i < 6; i++) S.relay(k, d, t + 0.2 + i * 0.13, 0.6, true) }],
   powerOut: ['sfx', 0.9, 1.6, 0.8, (k, d, t) => { const c = k.ctx!, o = osc(c, 'sawtooth', 120, filt(c, 'lowpass', 400, 1, env(c, d, t, 0.25, 0.02, 1.3)), t, t + 1.4); o.frequency.exponentialRampToValueAtTime(30, t + 1.3); for (let i = 0; i < 12; i++) noise(k, k.white, filt(c, 'highpass', 3000, 0.7, env(c, d, t + Math.random() * 0.8, 0.25, 0.001, 0.02)), t, 1) }],
   chime: ['sfx', 0.45, 2.5, 1, (k, d, t) => { const c = k.ctx!; [659, 523, 440].forEach((f, i) => { osc(c, 'sine', f, env(c, d, t + i * 0.32, 0.35, 0.01, 1.2), t + i * 0.32, t + i * 0.32 + 1.3); osc(c, 'sine', f * 2, env(c, d, t + i * 0.32, 0.06, 0.01, 0.5), t + i * 0.32, t + i * 0.32 + 0.6) }) }],

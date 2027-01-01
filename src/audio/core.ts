@@ -21,7 +21,7 @@ export const BASE = `${import.meta.env.BASE_URL}audio/`
 /** reverb per space: tail seconds, darkness (0 bright .. 1 dull), wet level */
 const SPACES: Record<Space, [number, number, number]> = {
   open: [0.45, 0.55, 0.03], forest: [1.1, 0.7, 0.07], valley: [2.4, 0.75, 0.06], room: [0.55, 0.45, 0.17], cave: [1.7, 0.5, 0.26], grotto: [3.1, 0.45, 0.34],
-  hall: [1.5, 0.35, 0.2], duct: [0.32, 0.12, 0.34], chamber: [2.3, 0.4, 0.27], // Site Umbra: concrete corridors, a steel vent, a big room
+  hall: [1.5, 0.35, 0.2], duct: [0.32, 0.12, 0.34], chamber: [2.3, 0.4, 0.27], // Silent Maze: corridors, a steel vent, a big room
 }
 /** each bus's place in the mix at slider 1 (the sliders scale these) */
 const BUS_GAIN: Record<Exclude<Bus, 'music'>, number> = { env: 1, sfx: 1, life: 1, npc: 0.9, vehicle: 0.9, horror: 1 }

@@ -45,7 +45,7 @@ export function Screen({ tag, onPanel, children }: { tag?: string; onPanel: (p: 
               <button className="chip !min-h-10 !text-sm" onClick={() => onPanel('characters')}>Characters</button>
               <button className="chip !min-h-10 !text-sm" onClick={() => onPanel('settings')}>Settings</button>
               <button className="chip !min-h-10 !text-sm" onClick={() => onPanel('about')}>About &amp; credits</button>
-              <button className="chip !min-h-10 !text-sm" onClick={() => onPanel('horror')} title="Site Umbra: a first-person horror maze">Horror mode</button>
+              <button className="chip !min-h-10 !text-sm" onClick={() => onPanel('horror')} title="Silent Maze: first-person horror survival">Silent Maze · Horror</button>
             </div>
           </div>
         </div>

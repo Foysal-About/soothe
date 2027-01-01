@@ -1,7 +1,8 @@
-// Site Umbra's records on this device: runs, escapes, deaths and the best escape time per facility and difficulty.
+// Silent Maze's records on this device: runs, escapes, deaths and the best escape time per map and difficulty (the
+// `facility` field holds the last map's id).
 const KEY = 'soothe-maze'
 export interface Records { runs: number; escapes: number; deaths: number; best: Record<string, number>; last: { facility: string; diff: string } }
-const EMPTY: Records = { runs: 0, escapes: 0, deaths: 0, best: {}, last: { facility: 'holding', diff: 'operative' } }
+const EMPTY: Records = { runs: 0, escapes: 0, deaths: 0, best: {}, last: { facility: 'scp', diff: 'hunted' } }
 
 /** whatever is stored is whitelisted and clamped */
 export function cleanRecords(raw: unknown): Records {

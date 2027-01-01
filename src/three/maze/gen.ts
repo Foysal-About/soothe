@@ -1,26 +1,25 @@
-// Site Umbra: the facility's layout, generated from a seed. Pure (no three.js), so it is unit-tested (gen.test.ts).
+// Silent Maze: the labyrinth, generated from a seed. Pure (no three.js), so it is unit-tested (gen.test.ts).
 //
-// A W×H grid of square cells with thin walls on their edges. Rooms are merged cells; corridors are a Kruskal spanning tree
-// that is then braided (dead ends opened, extra walls knocked through) so there are loops and several routes. Security
-// doors split the facility into four sectors by distance from the start: every edge between two sectors is a keycard door,
-// so card 1 opens sector 1 and so on. `need` (the card a cell needs) is computed from the final graph, never assumed, and
-// every item is placed by it, so a layout is always solvable (the test walks it card by card).
+// A W×H grid of square cells with thin walls on their edges. A few small rooms are merged cells; everything else is
+// corridor, carved by a recursive backtracker that prefers to keep going straight (long corridors, sharp turns, real dead
+// ends), then braided: some dead ends are opened and a few walls knocked through, so there are loops and more than one
+// way round. Security doors split the maze into four zones by distance from the start: every edge between two zones is a
+// locked door, so access item 1 opens zone 1 and so on, and the exit is in the last zone. `need` (the item level a cell
+// needs) is computed from the final graph, never assumed, and every item is placed by it, so a maze is always solvable.
 
 export const CELL = 3.6, WALL_T = 0.24, CEIL = 3.2
 /** clear widths: a doorway, a vent duct, the exit's blast door */
 export const DOOR_W = 1.6, VENT_W = 0.95, EXIT_W = 2.6, DOOR_H = 2.3, VENT_H = 0.9
 
-/** edge kinds. Edge ids: cell*2 is the cell's east edge (+x), cell*2+1 its south edge (+z) */
-export const WALL = 0, OPEN = 1, DOOR = 2, LOCK = 3, VENT = 4, SAFE = 5, EXIT = 6
+/** edge kinds. Edge ids: cell*2 is the cell's east edge (+x), cell*2+1 its south edge (+z). (5 was the old safe-room door) */
+export const WALL = 0, OPEN = 1, DOOR = 2, LOCK = 3, VENT = 4, EXIT = 6
 /** directions: 0 east +x, 1 south +z, 2 west -x, 3 north -z */
 export const DX = [1, 0, -1, 0], DZ = [0, 1, 0, -1]
 
-export type RoomKind = 'start' | 'lab' | 'office' | 'storage' | 'cells' | 'server' | 'medbay' | 'generator' | 'safe'
+export type RoomKind = 'start' | 'lab' | 'office' | 'storage' | 'cells' | 'server' | 'medbay' | 'ward' | 'hall' | 'cave'
 export interface Room { id: number; x: number; y: number; w: number; h: number; kind: RoomKind; need: number; cells: number[] }
-export type ItemKind = 'card' | 'battery' | 'medkit' | 'cell' | 'note'
+export type ItemKind = 'card' | 'battery' | 'medkit' | 'cell' | 'boost'
 export interface Item { id: number; kind: ItemKind; level: number; cell: number; x: number; z: number; yaw: number }
-export interface WallSpot { cell: number; dir: number; x: number; z: number; yaw: number }
-export interface Gen extends WallSpot { sector: number }
 export type LampKind = 'tube' | 'red' | 'amber' | 'green'
 export interface Lamp { cell: number; x: number; y: number; z: number; yaw: number; kind: LampKind; sector: number }
 
@@ -28,15 +27,13 @@ export interface Layout {
   W: number; H: number; seed: number
   edge: Uint8Array; lock: Uint8Array
   room: Int16Array; rooms: Room[]
-  /** the keycard level a cell needs (0..3): its sector */
+  /** the access level a cell needs (0..3): its zone */
   need: Uint8Array
   /** steps from the start with every door open (rooms count as one step) */
   dist: Int16Array
   start: number; startYaw: number
   exit: { cell: number; dir: number; edge: number }
-  gens: Gen[]
   items: Item[]
-  lockers: WallSpot[]
   lamps: Lamp[]
   vents: number[]
 }
@@ -45,15 +42,17 @@ export interface GenOpts {
   W: number; H: number; seed: number
   /** 0..1: how many dead ends are opened into loops */
   braid: number
-  /** rooms per cell (about 1/26) */
+  /** rooms per cell (about 1/30) */
   roomK?: number
-  /** vents per cell (about 1/45) */
+  /** vents per cell (0 = none) */
   ventK?: number
-  /** pickups for a 17×15 facility (scaled by size) */
-  items?: { battery: number; medkit: number; cell: number }
-  /** security doors kept per sector boundary (extras are walled up when that keeps everything reachable) */
+  /** pickups for a 17×15 maze (scaled by size) */
+  items?: { battery: number; medkit: number; cell: number; boost: number }
+  /** security doors kept per zone boundary (extras are walled up when that keeps everything reachable) */
   maxLocks?: number
   kinds?: RoomKind[]
+  /** ceiling tube density (1 = a tube in about half the corridor cells) */
+  lampK?: number
 }
 
 /** mulberry32: small, fast, good enough for layouts */
@@ -90,7 +89,7 @@ export function edgeMid(W: number, e: number): { x: number; z: number; alongZ: b
   return e & 1 ? { x: (x + 0.5) * CELL, z: (y + 1) * CELL, alongZ: false } : { x: (x + 1) * CELL, z: (y + 0.5) * CELL, alongZ: true }
 }
 
-/** cells reachable from the start holding card `card` (doors of a higher level stay shut; vents count, the player can crawl) */
+/** cells reachable from the start holding access level `card` (doors of a higher level stay shut; vents count, the player can crawl) */
 export function reach(L: Pick<Layout, 'W' | 'H' | 'edge' | 'lock' | 'start'>, card: number): Uint8Array {
   const { W, H } = L, seen = new Uint8Array(W * H), q = [L.start]; seen[L.start] = 1
   while (q.length) {
@@ -104,7 +103,7 @@ export function reach(L: Pick<Layout, 'W' | 'H' | 'edge' | 'lock' | 'start'>, ca
   }
   return seen
 }
-/** the card each cell needs (4 = unreachable even with every card) */
+/** the access level each cell needs (4 = unreachable even with every item) */
 export function needOf(L: Pick<Layout, 'W' | 'H' | 'edge' | 'lock' | 'start'>): Uint8Array {
   const need = new Uint8Array(L.W * L.H).fill(4)
   for (let k = 3; k >= 0; k--) { const r = reach(L, k); for (let c = 0; c < need.length; c++) if (r[c]) need[c] = k }
@@ -120,10 +119,10 @@ export function generate(o: GenOpts): Layout {
   const rooms: Room[] = []
   const nb = (c: number, d: number) => nbOf(W, H, c, d), eo = (c: number, d: number) => edgeOf(W, H, c, d)
 
-  // 1. rooms: 2..4 by 2..3 cells, a cell of corridor kept round each, never on the outer ring
-  const want = Math.round(N * (o.roomK ?? 1 / 26))
+  // 1. rooms: 2..3 by 2 cells, a cell of corridor kept round each, never on the outer ring
+  const want = Math.max(1, Math.round(N * (o.roomK ?? 1 / 30)))
   for (let tries = 0; tries < 600 && rooms.length < want; tries++) {
-    let w = 2 + ri(3), h = 2 + ri(2); if (R() < 0.5) [w, h] = [h, w]
+    let w = 2 + ri(2), h = 2; if (R() < 0.5) [w, h] = [h, w]
     if (w > W - 4 || h > H - 4) continue
     const x = 1 + ri(W - w - 1), y = 1 + ri(H - h - 1)
     let ok = true
@@ -134,20 +133,36 @@ export function generate(o: GenOpts): Layout {
     for (const c of cells) for (const d of [0, 1]) { const n = nb(c, d); if (n >= 0 && room[n] === id) edge[eo(c, d)] = OPEN }
     rooms.push({ id, x, y, w, h, kind: 'lab', need: 0, cells })
   }
-  if (!rooms.length) { // a cramped grid: at least the holding room
+  if (!rooms.length) { // a cramped grid: at least the start room
     const cells = [W + 1, W + 2, 2 * W + 1, 2 * W + 2]; for (const c of cells) room[c] = 0
     edge[eo(W + 1, 0)] = edge[eo(W + 1, 1)] = edge[eo(W + 2, 1)] = edge[eo(2 * W + 1, 0)] = OPEN
     rooms.push({ id: 0, x: 1, y: 1, w: 2, h: 2, kind: 'lab', need: 0, cells })
   }
 
-  // 2. corridors: Kruskal over the cells, each room already one set; an opening into a room is a door
+  // 2. corridors: a recursive backtracker over the corridor cells that keeps its heading more often than not, so the
+  //    maze is long winding halls with side branches and dead ends rather than a thicket of short stubs
   const par = new Int32Array(N); for (let i = 0; i < N; i++) par[i] = i
   const find = (a: number): number => { while (par[a] !== a) { par[a] = par[par[a]]; a = par[a] } return a }
-  for (const r of rooms) for (const c of r.cells) par[find(c)] = find(r.cells[0])
+  const join = (a: number, b: number) => { par[find(a)] = find(b) }
+  for (const r of rooms) for (const c of r.cells) join(c, r.cells[0])
+  {
+    const seen = new Uint8Array(N), heading = new Int8Array(N).fill(-1)
+    for (const s of shuffle([...Array(N).keys()])) {
+      if (room[s] >= 0 || seen[s]) continue
+      const stack = [s]; seen[s] = 1
+      while (stack.length) {
+        const c = stack[stack.length - 1]
+        const opts = [0, 1, 2, 3].filter((d) => { const n = nb(c, d); return n >= 0 && room[n] < 0 && !seen[n] })
+        if (!opts.length) { stack.pop(); continue }
+        const d = heading[c] >= 0 && opts.includes(heading[c]) && R() < 0.62 ? heading[c] : opts[ri(opts.length)], n = nb(c, d)
+        edge[eo(c, d)] = OPEN; join(c, n); seen[n] = 1; heading[n] = d; stack.push(n)
+      }
+    }
+  }
+  // join what the backtracker left apart (rooms split the grid), rooms last: a room gets one door, a few get a second
   const all: number[] = []
   for (let c = 0; c < N; c++) for (const d of [0, 1]) { const n = nb(c, d); if (n >= 0 && edge[eo(c, d)] === WALL) all.push(eo(c, d)) }
   const isRoomEdge = (e: number) => { const [a, b] = cellsOf(W, H, e); return room[a] !== room[b] && (room[a] >= 0 || room[b] >= 0) }
-  // corridors first, then only the room doors still needed to join everything, so most rooms have one or two ways in
   const order = shuffle(all.slice()), rd = new Uint8Array(rooms.length)
   for (const e of [...order.filter((q) => !isRoomEdge(q)), ...order.filter(isRoomEdge)]) {
     const [a, b] = cellsOf(W, H, e), fa = find(a), fb = find(b)
@@ -155,13 +170,13 @@ export function generate(o: GenOpts): Layout {
     par[fa] = fb; edge[e] = isRoomEdge(e) ? DOOR : OPEN
     for (const c of [a, b]) if (room[c] >= 0) rd[room[c]]++
   }
-  for (const e of order) { // a second door into some one-door rooms, so not every room is a trap
+  for (const e of order) { // a second door into some rooms, so not every room is a trap
     const [a, b] = cellsOf(W, H, e), r = room[a] >= 0 ? room[a] : room[b]
-    if (edge[e] === WALL && isRoomEdge(e) && room[a] * room[b] <= 0 && rd[r] === 1 && R() < 0.45) { edge[e] = DOOR; rd[r]++ }
+    if (edge[e] === WALL && isRoomEdge(e) && room[a] * room[b] <= 0 && rd[r] === 1 && R() < 0.4) { edge[e] = R() < 0.5 ? DOOR : OPEN; rd[r]++ }
   }
   const deg = (c: number) => { let n = 0; for (let d = 0; d < 4; d++) { const e = eo(c, d); if (e >= 0 && nb(c, d) >= 0 && edge[e] !== WALL) n++ } return n }
 
-  // 3. braid: open most dead ends into a neighbouring corridor, and knock a few more walls through, so routes loop
+  // 3. braid: open some dead ends into a neighbouring corridor and knock a few walls through, so routes loop
   for (const c of shuffle([...Array(N).keys()])) {
     if (room[c] >= 0 || deg(c) !== 1 || R() > o.braid) continue
     const opts = [0, 1, 2, 3].filter((d) => { const n = nb(c, d), e = eo(c, d); return n >= 0 && e >= 0 && edge[e] === WALL && room[n] < 0 })
@@ -169,18 +184,18 @@ export function generate(o: GenOpts): Layout {
     opts.sort((p, q) => deg(nb(c, p)) - deg(nb(c, q))) // prefer joining another dead end
     edge[eo(c, opts[0])] = OPEN
   }
-  for (let k = Math.round(N * 0.035 * (0.5 + o.braid)); k > 0; k--) {
+  for (let k = Math.round(N * 0.025 * (0.5 + o.braid)); k > 0; k--) {
     const e = all[ri(all.length)], [a, b] = cellsOf(W, H, e)
     if (edge[e] === WALL && room[a] < 0 && room[b] < 0) edge[e] = OPEN
   }
 
-  // 4. the start: the room nearest the top-left corner, waking in a holding cell
+  // 4. the start: the room nearest the top-left corner
   const startRoom = rooms.reduce((m, r) => (r.x + r.y < m.x + m.y ? r : m), rooms[0])
   startRoom.kind = 'start'
   const start = startRoom.cells[0]
   const L = { W, H, edge, lock, start }
 
-  // 5. sectors: breadth-first distance with every room one step, then three thresholds at cell-count quantiles
+  // 5. zones: breadth-first distance with every room one step, then three thresholds at cell-count quantiles
   const dist = new Int16Array(N).fill(-1)
   {
     const q: number[] = []
@@ -198,89 +213,53 @@ export function generate(o: GenOpts): Layout {
     const za = zone(a), zb = zone(b); if (za === zb) continue
     edge[e] = LOCK; lock[e] = Math.max(za, zb); crossing[lock[e]].push(e)
   }
-  // fewer, better-placed checkpoints: wall up extra security doors while everything stays reachable and every sector keeps its level
-  const connected = () => { const r = reach(L, 3); return r.every((v) => v === 1) }
+  // fewer, better-placed checkpoints: wall up extra security doors while everything stays reachable and every zone keeps its level
+  const connected = () => reach(L, 3).every((v) => v === 1)
   let need = needOf(L)
   for (let lv = 1; lv <= 3; lv++) {
-    const list = shuffle(crossing[lv].slice())
-    for (const e of list.slice(o.maxLocks ?? 2)) {
+    for (const e of shuffle(crossing[lv].slice()).slice(o.maxLocks ?? 2)) {
       edge[e] = WALL
       const n2 = needOf(L)
       if (!connected() || n2.some((v, i) => v !== need[i])) edge[e] = LOCK; else need = n2
     }
   }
-
-  // 6. special rooms by sector: safe rooms first (sectors 1 and 2, sealed to one door; a generator can make do with an alcove), then generators (sector 1..3, the deepest room)
   for (const r of rooms) r.need = need[r.cells[0]]
-  const free = (r: Room) => r.kind === 'lab' && r !== startRoom
-  const gens: Gen[] = [], usedSide = new Set<number>(), busy = new Set<number>([start])
-  const wallSides = (c: number) => [0, 1, 2, 3].filter((d) => { const e = eo(c, d); return (e < 0 || edge[e] === WALL || nb(c, d) < 0) && !usedSide.has(c * 4 + d) })
-  const spotAt = (c: number, d: number, inset: number): WallSpot => ({ cell: c, dir: d, x: cx(L, c) + DX[d] * (CELL / 2 - inset), z: cz(L, c) + DZ[d] * (CELL / 2 - inset), yaw: Math.atan2(-DX[d], -DZ[d]) })
-  let safes = 0
-  for (const s of [1, 2, 3, 0]) {
-    if (s === 3 && safes) break
-    for (const r of shuffle(rooms.filter((q) => free(q) && q.need === s))) {
-      const doors: number[] = []
-      for (const c of r.cells) for (let d = 0; d < 4; d++) { const n = nb(c, d), e = eo(c, d); if (n >= 0 && e >= 0 && room[n] !== r.id && edge[e] !== WALL) doors.push(e) }
-      const saved = doors.map((e) => edge[e])
-      let done = false
-      for (const keep of doors) { // keep one way in (never a keycard door), wall the rest, if nothing else changes
-        if (saved[doors.indexOf(keep)] === LOCK) continue
-        for (const e of doors) if (e !== keep) edge[e] = WALL
-        const n2 = needOf(L)
-        if (connected() && n2.every((v, i) => v === need[i])) { edge[keep] = SAFE; r.kind = 'safe'; done = true; safes++; break }
-        doors.forEach((e, i) => { edge[e] = saved[i] })
-      }
-      if (done) break
-    }
-  }
-  for (let s = 1; s <= 3; s++) {
-    const r = rooms.filter((q) => free(q) && q.need === s).sort((a, b) => dist[b.cells[0]] - dist[a.cells[0]])[0]
-    let c = -1
-    if (r) { r.kind = 'generator'; c = r.cells.find((q) => wallSides(q).length) ?? r.cells[0] }
-    else { // no room there: a dead-end alcove, else the farthest cell of the sector (else of any sector it can reach)
-      const cand = [...Array(N).keys()].filter((q) => need[q] === s && !busy.has(q) && wallSides(q).length).sort((a, b) => (deg(a) === 1 ? -100 : 0) - (deg(b) === 1 ? -100 : 0) + dist[b] - dist[a])
-      c = cand[0] ?? [...Array(N).keys()].filter((q) => need[q] <= s && !busy.has(q) && wallSides(q).length).sort((a, b) => dist[b] - dist[a])[0] ?? start
-    }
-    const d = wallSides(c)[0] ?? 0
-    usedSide.add(c * 4 + d); busy.add(c)
-    gens.push({ ...spotAt(c, d, 0.75), sector: s })
-  }
   const pool = o.kinds ?? ROOM_KINDS
-  for (const r of rooms) if (free(r)) r.kind = pool[ri(pool.length)]
+  for (const r of rooms) if (r !== startRoom) r.kind = pool[ri(pool.length)]
 
-  // 7. vents: crawl-through ducts between cells of the same sector that are far apart by the corridors (never past a security door)
+  // 6. vents: crawl-through ducts between cells of one zone that are far apart by the corridors (a shortcut, and the crawler's way in)
   const vents: number[] = []
-  {
+  if ((o.ventK ?? 0) > 0) {
     const stepsBetween = (a: number, b: number) => {
       const dd = new Int16Array(N).fill(-1), q = [a]; dd[a] = 0
       for (let i = 0; i < q.length; i++) { const c = q[i]; if (c === b) return dd[c]; for (let d = 0; d < 4; d++) { const n = nb(c, d), e = eo(c, d); if (n >= 0 && e >= 0 && dd[n] < 0 && edge[e] !== WALL) { dd[n] = dd[c] + 1; q.push(n) } } }
       return 999
     }
-    const want = Math.round(N * (o.ventK ?? 1 / 45))
+    const wantV = Math.round(N * (o.ventK ?? 0))
     for (const e of shuffle(all.slice())) {
-      if (vents.length >= want) break
+      if (vents.length >= wantV) break
       if (edge[e] !== WALL) continue
       const [a, b] = cellsOf(W, H, e)
       if (need[a] !== need[b] || room[a] === startRoom.id || room[b] === startRoom.id) continue
-      if ((room[a] >= 0 && rooms[room[a]].kind === 'safe') || (room[b] >= 0 && rooms[room[b]].kind === 'safe')) continue
-      if (stepsBetween(a, b) < 6) continue
+      if (stepsBetween(a, b) < 7) continue
       edge[e] = VENT; vents.push(e)
     }
   }
 
-  // 8. the exit: a blast door in the east or south outer wall of the deepest sector
+  // 7. the exit: a blast door in the east or south outer wall of the last zone, as far from the start as it can be
+  const busy = new Set<number>([start]), usedSide = new Set<number>()
   let exitCell = -1, exitDir = 0
   for (let c = 0; c < N; c++) {
     const x = c % W, y = (c / W) | 0
     const sides = [x === W - 1 ? 0 : -1, y === H - 1 ? 1 : -1].filter((d) => d >= 0)
-    if (!sides.length || busy.has(c)) continue
+    if (!sides.length) continue
     const better = exitCell < 0 || need[c] > need[exitCell] || (need[c] === need[exitCell] && dist[c] > dist[exitCell])
     if (better) { exitCell = c; exitDir = sides[0] }
   }
   const exitEdge = eo(exitCell, exitDir); edge[exitEdge] = EXIT; busy.add(exitCell); usedSide.add(exitCell * 4 + exitDir)
 
-  // 9. pickups: cards a sector early, supplies spread over the sectors, favouring dead ends and rooms (exploring pays)
+  // 8. pickups: access items deep in the zone before the one they open, supplies spread over the zones, favouring dead ends (exploring pays)
+  const wallSides = (c: number) => [0, 1, 2, 3].filter((d) => { const e = eo(c, d); return (e < 0 || edge[e] === WALL || nb(c, d) < 0) && !usedSide.has(c * 4 + d) })
   const I = rng(o.seed ^ 0x5bd1e995), ii = (n: number) => Math.floor(I() * n)
   const items: Item[] = [], scale = N / 255
   const place = (kind: ItemKind, c: number, level = 0) => {
@@ -297,44 +276,36 @@ export function generate(o: GenOpts): Layout {
     for (const c of cand) { x -= weight(c); if (x <= 0) return c }
     return cand[cand.length - 1] ?? -1
   }
-  for (let lv = 1; lv <= 3; lv++) { // card lv lies in sector lv-1, deep in it (the deepest few cells, prefer rooms)
-    const cand = [...Array(N).keys()].filter((c) => need[c] === lv - 1 && !busy.has(c) && room[c] !== startRoom.id).sort((a, b) => dist[b] + (room[b] >= 0 ? 3 : 0) - dist[a] - (room[a] >= 0 ? 3 : 0))
+  for (let lv = 1; lv <= 3; lv++) { // item lv lies in zone lv-1, among its deepest cells (dead ends first)
+    const cand = [...Array(N).keys()].filter((c) => need[c] === lv - 1 && !busy.has(c) && room[c] !== startRoom.id).sort((a, b) => dist[b] + (deg(b) === 1 ? 3 : 0) - dist[a] - (deg(a) === 1 ? 3 : 0))
     const c = cand[ii(Math.min(4, cand.length))] ?? [...Array(N).keys()].find((q) => need[q] < lv && !busy.has(q))!
     place('card', c, lv)
   }
-  const cnt = o.items ?? { battery: 5, medkit: 3, cell: 3 }
-  for (const [kind, n] of [['battery', cnt.battery], ['medkit', cnt.medkit], ['cell', cnt.cell], ['note', 6]] as [ItemKind, number][]) {
-    const k = kind === 'note' ? n : Math.max(1, Math.round(n * scale))
-    for (let i = 0; i < k; i++) { const s = i % 4, c = pickCell((q) => need[q] === s), c2 = c >= 0 ? c : pickCell(() => true); if (c2 >= 0) place(kind, c2, kind === 'note' ? i : 0) }
+  const cnt = o.items ?? { battery: 5, medkit: 3, cell: 4, boost: 3 }
+  for (const [kind, n] of [['battery', cnt.battery], ['medkit', cnt.medkit], ['cell', cnt.cell], ['boost', cnt.boost]] as [ItemKind, number][]) {
+    const k = Math.max(1, Math.round(n * scale))
+    for (let i = 0; i < k; i++) { const s = i % 4, c = pickCell((q) => need[q] === s), c2 = c >= 0 ? c : pickCell(() => true); if (c2 >= 0) place(kind, c2) }
   }
 
-  // 10. lockers to hide in: against corridor and room walls, never in the start or safe rooms
-  const lockers: WallSpot[] = []
-  for (let k = Math.round(N / 15), tries = 0; k > 0 && tries < N * 4; tries++) {
-    const c = ri(N); if (busy.has(c) || room[c] === startRoom.id || (room[c] >= 0 && rooms[room[c]].kind === 'safe')) continue
-    const ds = wallSides(c); if (!ds.length) continue
-    const d = ds[ri(ds.length)]; usedSide.add(c * 4 + d); busy.add(c); lockers.push(spotAt(c, d, 0.42)); k--
-  }
-
-  // 11. lamps: fluorescent tubes (dead until a sector's generator runs), sparse red emergency lamps, amber over security doors, green over the safe rooms
+  // 9. lamps: ceiling tubes (which work is up to the map), sparse red emergency lamps, amber over the security doors and the exit
   const lamps: Lamp[] = []
   for (let c = 0; c < N; c++) {
     const inRoom = room[c] >= 0
-    if (R() < (inRoom ? 0.7 : deg(c) >= 3 ? 0.55 : 0.28)) lamps.push({ cell: c, x: cx(L, c), y: CEIL - 0.06, z: cz(L, c), yaw: 0, kind: 'tube', sector: need[c] })
-    if (R() < (inRoom ? 0.18 : 0.2)) { const ds = wallSides(c); if (ds.length) { const s = spotAt(c, ds[ri(ds.length)], 0.06); lamps.push({ cell: c, x: s.x, y: 2.55, z: s.z, yaw: s.yaw, kind: 'red', sector: need[c] }) } }
+    if (R() < (inRoom ? 0.7 : deg(c) >= 3 ? 0.6 : 0.38) * (o.lampK ?? 1)) lamps.push({ cell: c, x: cx(L, c), y: CEIL - 0.06, z: cz(L, c), yaw: 0, kind: 'tube', sector: need[c] })
+    if (R() < 0.2) { const ds = wallSides(c); if (ds.length) { const d = ds[ri(ds.length)]; lamps.push({ cell: c, x: cx(L, c) + DX[d] * (CELL / 2 - 0.06), y: 2.55, z: cz(L, c) + DZ[d] * (CELL / 2 - 0.06), yaw: Math.atan2(-DX[d], -DZ[d]), kind: 'red', sector: need[c] }) } }
   }
   for (let e = 0; e < N * 2; e++) {
-    const k = edge[e]; if (k !== LOCK && k !== SAFE && k !== EXIT) continue
+    const k = edge[e]; if (k !== LOCK && k !== EXIT) continue
     const [a, b] = cellsOf(W, H, e), m = edgeMid(W, e)
     for (const c of [a, b]) {
       if (c < 0) continue
       const ox = m.alongZ ? (cx(L, c) < m.x ? -0.16 : 0.16) : 0, oz = m.alongZ ? 0 : (cz(L, c) < m.z ? -0.16 : 0.16)
-      lamps.push({ cell: c, x: m.x + ox, y: DOOR_H + 0.42, z: m.z + oz, yaw: Math.atan2(ox, oz), kind: k === SAFE ? 'green' : 'amber', sector: need[c] })
+      lamps.push({ cell: c, x: m.x + ox, y: DOOR_H + 0.42, z: m.z + oz, yaw: Math.atan2(ox, oz), kind: k === EXIT ? 'green' : 'amber', sector: need[c] })
     }
   }
 
-  // the start: face the way out of the holding room
+  // the start: face the way out of the room
   let startYaw = 0
   for (const c of startRoom.cells) for (let d = 0; d < 4; d++) { const n = nb(c, d), e = eo(c, d); if (n >= 0 && e >= 0 && room[n] !== startRoom.id && edge[e] !== WALL) startYaw = Math.atan2(DX[d], DZ[d]) }
-  return { W, H, seed: o.seed, edge, lock, room, rooms, need: needOf(L), dist, start, startYaw, exit: { cell: exitCell, dir: exitDir, edge: exitEdge }, gens, items, lockers, lamps, vents }
+  return { W, H, seed: o.seed, edge, lock, room, rooms, need: needOf(L), dist, start, startYaw, exit: { cell: exitCell, dir: exitDir, edge: exitEdge }, items, lamps, vents }
 }

@@ -43,7 +43,7 @@ import type { DairyView } from './three/farm/dairy'
 import type { FarmTab } from './ui/Farm'
 const GaragePanel = lazy(() => import('./ui/Garage').then((m) => ({ default: m.GaragePanel }))) // the Enfield garage's panel loads the first time it opens
 const FarmPanel = lazy(() => import('./ui/Farm').then((m) => ({ default: m.FarmPanel }))) // Meadowbrook Dairy's panel loads the first time it opens
-const MazeMenu = lazy(() => import('./ui/Maze').then((m) => ({ default: m.MazeMenu }))) // Site Umbra's menu and HUD load the first time someone opens horror mode
+const MazeMenu = lazy(() => import('./ui/Maze').then((m) => ({ default: m.MazeMenu }))) // Silent Maze's menu and HUD load the first time someone opens horror mode
 const MazeHud = lazy(() => import('./ui/Maze').then((m) => ({ default: m.MazeHud })))
 import type { MazeOptions } from './three/maze/mode'
 const NO_DAIRY: DairyView = { inFarm: false, spot: null, label: '', cow: null, carrying: 0, tractor: false, parlour: false, tank: 0, hay: 0, vanOut: false, vanLoad: 0 }
@@ -119,7 +119,7 @@ export default function App() {
   const [bq, setBq] = useState<{ door: boolean; inside: boolean; near: string | null }>({ door: false, inside: false, near: null }) // Linden Atelier chips
   const [garageUi, setGarageUi] = useState(false); const [atGarage, setAtGarage] = useState(false); const shop = useShop() // the Enfield garage and the Classic 350
   const [dv, setDv] = useState<DairyView>(NO_DAIRY); const [farmUi, setFarmUi] = useState<FarmTab | null>(null) // Meadowbrook Dairy: what is in reach, and the panel
-  const [inMaze, setInMaze] = useState<'title' | 'world' | null>(null) // in Site Umbra, and where we came down from
+  const [inMaze, setInMaze] = useState<'title' | 'world' | null>(null) // in Silent Maze, and where we came in from
   const mazeRef = useRef(inMaze); mazeRef.current = inMaze
   const [mazeErr, setMazeErr] = useState(''); const [mazeBusy, setMazeBusy] = useState(false)
   useAutoFullscreen(started || !!inMaze)
@@ -278,14 +278,14 @@ export default function App() {
     setStarted(false); setCoupled(false); setPartner(null); setTogether(false); setLink('connecting'); setQuiet(false); setMsg(null); setBreath(null); setPanel(null)
   }
   const goHomeRef = useRef(goHome); goHomeRef.current = goHome
-  /** down into Site Umbra (from the title screen or the pause menu), or start a run over */
+  /** into Silent Maze (from the title screen or the pause menu), or start a run over */
   const startMaze = async (o: MazeOptions) => {
     const g = game.current; if (!g) return
     const from = mazeRef.current ?? (state.current.started ? 'world' : 'title')
     setTogether(false); setActOpen(false); setMsg(null); setMazeBusy(true)
     if (document.pointerLockElement) document.exitPointerLock()
     const ok = await g.enterMaze(o).finally(() => setMazeBusy(false))
-    if (!ok) { if (!g.maze) setInMaze(null); setMazeErr('Site Umbra could not start on this device. Please try again.'); setPanel('horror'); return }
+    if (!ok) { if (!g.maze) setInMaze(null); setMazeErr('Silent Maze could not start on this device. Please try again.'); setPanel('horror'); return }
     setMazeErr(''); setPanel(null)
     setInMaze(from); void goLandscape()
   }

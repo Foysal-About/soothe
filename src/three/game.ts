@@ -71,7 +71,7 @@ import { ALPENROSE, COVE, FARMSTEAD, MERE, OBSERVATORY } from './outer'
 import { BASE_CAMP } from './ridge'
 import { Dairy } from './farm/dairy'
 import { farmHub } from '../farm/hub'
-import type { MazeMode, MazeOptions } from './maze/mode' // Site Umbra is a lazy chunk, loaded the first time someone goes down
+import type { MazeMode, MazeOptions } from './maze/mode' // Silent Maze is a lazy chunk, loaded the first time someone goes in
 
 const FOG = 0.0034
 /** metres from x,z to the nearest open water (pond or river), roughly; far away reads as 40 */
@@ -341,7 +341,7 @@ export class Game {
     this.flock.onBaa = (x, z) => sound.baa({ x, y: height(x, z) + 0.7, z }) // heard from where the sheep stands
 
     this.ctl.inCorridor = (x, z) => inRidge(x, z) || walkOK(x, z); this.ctl.noFly = (x, z) => inRidge(x, z); this.ctl.airOK = airOK
-    // in Site Umbra the same keys mean other things: F the flashlight, E use, Q a med kit, G the pulse emitter, a click fires
+    // in Silent Maze the same keys mean other things: F the flashlight, E use, Q a med kit, G the plasma gun, a click fires
     this.input = new Input(canvas, {
       rotate: (dx, dy) => { if (this.maze) return this.maze.look(dx, dy); this.lastLook = performance.now(); this.cam.rotate(dx, dy) },
       horn: () => { if (!this.maze) this.horn() }, zoom: (dy) => { if (!this.maze) this.cam.zoom(dy) },
@@ -403,17 +403,17 @@ export class Game {
     this.resize()
   }
 
-  /** Site Umbra, the horror maze, when it is running: the world is neither stepped nor drawn meanwhile */
+  /** Silent Maze, the horror survival mode, when it is running: the world is neither stepped nor drawn meanwhile */
   maze: MazeMode | null = null
   /** what the last descent was (for Try again) */
   mazeOpts: MazeOptions | null = null
   private mazeBusy = false
-  /** go down into Site Umbra (or start it over): a dark veil while the facility is built and its shaders compiled */
+  /** into Silent Maze (or start it over): a dark veil while the labyrinth is built and its shaders compiled */
   async enterMaze(o: MazeOptions): Promise<boolean> {
     if (this.mazeBusy || this.disposed) return false
     this.mazeBusy = true
     const v = this.veil, t = v.firstElementChild as HTMLElement
-    t.textContent = 'Descending…'; t.style.color = '#cfc8b6'; v.style.background = 'radial-gradient(circle at 50% 45%, #101211, #020202)'; v.style.transition = 'opacity .35s ease'; v.style.opacity = '1'
+    t.textContent = 'Silent Maze…'; t.style.color = '#cfc8b6'; v.style.background = 'radial-gradient(circle at 50% 45%, #101211, #020202)'; v.style.transition = 'opacity .35s ease'; v.style.opacity = '1'
     try {
       const { MazeMode } = await import('./maze/mode')
       await new Promise((r) => setTimeout(r, 400)) // the veil has painted before the long build starts
@@ -426,13 +426,13 @@ export class Game {
       this.input.release(); this.input.hold(false); this.resize(); this.last = performance.now(); this.gov.skip()
       return true
     } catch (e) {
-      console.error('[soothe] Site Umbra failed to start', e); this.maze?.dispose(); this.maze = null
+      console.error('[soothe] Silent Maze failed to start', e); this.maze?.dispose(); this.maze = null
       return false
     } finally {
       this.mazeBusy = false; v.style.transition = 'opacity 1.4s ease'; v.style.opacity = '0'
     }
   }
-  /** back up: Site Umbra lets go of everything it made, and the world carries on where it was */
+  /** back out: Silent Maze lets go of everything it made, and the world carries on where it was */
   exitMaze() {
     if (!this.maze) return
     this.maze.dispose(); this.maze = null
@@ -928,7 +928,7 @@ export class Game {
     // the next frame is booked first: an exception anywhere below used to end the loop for good (the game froze until a reload)
     this.raf = requestAnimationFrame(this.loop)
     const dt = Math.max(1e-4, Math.min(0.05, (now - this.last) / 1000)); this.last = now
-    if (this.maze) { // Site Umbra has the frame: its own scene and camera on this renderer
+    if (this.maze) { // Silent Maze has the frame: its own scene and camera on this renderer
       try { this.maze.frame(dt) } catch (e) { this.fault('maze', e) }
       if (this.qual === 'auto') { const to = this.gov.frame(now, !document.hidden && !this.mazeBusy); if (to !== null) this.applyTier(LADDER[to]) }
       return
